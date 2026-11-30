@@ -14,6 +14,10 @@
 -- (Save.StudioMemoryFallback), so play-testing works on an unpublished place. The mode is decided
 -- once at boot (a probe read) and never changes while sessions exist. A live server never falls back
 -- to memory: without a store, loads fail and kick, so nobody plays a session that cannot be saved.
+--
+-- [v2] Schema 2 (Alpha): load -> Logic/SaveMigration.migrate -> reconcile. Teleports can hand the
+-- lock over early (releaseForTeleport) so the destination server loads at once instead of waiting
+-- for our PlayerRemoving write; a failed teleport takes it back (reclaim).
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -28,7 +32,12 @@ local StateEvents = require(Shared.Net.StateEvents)
 local Save = require(Shared.Config.Save)
 local Heroes = require(Shared.Config.Heroes)
 local Items = require(Shared.Config.Items)
+local Progression = require(Shared.Config.Progression)
+local Glimmerwood = require(Shared.Config.Glimmerwood)
+local Legendaries = require(Shared.Config.Legendaries)
+local Loot = require(Shared.Config.Loot)
 local UIConfig = require(Shared.Config.UI)
+local SaveMigration = require(Shared.Logic.SaveMigration)
 
 type Profile = Types.Profile
 type HeroSave = Types.HeroSave
@@ -38,6 +47,11 @@ local MAX_ITEM_ID = Save.MaxItemId
 
 local KICK_LOAD_FAILED = "We couldn't load your save. Please rejoin!"
 local KICK_SESSION_LOST = "Your save was opened in another server. Please rejoin!"
+
+-- A session handed over for a teleport whose player is still here after this long takes its lock
+-- back by itself (TravelService retries for ~2 × 20 s settle + backoff; then the trip has failed).
+local HANDOFF_RECLAIM_SECONDS = 75
+local MAX_RECEIPT_IDS = 50 -- purchases.receiptIds keeps the newest (07; Beta)
 
 type Lock = { jobId: string, sessionId: string, leaseUntil: number }
 
@@ -54,6 +68,8 @@ type Session = {
 	released: boolean,
 	releaseResult: boolean,
 	lost: boolean, -- another server owns the lock now: never write again
+	releasingFired: boolean, -- onProfileReleasing callbacks ran (once per session)
+	handedOffAt: number?, -- os.clock() of releaseForTeleport; nil = we hold the lock
 }
 
 local DataService = {}
@@ -158,7 +174,15 @@ local function takeId(profile: Profile): number
 	return id
 end
 
-local function newHeroSave(profile: Profile, heroId: string): HeroSave
+local function isPlayableHero(heroId: any): boolean
+	if type(heroId) ~= "string" or table.find(Heroes.Playable, heroId) == nil then
+		return false
+	end
+	local def = (Heroes :: any)[heroId]
+	return type(def) == "table" and def.id == heroId
+end
+
+local function newHeroSave(profile: Profile, heroId: string, level: number?): HeroSave
 	local def = (Heroes :: any)[heroId]
 	local gear: { [string]: Item } = {}
 	if type(def) == "table" and type(def.starterGear) == "table" then
@@ -169,7 +193,8 @@ local function newHeroSave(profile: Profile, heroId: string): HeroSave
 			end
 		end
 	end
-	return { level = 1, xp = 0, sparks = {}, gear = gear }
+	local startLevel = math.clamp(math.floor(level or 1), 1, Progression.MaxLevel)
+	return { level = startLevel, xp = 0, sparks = {}, gear = gear }
 end
 
 local function defaultTutorial(): Types.TutorialSave
@@ -183,6 +208,9 @@ local function defaultTutorial(): Types.TutorialSave
 		scriptedLootGranted = {},
 		unlocksSeen = {},
 		funnel = {},
+		firstOpens = {},
+		freeUpgradeUsed = false,
+		legendaryTaught = false,
 	}
 end
 
@@ -199,6 +227,18 @@ local function defaultSettings(): Types.Settings
 	}
 end
 
+local function defaultWorld(): Types.WorldSave
+	return {
+		unlockedZones = {},
+		bossesBeaten = {},
+		storyStep = 0,
+		badLuckMeter = 0,
+		zonesCleared = {},
+		highestFloor = 0,
+		legendariesFound = 0,
+	}
+end
+
 local function newProfile(): Profile
 	local now = os.time()
 	local profile: Profile = {
@@ -211,31 +251,22 @@ local function newProfile(): Profile
 		heroes = {},
 		bag = {},
 		stash = {},
-		world = { unlockedZones = {}, bossesBeaten = {}, storyStep = 0, badLuckMeter = 0 },
+		world = defaultWorld(),
 		tutorial = defaultTutorial(),
 		settings = defaultSettings(),
 		flags = { cheatScore = 0 },
+		daily = { day = 0, goals = {}, bonusClaimed = {} },
+		cosmetics = { owned = {}, equipped = {} },
+		purchases = { stashTabs = 0, receiptIds = {} },
 	}
-	profile.heroes[profile.activeHero] = newHeroSave(profile, profile.activeHero)
+	profile.heroes[profile.activeHero] = newHeroSave(profile, profile.activeHero, 1)
 	return profile
 end
 
--- MIGRATIONS[v] turns a v profile into v + 1. Migrations add or rename fields; they never delete
--- items (06 §19.1). Append a function here and bump Config/Save.SchemaVersion together.
-local MIGRATIONS: { [number]: (any) -> () } = {}
-
-local function migrate(data: any)
-	local version = tonumber(data.schemaVersion) or 1
-	while version < Save.SchemaVersion do
-		local step = MIGRATIONS[version]
-		if step then
-			step(data)
-		end
-		version += 1
-	end
-	-- A newer server may have written a higher version; keep it so we never claim to be newer.
-	data.schemaVersion = math.max(version, tonumber(data.schemaVersion) or 0)
-end
+local MIGRATION_CTX: SaveMigration.Ctx = {
+	firstZoneId = Glimmerwood.ZoneOrder[1],
+	sparkSlots = table.clone(Protocol.SparkSlots),
+}
 
 local function isValidItem(item: any): boolean
 	if type(item) ~= "table" then
@@ -261,15 +292,100 @@ local function isValidItem(item: any): boolean
 	return true
 end
 
+-- A Legendary power index that is unknown (or on a non-Legendary) is dropped, the item stays.
+local function repairItem(item: Item)
+	local lp: any = item.lp
+	if lp ~= nil then
+		local known = type(lp) == "number" and Legendaries.List[lp] ~= nil and item.r == Protocol.Rarity.Legendary
+		if not known then
+			item.lp = nil
+		end
+	end
+	if item.lk ~= nil and item.lk ~= true then
+		item.lk = nil
+	end
+end
+
 -- Rebuilds a list as a proper array of valid items (a corrupt entry would break every Bag loop).
 local function cleanItemList(list: any): { Item }
 	local out: { Item } = {}
 	if type(list) == "table" then
 		for _, item in list do
 			if isValidItem(item) then
+				repairItem(item)
 				table.insert(out, item)
 			else
 				warn("[DataService] dropped an invalid saved item:", item)
+			end
+		end
+	end
+	return out
+end
+
+-- Same keys as `defaults`, each with the default's type; nested default tables are filled too.
+local function fillSection(value: any, defaults: { [string]: any }): any
+	if type(value) ~= "table" then
+		return deepCopy(defaults)
+	end
+	for k, v in defaults do
+		if type(value[k]) ~= type(v) then
+			value[k] = deepCopy(v)
+		end
+	end
+	return value
+end
+
+-- Map of string -> boolean; anything else is dropped (flags, unlocked zones, seen ids ...).
+local function cleanFlagMap(map: any): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	if type(map) == "table" then
+		for k, v in map do
+			if type(k) == "string" and v == true then
+				out[k] = true
+			end
+		end
+	end
+	return out
+end
+
+local function cleanDaily(daily: any)
+	local goals: { Types.DailyGoalSave } = {}
+	for _, g in daily.goals do
+		if
+			type(g) == "table"
+			and type(g.id) == "string"
+			and type(g.progress) == "number"
+			and g.progress == g.progress
+			and type(g.claimed) == "boolean"
+			and type(g.issuedDay) == "number"
+		then
+			table.insert(goals, g)
+		end
+	end
+	daily.goals = goals
+	daily.bonusClaimed = cleanFlagMap(daily.bonusClaimed)
+end
+
+local function cleanPurchases(purchases: any)
+	purchases.stashTabs = math.clamp(math.floor(purchases.stashTabs), 0, Items.MaxBoughtStashTabs)
+	local ids: { string } = {}
+	for _, id in purchases.receiptIds do
+		if type(id) == "string" then
+			table.insert(ids, id)
+		end
+	end
+	while #ids > MAX_RECEIPT_IDS do
+		table.remove(ids, 1)
+	end
+	purchases.receiptIds = ids
+end
+
+local function cleanSparks(sparks: any): { [string]: string }
+	local out: { [string]: string } = {}
+	if type(sparks) == "table" then
+		for slot, pick in sparks do
+			if type(slot) == "string" and table.find(Protocol.SparkSlots, slot) and (pick == "A" or pick == "B") then
+				out[slot] = pick
 			end
 		end
 	end
@@ -286,29 +402,35 @@ local function reconcile(data: any): Profile
 			data[k] = v
 		end
 	end
-	for _, section in { "world", "tutorial", "settings", "flags" } do
-		local defaults = (fresh :: any)[section]
-		if type(data[section]) ~= "table" then
-			data[section] = defaults
-		else
-			for k, v in defaults do
-				if type(data[section][k]) ~= type(v) then
-					data[section][k] = v
-				end
-			end
-		end
+	-- A type check alone lets NaN through, and `gold < cost` is false for NaN (free purchases).
+	local g = data.gold
+	data.gold = if g == g then math.clamp(math.floor(g), 0, Save.MaxGold) else 0
+	for _, section in { "world", "tutorial", "settings", "flags", "daily", "cosmetics", "purchases" } do
+		data[section] = fillSection(data[section], (fresh :: any)[section])
 	end
-	local heroDef = if type(data.activeHero) == "string" then (Heroes :: any)[data.activeHero] else nil
-	if type(heroDef) ~= "table" or heroDef.id ~= data.activeHero then
-		data.activeHero = Heroes.Starting
-	end
+	local world = data.world
+	world.unlockedZones = cleanFlagMap(world.unlockedZones)
+	world.bossesBeaten = cleanFlagMap(world.bossesBeaten)
+	world.zonesCleared = cleanFlagMap(world.zonesCleared)
+	local meter = world.badLuckMeter
+	world.badLuckMeter = if meter == meter then math.clamp(math.floor(meter), 0, Loot.BadLuckPityAt) else 0
+	local found = world.legendariesFound
+	world.legendariesFound = if found == found then math.max(0, math.floor(found)) else 0
+	local tutorial = data.tutorial
+	tutorial.firstOpens = cleanFlagMap(tutorial.firstOpens)
+	tutorial.unlocksSeen = cleanFlagMap(tutorial.unlocksSeen)
+	cleanDaily(data.daily)
+	cleanPurchases(data.purchases)
+	data.cosmetics.owned = cleanFlagMap(data.cosmetics.owned)
+
 	data.bag = cleanItemList(data.bag)
 	data.stash = cleanItemList(data.stash)
 
 	local heroes: { [string]: any } = {}
 	if type(data.heroes) == "table" then
 		for heroId, hero in data.heroes do
-			if type(heroId) == "string" then
+			-- Unknown hero ids (a hero removed from Config) are dropped; their gear goes with them.
+			if type(heroId) == "string" and type((Heroes :: any)[heroId]) == "table" then
 				heroes[heroId] = hero
 			end
 		end
@@ -319,8 +441,11 @@ local function reconcile(data: any): Profile
 			local gear: { [string]: Item } = {}
 			if type(hero.gear) == "table" then
 				for _, slot in Items.Slots do
-					if isValidItem(hero.gear[slot]) then
-						gear[slot] = hero.gear[slot]
+					local item = hero.gear[slot]
+					-- An item in the wrong slot would be unreachable for equip/unequip.
+					if isValidItem(item) and Items.Bases[item.b].slot == slot then
+						repairItem(item)
+						gear[slot] = item
 					end
 				end
 			end
@@ -360,21 +485,37 @@ local function reconcile(data: any): Profile
 	for heroId, hero in heroes do
 		if type(hero) ~= "table" then
 			warn("[DataService] replaced a corrupt hero save:", heroId)
-			profile.heroes[heroId] = newHeroSave(profile, heroId)
+			profile.heroes[heroId] = newHeroSave(profile, heroId, 1)
 			continue
 		end
-		if type(hero.level) ~= "number" or hero.level < 1 then
+		if type(hero.level) ~= "number" or hero.level ~= hero.level or hero.level < 1 then
 			hero.level = 1
 		end
-		if type(hero.xp) ~= "number" or hero.xp < 0 then
+		hero.level = math.min(math.floor(hero.level), Progression.MaxLevel)
+		if type(hero.xp) ~= "number" or hero.xp ~= hero.xp or hero.xp < 0 then
 			hero.xp = 0
 		end
-		if type(hero.sparks) ~= "table" then
-			hero.sparks = {}
+		hero.sparks = cleanSparks(hero.sparks)
+	end
+
+	-- activeHero must point at an existing save of a playable hero: the saved one, else the
+	-- starting hero's save, else any playable save, else a fresh starting hero.
+	if not (isPlayableHero(profile.activeHero) and profile.heroes[profile.activeHero] ~= nil) then
+		local pick: string? = nil
+		if profile.heroes[Heroes.Starting] ~= nil then
+			pick = Heroes.Starting
+		else
+			for _, heroId in Heroes.Playable do
+				if profile.heroes[heroId] ~= nil then
+					pick = heroId
+					break
+				end
+			end
 		end
+		profile.activeHero = pick or Heroes.Starting
 	end
 	if profile.heroes[profile.activeHero] == nil then
-		profile.heroes[profile.activeHero] = newHeroSave(profile, profile.activeHero)
+		profile.heroes[profile.activeHero] = newHeroSave(profile, profile.activeHero, 1)
 	end
 	return profile
 end
@@ -421,11 +562,22 @@ local function loadAndLockAsync(player: Player, key: string, sessionId: string):
 		local ds = store :: DataStore
 		local lockedBy: any = nil
 		local loaded: any = nil
+		local corrupt = false
 		local ok, err = pcall(function()
 			ds:UpdateAsync(key, function(old: any)
 				-- UpdateAsync may call this more than once; reset outputs each time.
-				lockedBy, loaded = nil, nil
-				local record = if type(old) == "table" then old else nil
+				lockedBy, loaded, corrupt = nil, nil, false
+				-- Only a missing record (or one with no data yet) is a new player. Anything else that
+				-- is not a table must fail the load: treating it as new would let the next heartbeat
+				-- overwrite the real save with defaults. Aborting leaves the raw value for recovery.
+				if
+					(old ~= nil and type(old) ~= "table")
+					or (type(old) == "table" and old.data ~= nil and type(old.data) ~= "table")
+				then
+					corrupt = true
+					return nil
+				end
+				local record = old
 				if record and isLockedByOther(record.lock, sessionId) then
 					lockedBy = record.lock
 					return nil -- abort: do not touch someone else's live session
@@ -439,6 +591,10 @@ local function loadAndLockAsync(player: Player, key: string, sessionId: string):
 			end)
 		end)
 
+		if ok and corrupt then
+			warn("[DataService] save record is not a profile; refusing to load:", key)
+			return false, nil
+		end
 		if ok and lockedBy == nil then
 			return true, loaded
 		end
@@ -527,6 +683,7 @@ local function writeAsync(session: Session, unlock: boolean): boolean
 			data = snapshot,
 			lock = if unlock then nil else newLock(session),
 			savedAt = os.time(),
+			releasedBy = if unlock then session.sessionId else nil,
 		}
 		ok = true
 	else
@@ -546,10 +703,12 @@ local function writeAsync(session: Session, unlock: boolean): boolean
 						stolen = true
 						return nil
 					end
+					-- releasedBy proves to reclaim() that nobody touched the record after us.
 					return {
 						data = snapshot,
 						lock = if unlock then nil else newLock(session),
 						savedAt = os.time(),
+						releasedBy = if unlock then session.sessionId else nil,
 					}
 				end)
 			end)
@@ -587,6 +746,16 @@ local function writeAsync(session: Session, unlock: boolean): boolean
 	return ok
 end
 
+-- Services get one last look at the profile (salvage ground loot, ...) before the final write.
+-- Runs once per session: a teleport hand-off already ran it before its write.
+local function fireReleasing(session: Session)
+	if session.releasingFired then
+		return
+	end
+	session.releasingFired = true
+	fire(releasingCallbacks, session.player, session.profile)
+end
+
 local function releaseAsync(session: Session): boolean
 	if session.releasing then
 		while not session.released do
@@ -599,8 +768,19 @@ local function releaseAsync(session: Session): boolean
 	releasingUsers[userId] = true
 
 	-- Callbacks run before the first yield so services still see a full profile.
-	fire(releasingCallbacks, session.player, session.profile)
-	local ok = writeAsync(session, true)
+	fireReleasing(session)
+	-- A reclaim may be mid-write: wait so the branch below sees who holds the lock.
+	while session.writing do
+		task.wait(0.1)
+	end
+	local ok: boolean
+	if session.handedOffAt ~= nil then
+		-- Saved and unlocked at the teleport; the destination may own the record by now, so any
+		-- later write would be a dupe risk. Changes after the hand-off are dropped on purpose.
+		ok = true
+	else
+		ok = writeAsync(session, true)
+	end
 
 	session.releaseResult = ok
 	session.released = true
@@ -626,9 +806,9 @@ local function loadPlayer(player: Player)
 	local key = Save.KeyPrefix .. tostring(player.UserId)
 	local sessionId = HttpService:GenerateGUID(false)
 	local ok, data = loadAndLockAsync(player, key, sessionId)
-	loading[player] = nil
 
 	if not ok then
+		loading[player] = nil
 		if player.Parent == Players then
 			player:Kick(KICK_LOAD_FAILED)
 		end
@@ -636,16 +816,20 @@ local function loadPlayer(player: Player)
 	end
 
 	local profile: Profile
-	if type(data) == "table" then
+	if data ~= nil then
 		-- A corrupt record must fail the load (kick + unlock), never leave the player in the server
 		-- without a session.
 		local fixed, result = pcall(function(): Profile
-			migrate(data)
+			local from = SaveMigration.migrate(data, Save.SchemaVersion, MIGRATION_CTX)
+			if from < Save.SchemaVersion then
+				print(string.format("[DataService] migrated %s from v%d to v%d", key, from, Save.SchemaVersion))
+			end
 			return reconcile(data)
 		end)
 		if not fixed then
 			warn("[DataService] profile repair failed for", key, result)
 			unlockUnchangedAsync(key, sessionId)
+			loading[player] = nil
 			if player.Parent == Players then
 				player:Kick(KICK_LOAD_FAILED)
 			end
@@ -670,19 +854,28 @@ local function loadPlayer(player: Player)
 		released = false,
 		releaseResult = false,
 		lost = false,
+		releasingFired = false,
+		handedOffAt = nil,
 	}
 	sessions[player] = session
 
 	if player.Parent ~= Players or shuttingDown then
-		-- Left while we were loading: hand the lock back without telling anyone.
+		-- Left while we were loading: hand the lock back without telling anyone. `loading` stays set
+		-- until the lock is released so BindToClose waits for this write too.
 		session.releasing = true
 		releasingUsers[player.UserId] = true
-		writeAsync(session, true)
+		if data == nil then
+			unlockUnchangedAsync(key, sessionId) -- nothing to save yet; skips the write interval
+		else
+			writeAsync(session, true)
+		end
 		session.released = true
 		sessions[player] = nil
 		releasingUsers[player.UserId] = nil
+		loading[player] = nil
 		return
 	end
+	loading[player] = nil
 
 	StateEvents.send(player, Protocol.StateEvent.Profile, { profile = DataService.toClientProfile(profile) })
 	fire(loadedCallbacks, player, profile)
@@ -693,6 +886,15 @@ local function schedulerTick()
 	local renewEvery = math.min(Save.LockHeartbeatSeconds, Save.AutosaveSeconds)
 	for _, session in sessions do
 		if session.writing or session.releasing or session.lost then
+			continue
+		end
+		local handedOffAt = session.handedOffAt
+		if handedOffAt ~= nil then
+			-- Still here long after the hand-off: the teleport failed and nobody reclaimed it.
+			if now - handedOffAt >= HANDOFF_RECLAIM_SECONDS and session.player.Parent == Players then
+				session.handedOffAt = now -- one attempt per interval
+				task.spawn(DataService.reclaim, session.player)
+			end
 			continue
 		end
 		local due = false
@@ -869,6 +1071,9 @@ function DataService.forceSave(player: Player, reason: string): boolean
 	if session == nil or session.releasing or session.lost then
 		return false
 	end
+	if session.handedOffAt ~= nil then
+		return true -- already saved by the teleport hand-off
+	end
 	local ok = writeAsync(session, false)
 	if not ok then
 		warn("[DataService] forceSave failed:", reason)
@@ -882,6 +1087,114 @@ function DataService.release(player: Player): boolean
 		return false
 	end
 	return releaseAsync(session)
+end
+
+-- [v2] Teleport hand-off (06 §19.1 "release before teleport"). Saves and unlocks the record while
+-- the player is still here, so the destination server can load it at once. Fires the
+-- onProfileReleasing callbacks first (salvage). After this nothing is written for this player
+-- unless reclaim() takes the lock back. Yields. Returns false if the write failed (lock kept).
+function DataService.releaseForTeleport(player: Player): boolean
+	local session = sessions[player]
+	if session == nil or session.releasing or session.lost then
+		return false
+	end
+	if session.handedOffAt ~= nil then
+		return true
+	end
+	fireReleasing(session)
+	local ok = writeAsync(session, true)
+	if ok then
+		session.handedOffAt = os.clock()
+	else
+		-- The lock is still ours: carry on as if nothing happened (callbacks may run again later).
+		session.releasingFired = false
+	end
+	return ok
+end
+
+-- [v2] The teleport failed: take the lock back if the record is exactly as we left it. Someone
+-- else's lock or write means the player's save lives elsewhere now: the session is lost (kick).
+-- Yields. Returns true when this server owns the profile again (or never gave it away).
+function DataService.reclaim(player: Player): boolean
+	local session = sessions[player]
+	if session == nil or session.releasing or session.lost then
+		return false
+	end
+	if session.handedOffAt == nil then
+		return true
+	end
+	while session.writing do
+		task.wait(0.1)
+	end
+	session.writing = true
+	local untouched = false
+	local ok = false
+	if memoryMode then
+		local record = memoryRecords[session.key]
+		untouched = record ~= nil and record.lock == nil and record.releasedBy == session.sessionId
+		if untouched then
+			record.lock = newLock(session)
+			record.releasedBy = nil
+		end
+		ok = true
+	else
+		local ds = store :: DataStore
+		for attempt = 1, Save.WriteRetries do
+			local success, err = pcall(function()
+				ds:UpdateAsync(session.key, function(old: any)
+					untouched = type(old) == "table" and old.lock == nil and old.releasedBy == session.sessionId
+					if not untouched then
+						return nil
+					end
+					return { data = old.data, lock = newLock(session), savedAt = os.time() }
+				end)
+			end)
+			if success then
+				ok = true
+				break
+			end
+			warn(string.format("[DataService] reclaim %s failed (attempt %d): %s", session.key, attempt, tostring(err)))
+			task.wait(backoff(attempt))
+		end
+	end
+	session.lastWriteAt = os.clock()
+	session.writing = false
+	if not ok then
+		return false -- store trouble: the scheduler tries again after HANDOFF_RECLAIM_SECONDS
+	end
+	if not untouched then
+		onSessionLost(session)
+		return false
+	end
+	session.handedOffAt = nil
+	session.releasingFired = false
+	-- Changes made since the hand-off are only in memory: write them soon.
+	if not session.dirty then
+		session.dirty = true
+		session.dirtySince = os.clock()
+	end
+	return true
+end
+
+function DataService.isHandedOff(player: Player): boolean
+	local session = sessions[player]
+	return session ~= nil and session.handedOffAt ~= nil
+end
+
+-- [v2] A new hero save (02 §1.2): starter gear with fresh ids, no Sparks. nil if the hero is
+-- unknown, not playable, or already has a save.
+function DataService.createHero(player: Player, heroId: string, level: number): HeroSave?
+	local profile = DataService.getProfile(player)
+	if profile == nil or not isPlayableHero(heroId) or profile.heroes[heroId] ~= nil then
+		return nil
+	end
+	if type(level) ~= "number" or level ~= level then
+		level = 1
+	end
+	local hero = newHeroSave(profile, heroId, level)
+	profile.heroes[heroId] = hero
+	DataService.markDirty(player, "hero")
+	return hero
 end
 
 function DataService.nextItemId(player: Player): number
@@ -907,6 +1220,8 @@ function DataService.toClientProfile(profile: Profile): Types.ClientProfile
 		world = deepCopy(profile.world),
 		tutorial = deepCopy(profile.tutorial),
 		settings = deepCopy(profile.settings),
+		daily = deepCopy(profile.daily),
+		cosmetics = deepCopy(profile.cosmetics),
 	}
 end
 

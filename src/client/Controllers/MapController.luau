@@ -1,0 +1,833 @@
+--!strict
+-- The Map (05 §5.3, ARCHITECTURE §6.16). In the hub: island pins (Glimmerwood lit, Coralcrest
+-- Shores 🔒, two "?" pins), tap one → its 3 zones, each with ⚡ recommended Power and the only
+-- difficulty marker: green ✓ (you are at or above it), orange ! (might be hard) or 🔒. The selected
+-- zone shows its name and boss, then PLAY (Request StartZone) and, from L7, PLAY WITH FRIENDS
+-- (opens the Party panel with that zone chosen). In a party only the leader can Play. The first
+-- open is the Simple Mode moment: Lumi says "Tap the glowing zone!" and the lit zone glows.
+-- In a run the same screen shows the room map (GetMapData run shape).
+--
+-- The server decides everything (unlocks, Power status, who may start); this screen only draws
+-- GetMapData and sends one request per tap.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Types = require(Shared.Types)
+local Protocol = require(Shared.Net.Protocol)
+local Remotes = require(Shared.Net.Remotes)
+local StateEvents = require(Shared.Net.StateEvents)
+local ClientState = require(Shared.Net.ClientState)
+local UI = require(Shared.Config.UI)
+local Lumi = require(Shared.Config.Lumi)
+local Glimmerwood = require(Shared.Config.Glimmerwood)
+local Enemies = require(Shared.Config.Enemies)
+local Palette = require(Shared.Config.Palette)
+local Color = require(Shared.Util.Color)
+local Trove = require(Shared.Util.Trove)
+
+local UIFolder = script.Parent.Parent:WaitForChild("UI")
+local Theme = require(UIFolder.Theme)
+local Widgets = require(UIFolder.Widgets)
+local Glyphs = require(UIFolder.Glyphs)
+local Menu = require(UIFolder.Menu)
+
+-- Local layout/feel constants (not in Config; reported as contract gaps).
+local MENU_W = 760
+local MENU_H = 520
+local PIN_H = 70
+local ZONE_H = 112
+local INFO_H = 86
+local BOTTOM_H = 74
+local GAP = 10
+local REFETCH_DEBOUNCE = 0.6 -- Request is limited to 2/s for the whole client
+local UNKNOWN_PINS = 2 -- "?" pins after the real islands (05 §5.3 wireframe)
+local ROOM_TILE = 96
+
+-- Room kind → glyph for the run's room map (crowns are Elite-only, so the Elite room wears one).
+local ROOM_ICON: { [string]: string } = {
+	fight = "⚔️",
+	bonus = "🎁",
+	elite = Glyphs.ActionIcon.crown,
+	arena = Glyphs.ActionIcon.boss,
+}
+local BONUS_ICON: { [string]: string } = {
+	treasure = "🎁",
+	crystalSmash = "💎",
+	lanternGuard = "🏮",
+}
+
+local MapController = {}
+
+type ZoneData = {
+	id: string,
+	name: string,
+	unlocked: boolean,
+	cleared: boolean,
+	recommendedPower: number,
+	status: string,
+	boss: string?,
+	bossName: string?,
+}
+type IslandData = { id: string, name: string, unlocked: boolean, zones: { ZoneData } }
+type ZoneView = { toy: Widgets.ToyButton, title: TextLabel, power: TextLabel, badge: TextLabel }
+
+local registry: Types.Registry
+local trove = Trove.new()
+local menu: Menu.Menu
+
+-- Hub view
+local hubView: Frame
+local pinRow: Frame
+local islandTitle: TextLabel
+local zoneRow: Frame
+local zoneViews: { ZoneView } = {}
+local infoName: TextLabel
+local infoLine: TextLabel
+local infoNote: TextLabel
+local playToy: Widgets.ToyButton
+local friendsToy: Widgets.ToyButton
+local loadingLabel: TextLabel
+
+-- Run view
+local runView: Frame
+local runTitle: TextLabel
+local roomRow: Frame
+local runNote: TextLabel
+
+local mode: "hub" | "run" = "hub"
+local islands: { IslandData } = {}
+local selectedIsland = 1
+local selectedZone: string? = nil
+local busy = false
+local fetchToken = 0
+local lastFetchAt = -math.huge
+local stopGlow: (() -> ())? = nil
+local firstOpenSent = false
+local runRoomsTrove = trove:Extend()
+local pinTrove = trove:Extend()
+
+local okColor = Color.fromHex(Palette.MintGreen)
+local hardColor = Theme.rarityColor(Protocol.Rarity.Legendary)
+local islandColor = Color.fromHex(Palette.Glimmerwood.Dominant)
+
+---------------------------------------------------------------------------------------------
+-- Helpers
+
+local function controller(name: string): any
+	return registry and registry.Controllers[name]
+end
+
+local function playSound(key: string)
+	local Audio = controller("AudioController")
+	if Audio and Audio.play then
+		Audio.play(key)
+	end
+end
+
+local function toast(text: string, icon: string?)
+	local HUD = controller("HUDController")
+	if HUD and HUD.toast then
+		HUD.toast(text, icon)
+	end
+end
+
+local function errText(err: string?): string
+	return (err and (UI.Errors :: any)[err]) or "Try again"
+end
+
+local function request(kind: number, arg: any): Types.RequestResult
+	local ok, result = pcall(function()
+		return Remotes.wait().Request:InvokeServer(kind, arg)
+	end)
+	if ok and type(result) == "table" then
+		return result :: Types.RequestResult
+	end
+	return { ok = false, err = "unavailable" }
+end
+
+local function zoneLabel(zoneId: string): string
+	local z = (Glimmerwood.Zones :: any)[zoneId]
+	return if z and z.label then z.label else zoneId
+end
+
+local function isMiniBoss(bossKey: string?): boolean
+	local def = bossKey and (Enemies :: any)[bossKey]
+	return def ~= nil and def.miniBoss == true
+end
+
+local function statusMarker(status: string): (string, Color3)
+	if status == "locked" then
+		return Glyphs.ActionIcon.lock, Theme.Disabled
+	elseif status == "hard" then
+		return "!", hardColor
+	end
+	return "✓", okColor
+end
+
+local function findZone(zoneId: string?): ZoneData?
+	if zoneId == nil then
+		return nil
+	end
+	for _, island in islands do
+		for _, z in island.zones do
+			if z.id == zoneId then
+				return z
+			end
+		end
+	end
+	return nil
+end
+
+-- The "lit" zone: the first unlocked zone you have not cleared yet (else the last unlocked one).
+local function litZone(island: IslandData?): ZoneData?
+	if island == nil then
+		return nil
+	end
+	local lastUnlocked: ZoneData? = nil
+	for _, z in island.zones do
+		if z.unlocked then
+			if not z.cleared then
+				return z
+			end
+			lastUnlocked = z
+		end
+	end
+	return lastUnlocked
+end
+
+local function inParty(): boolean
+	return ClientState.party() ~= nil
+end
+
+local function endGlow()
+	if stopGlow then
+		stopGlow()
+		stopGlow = nil
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- Hub view: drawing
+
+local function refreshButtons()
+	local z = findZone(selectedZone)
+	local canPlay = z ~= nil and z.unlocked
+	local waiting = inParty() and not ClientState.isLeader()
+	if waiting then
+		playToy.setText("Waiting for the leader")
+		playToy.setColor(Theme.Disabled)
+	elseif not canPlay then
+		playToy.setText(Glyphs.ActionIcon.lock .. " PLAY")
+		playToy.setColor(Theme.Disabled)
+	else
+		playToy.setText(if busy then "…" else "PLAY")
+		playToy.setColor(Theme.Cyan)
+	end
+	playToy.label.TextColor3 = Theme.Ink
+	friendsToy.button.Visible = ClientState.isUnlocked("playWithFriends")
+	friendsToy.setColor(if canPlay then Theme.Gold else Theme.Disabled)
+	-- Without the friends button PLAY takes the whole row.
+	if friendsToy.button.Visible then
+		playToy.button.Size = UDim2.new(0.5, -GAP / 2, 1, 0)
+	else
+		playToy.button.Size = UDim2.fromScale(1, 1)
+	end
+end
+
+local function refreshInfo()
+	local z = findZone(selectedZone)
+	if z == nil then
+		infoName.Text = ""
+		infoLine.Text = ""
+		infoNote.Text = ""
+		return
+	end
+	infoName.Text = string.format("%s  %s", zoneLabel(z.id), z.name)
+	local marker = statusMarker(z.status)
+	local bossWord = if isMiniBoss(z.boss) then "Mini-boss" else "Boss"
+	local bossName = z.bossName or ""
+	infoLine.Text = string.format(
+		"%s%d %s     %s: %s %s",
+		Glyphs.ActionIcon.power,
+		z.recommendedPower,
+		marker,
+		bossWord,
+		Glyphs.ActionIcon.boss,
+		bossName
+	)
+	if not z.unlocked then
+		infoNote.Text = UI.Toasts.zoneLocked
+	elseif z.status == "hard" then
+		infoNote.Text = "This might be hard. Upgrade gear or bring friends!"
+	elseif z.cleared then
+		infoNote.Text = "Cleared! Play again for more loot."
+	else
+		infoNote.Text = ""
+	end
+end
+
+local function refreshZones()
+	local island = islands[selectedIsland]
+	local zones = if island then island.zones else {}
+	islandTitle.Text = if island then string.upper(island.name) else ""
+	for i, view in zoneViews do
+		local z = zones[i]
+		view.toy.button.Visible = z ~= nil
+		if z == nil then
+			continue
+		end
+		local marker, markerColor = statusMarker(z.status)
+		view.title.Text = zoneLabel(z.id)
+		if z.unlocked then
+			view.power.Text = string.format("%s%d %s", Glyphs.ActionIcon.power, z.recommendedPower, marker)
+			view.power.TextColor3 = markerColor
+			view.toy.setColor(if z.id == selectedZone then Theme.Cyan else Theme.Parchment)
+		else
+			view.power.Text = marker
+			view.power.TextColor3 = Theme.Ink
+			view.toy.setColor(Theme.Disabled)
+		end
+		view.title.TextColor3 = Theme.Ink
+		view.badge.Visible = z.cleared
+	end
+	refreshInfo()
+	refreshButtons()
+end
+
+local function selectZone(zoneId: string)
+	selectedZone = zoneId
+	refreshZones()
+end
+
+local function rebuildPins()
+	pinTrove:Clean()
+	local total = #islands + UNKNOWN_PINS
+	local width = UDim2.new(1 / total, -GAP, 1, 0)
+	for i, island in islands do
+		local all = #island.zones > 0
+		for _, z in island.zones do
+			all = all and z.cleared
+		end
+		local text = if island.unlocked
+			then island.name .. (if all then " ✓" else "")
+			else Glyphs.ActionIcon.lock .. " " .. island.name
+		local toy = Widgets.toyButton(
+			pinRow,
+			"Island_" .. island.id,
+			width,
+			nil,
+			if island.unlocked then islandColor else Theme.Disabled,
+			text,
+			20
+		)
+		toy.button.LayoutOrder = i
+		pinTrove:Add(toy.button)
+		if i == selectedIsland and island.unlocked then
+			toy.stroke.Color = Theme.Cyan
+			toy.stroke.Thickness = 4
+		end
+		pinTrove:Connect(toy.button.Activated, function()
+			playSound("UIClick")
+			if not island.unlocked then
+				toast("Coming soon!", "lock")
+				return
+			end
+			selectedIsland = i
+			local lit = litZone(island)
+			selectedZone = if lit then lit.id else nil
+			rebuildPins()
+			refreshZones()
+		end)
+	end
+	for j = 1, UNKNOWN_PINS do
+		local toy = Widgets.toyButton(pinRow, "Unknown" .. j, width, nil, Theme.Disabled, "?", 30)
+		toy.button.LayoutOrder = #islands + j
+		pinTrove:Add(toy.button)
+		toy.button.Active = false
+		toy.button.AutoButtonColor = false
+	end
+end
+
+local function applyHubData(data: any)
+	table.clear(islands)
+	if type(data) == "table" and type(data.islands) == "table" then
+		for _, raw in data.islands do
+			if type(raw) ~= "table" or type(raw.id) ~= "string" then
+				continue
+			end
+			local zones: { ZoneData } = {}
+			if type(raw.zones) == "table" then
+				for _, rz in raw.zones do
+					if type(rz) == "table" and type(rz.id) == "string" then
+						table.insert(zones, {
+							id = rz.id,
+							name = if type(rz.name) == "string" then rz.name else rz.id,
+							unlocked = rz.unlocked == true,
+							cleared = rz.cleared == true,
+							recommendedPower = tonumber(rz.recommendedPower) or 0,
+							status = if type(rz.status) == "string" then rz.status else "locked",
+							boss = if type(rz.boss) == "string" then rz.boss else nil,
+							bossName = if type(rz.bossName) == "string" then rz.bossName else nil,
+						})
+					end
+				end
+			end
+			table.insert(islands, {
+				id = raw.id,
+				name = if type(raw.name) == "string" then raw.name else raw.id,
+				unlocked = raw.unlocked == true,
+				zones = zones,
+			})
+		end
+	end
+	if islands[selectedIsland] == nil or not islands[selectedIsland].unlocked then
+		selectedIsland = 1
+	end
+	if findZone(selectedZone) == nil then
+		local lit = litZone(islands[selectedIsland])
+		selectedZone = if lit then lit.id else nil
+	end
+	rebuildPins()
+	refreshZones()
+end
+
+-- Simple Mode first open (05 §3.1 step 3): Lumi's line, the lit zone glows, then ack once.
+local function firstOpenMoment()
+	if firstOpenSent or ClientState.firstOpenDone(Protocol.FirstOpen.Map) then
+		return
+	end
+	firstOpenSent = true
+	local HUD = controller("HUDController")
+	if HUD and HUD.showLumi then
+		HUD.showLumi(Lumi.Hub.firstMap)
+	end
+	local lit = litZone(islands[selectedIsland])
+	if lit then
+		for i, z in islands[selectedIsland].zones do
+			if z.id == lit.id and zoneViews[i] then
+				endGlow()
+				stopGlow = Widgets.glow(zoneViews[i].toy.face)
+			end
+		end
+	end
+	Remotes.wait().Intent
+		:FireServer(Protocol.IntentAction.TutorialAck, Protocol.TutorialAck.FirstOpenPrefix .. Protocol.FirstOpen.Map)
+end
+
+---------------------------------------------------------------------------------------------
+-- Run view: the room map
+
+local function applyRunData(data: any)
+	runRoomsTrove:Clean()
+	if type(data) ~= "table" then
+		runTitle.Text = "Map"
+		return
+	end
+	local level = tonumber(data.level)
+	local name = if type(data.name) == "string" then data.name else zoneLabel(tostring(data.zoneId))
+	runTitle.Text = if level then string.format("%s  ·  Lv %d", name, level) else name
+	local rooms = if type(data.rooms) == "table" then data.rooms else {}
+	local n = #rooms
+	local currentKind = ""
+	for i, room in rooms do
+		if type(room) ~= "table" then
+			continue
+		end
+		local kind = if type(room.kind) == "string" then room.kind else "fight"
+		local icon = ROOM_ICON[kind] or "⚔️"
+		if kind == "bonus" and type(room.bonusKind) == "string" then
+			icon = BONUS_ICON[room.bonusKind] or icon
+		end
+		local current = room.current == true
+		local cleared = room.cleared == true
+		if current then
+			currentKind = kind
+		end
+		local color = if current then Theme.Cyan elseif cleared then Theme.Parchment else Theme.Disabled
+		local tile = Widgets.frame(roomRow, "Room" .. i, UDim2.fromOffset(ROOM_TILE, ROOM_TILE), nil, color)
+		tile.LayoutOrder = i * 2
+		Widgets.corner(tile, 0.25)
+		local stroke = Widgets.stroke(tile, if current then 4 else 2)
+		if kind == "elite" then
+			stroke.Color = Theme.Elite
+		end
+		runRoomsTrove:Add(tile)
+		local glyph = Widgets.label(tile, "Icon", icon, 38, UDim2.new(1, 0, 0.7, 0), nil, true)
+		glyph.TextTransparency = if cleared and not current then 0.4 else 0
+		local caption = Widgets.label(
+			tile,
+			"Caption",
+			if current then "You" else tostring(i),
+			18,
+			UDim2.new(1, 0, 0.3, 0),
+			UDim2.fromScale(0, 0.68),
+			true
+		)
+		caption.TextColor3 = if current then Theme.Ink else Theme.Text
+		if current then
+			Widgets.noStroke(caption)
+		end
+		if cleared then
+			local tick =
+				Widgets.label(tile, "Cleared", "✓", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -22, 0, -8), true)
+			tick.TextColor3 = okColor
+			tick.ZIndex = 3
+		end
+		if i < n then
+			local link = Widgets.label(roomRow, "Link" .. i, "➜", 22, UDim2.fromOffset(24, ROOM_TILE), nil, true)
+			link.LayoutOrder = i * 2 + 1
+			link.TextColor3 = Color.fromHex(Palette.GoldenTrail)
+			runRoomsTrove:Add(link)
+		end
+	end
+	runNote.Text = if currentKind == "arena"
+		then "Boss room! Dodge the red circles."
+		elseif currentKind == "bonus" then "Bonus room: grab the extra loot!"
+		else "Follow the golden path to the next door."
+end
+
+---------------------------------------------------------------------------------------------
+-- Fetching
+
+local function fetch()
+	fetchToken += 1
+	local token = fetchToken
+	lastFetchAt = os.clock()
+	loadingLabel.Visible = #islands == 0 and mode == "hub"
+	task.spawn(function()
+		local result = request(Protocol.RequestKind.GetMapData, nil)
+		if token ~= fetchToken or not menu.isOpen() then
+			return
+		end
+		loadingLabel.Visible = false
+		if not result.ok then
+			if result.err ~= "rateLimited" then
+				toast(errText(result.err))
+			end
+			return
+		end
+		local data = result.data
+		-- The server answers with the shape for where we really are (hub or run).
+		local isRunShape = type(data) == "table" and type(data.rooms) == "table"
+		mode = if isRunShape then "run" else "hub"
+		hubView.Visible = mode == "hub"
+		runView.Visible = mode == "run"
+		menu.title.Text = if mode == "run" then "ROOM MAP" else "MAP"
+		if mode == "run" then
+			applyRunData(data)
+		else
+			applyHubData(data)
+			firstOpenMoment()
+		end
+	end)
+end
+
+-- Refetch on changes, but never faster than the shared Request budget allows.
+local function scheduleFetch()
+	if not menu.isOpen() then
+		return
+	end
+	local wait = math.max(0, REFETCH_DEBOUNCE - (os.clock() - lastFetchAt))
+	local token = fetchToken
+	task.delay(wait, function()
+		if token == fetchToken and menu.isOpen() then
+			fetch()
+		end
+	end)
+end
+
+---------------------------------------------------------------------------------------------
+-- Actions
+
+local function startZone(zoneId: string)
+	if busy then
+		return
+	end
+	busy = true
+	refreshButtons()
+	local HUD = controller("HUDController")
+	if HUD and HUD.setTravelRetry then
+		-- "Try again" on a failed teleport re-sends exactly this request.
+		HUD.setTravelRetry(function()
+			request(Protocol.RequestKind.StartZone, zoneId)
+		end)
+	end
+	local result = request(Protocol.RequestKind.StartZone, zoneId)
+	busy = false
+	if result.ok then
+		playSound("UIConfirm")
+		if inParty() then
+			toast("Party: get Ready!", "flag")
+		end
+		menu.close()
+	else
+		toast(errText(result.err))
+		refreshButtons()
+	end
+end
+
+local function onPlay()
+	playSound("UIClick")
+	local z = findZone(selectedZone)
+	if z == nil then
+		return
+	end
+	if inParty() and not ClientState.isLeader() then
+		toast(UI.Errors.notLeader)
+		return
+	end
+	if not z.unlocked then
+		toast(UI.Toasts.zoneLocked, "lock")
+		return
+	end
+	task.spawn(startZone, z.id)
+end
+
+local function onFriends()
+	playSound("UIClick")
+	local z = findZone(selectedZone)
+	if z == nil or not z.unlocked then
+		toast(UI.Toasts.zoneLocked, "lock")
+		return
+	end
+	local Party = controller("PartyController")
+	if Party == nil or Party.open == nil then
+		return
+	end
+	if Party.setZone then
+		Party.setZone(z.id)
+	end
+	menu.close()
+	Party.open()
+end
+
+---------------------------------------------------------------------------------------------
+-- Build
+
+local function buildHubView()
+	hubView = Widgets.frame(menu.body, "Hub", UDim2.fromScale(1, 1))
+
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Name = "Content"
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.Size = UDim2.new(1, 0, 1, -BOTTOM_H - GAP)
+	scroll.CanvasSize = UDim2.new()
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	scroll.ScrollBarThickness = 6
+	scroll.Parent = hubView
+	local list = Instance.new("UIListLayout")
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Padding = UDim.new(0, GAP)
+	list.Parent = scroll
+
+	pinRow = Widgets.frame(scroll, "Islands", UDim2.new(1, -8, 0, PIN_H))
+	pinRow.LayoutOrder = 1
+	local pinList = Instance.new("UIListLayout")
+	pinList.FillDirection = Enum.FillDirection.Horizontal
+	pinList.SortOrder = Enum.SortOrder.LayoutOrder
+	pinList.Padding = UDim.new(0, GAP)
+	pinList.Parent = pinRow
+
+	islandTitle = Widgets.label(scroll, "IslandTitle", "", 24, UDim2.new(1, -8, 0, 30), nil, true)
+	islandTitle.LayoutOrder = 2
+	islandTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+	zoneRow = Widgets.frame(scroll, "Zones", UDim2.new(1, -8, 0, ZONE_H))
+	zoneRow.LayoutOrder = 3
+	local zoneList = Instance.new("UIListLayout")
+	zoneList.FillDirection = Enum.FillDirection.Horizontal
+	zoneList.SortOrder = Enum.SortOrder.LayoutOrder
+	zoneList.Padding = UDim.new(0, GAP)
+	zoneList.Parent = zoneRow
+	for i = 1, #Glimmerwood.ZoneOrder do
+		local toy = Widgets.toyButton(
+			zoneRow,
+			"Zone" .. i,
+			UDim2.new(1 / #Glimmerwood.ZoneOrder, -GAP, 1, 0),
+			nil,
+			Theme.Parchment,
+			"",
+			20
+		)
+		toy.button.LayoutOrder = i
+		toy.label.Visible = false
+		local title = Widgets.label(toy.face, "Title", "", 34, UDim2.new(1, 0, 0.55, 0), nil, true)
+		title.ZIndex = 4
+		Widgets.noStroke(title)
+		local power = Widgets.label(toy.face, "Power", "", 22, UDim2.new(1, 0, 0.4, 0), UDim2.fromScale(0, 0.52), true)
+		power.ZIndex = 4
+		local badge =
+			Widgets.label(toy.face, "Cleared", "🏁", 22, UDim2.fromOffset(30, 30), UDim2.new(1, -32, 0, 2), true)
+		badge.ZIndex = 4
+		badge.Visible = false
+		zoneViews[i] = { toy = toy, title = title, power = power, badge = badge }
+		trove:Connect(toy.button.Activated, function()
+			local island = islands[selectedIsland]
+			local z = island and island.zones[i]
+			if z == nil then
+				return
+			end
+			playSound("UIClick")
+			endGlow()
+			if not z.unlocked then
+				toast(UI.Toasts.zoneLocked, "lock")
+			end
+			selectZone(z.id)
+		end)
+	end
+
+	local info = Widgets.frame(scroll, "Info", UDim2.new(1, -8, 0, INFO_H), nil, Theme.Ink)
+	info.LayoutOrder = 4
+	info.BackgroundTransparency = 0.5
+	Widgets.corner(info, 0.15)
+	infoName = Widgets.label(info, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, 4), true)
+	infoName.TextXAlignment = Enum.TextXAlignment.Left
+	infoLine = Widgets.label(info, "Line", "", 20, UDim2.new(1, -20, 0, 24), UDim2.fromOffset(10, 36), false)
+	infoLine.TextXAlignment = Enum.TextXAlignment.Left
+	infoNote = Widgets.label(info, "Note", "", 18, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 60), false)
+	infoNote.TextXAlignment = Enum.TextXAlignment.Left
+	infoNote.TextColor3 = Theme.Gold
+
+	loadingLabel = Widgets.label(hubView, "Loading", "…", 40, UDim2.fromScale(1, 0.5), nil, true)
+	loadingLabel.Visible = false
+
+	local bottom = Widgets.frame(hubView, "Bottom", UDim2.new(1, 0, 0, BOTTOM_H), UDim2.new(0, 0, 1, -BOTTOM_H))
+	playToy = Widgets.toyButton(bottom, "Play", UDim2.new(0.5, -GAP / 2, 1, 0), nil, Theme.Cyan, "PLAY", 30)
+	friendsToy = Widgets.toyButton(
+		bottom,
+		"PlayWithFriends",
+		UDim2.new(0.5, -GAP / 2, 1, 0),
+		UDim2.new(0.5, GAP / 2, 0, 0),
+		Theme.Gold,
+		"PLAY WITH FRIENDS",
+		24
+	)
+	friendsToy.label.TextColor3 = Theme.Ink
+	Widgets.noStroke(playToy.label)
+	Widgets.noStroke(friendsToy.label)
+	trove:Connect(playToy.button.Activated, onPlay)
+	trove:Connect(friendsToy.button.Activated, onFriends)
+end
+
+local function buildRunView()
+	runView = Widgets.frame(menu.body, "Run", UDim2.fromScale(1, 1))
+	runView.Visible = false
+	runTitle = Widgets.label(runView, "Zone", "", 28, UDim2.new(1, 0, 0, 40), nil, true)
+	local holder = Instance.new("ScrollingFrame")
+	holder.Name = "Rooms"
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.Size = UDim2.new(1, 0, 0, ROOM_TILE + 24)
+	holder.Position = UDim2.fromOffset(0, 60)
+	holder.CanvasSize = UDim2.new()
+	holder.AutomaticCanvasSize = Enum.AutomaticSize.X
+	holder.ScrollingDirection = Enum.ScrollingDirection.X
+	holder.ScrollBarThickness = 6
+	holder.Parent = runView
+	roomRow = Widgets.frame(holder, "Row", UDim2.fromScale(1, 1))
+	roomRow.AutomaticSize = Enum.AutomaticSize.X
+	local list = Instance.new("UIListLayout")
+	list.FillDirection = Enum.FillDirection.Horizontal
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	list.VerticalAlignment = Enum.VerticalAlignment.Center
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Padding = UDim.new(0, 6)
+	list.Parent = roomRow
+	runNote =
+		Widgets.label(runView, "Note", "", 22, UDim2.new(1, 0, 0, 34), UDim2.fromOffset(0, ROOM_TILE + 100), false)
+end
+
+---------------------------------------------------------------------------------------------
+-- Public API
+
+function MapController.open()
+	-- Hub or a run only: the prologue has no Map.
+	if not ClientState.inHub() and ClientState.zone() == nil then
+		return
+	end
+	if not ClientState.isUnlocked("map") then
+		return
+	end
+	mode = if ClientState.inHub() then "hub" else "run"
+	hubView.Visible = mode == "hub"
+	runView.Visible = mode == "run"
+	if not menu.open() then
+		return
+	end
+	refreshButtons()
+	fetch()
+end
+
+function MapController.close()
+	menu.close()
+end
+
+function MapController.isOpen(): boolean
+	return menu ~= nil and menu.isOpen()
+end
+
+---------------------------------------------------------------------------------------------
+-- Lifecycle
+
+function MapController.Init(reg: Types.Registry)
+	registry = reg
+	menu = Menu.new({
+		name = "Map",
+		title = "MAP",
+		displayOrder = 13,
+		width = MENU_W,
+		height = MENU_H,
+		controller = controller,
+	}, trove)
+	buildHubView()
+	buildRunView()
+	trove:Add(menu.onClosed(function()
+		endGlow()
+		fetchToken += 1
+	end))
+end
+
+function MapController.Start()
+	local E = Protocol.StateEvent
+	trove:Add(ClientState.onChanged(function(what: string)
+		if not menu.isOpen() then
+			return
+		end
+		if what == "world" or what == "level" then
+			scheduleFetch() -- a zone opened or Power changed the ✓ / ! markers
+		elseif what == "party" then
+			refreshButtons()
+		end
+	end))
+	trove:Add(StateEvents.on(E.Room, function()
+		if mode == "run" then
+			scheduleFetch()
+		end
+	end))
+	-- Travel or a new run: the screen is stale.
+	trove:Add(StateEvents.on(E.Teleport, function()
+		menu.close()
+	end))
+	trove:Add(StateEvents.on(E.ZoneStart, function()
+		menu.close()
+	end))
+	trove:Add(StateEvents.on(E.Countdown, function(ev)
+		if ev.reason == "party" and (tonumber(ev.seconds) or 0) > 0 then
+			menu.close()
+		end
+	end))
+	trove:Connect(Players.LocalPlayer.CharacterRemoving, function()
+		busy = false
+	end)
+end
+
+function MapController.Destroy()
+	menu.close()
+	trove:Clean()
+end
+
+return MapController

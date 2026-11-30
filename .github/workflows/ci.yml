@@ -25,10 +25,13 @@ jobs:
       - name: Lint (Selene)
         run: selene src tests
 
-      - name: Build place (Rojo)
+      - name: Build places (Rojo)
+        # default = the Studio "Dev" place (whole loop in one place); the other three ship (06 §14).
         run: |
           mkdir -p build
-          rojo build default.project.json --output build/Shardfall.rbxl
+          for project in default prologue hub run; do
+            rojo build "$project.project.json" --output "build/$project.rbxl"
+          done
 
       - name: Strict type check (luau-lsp)
         # --!strict is only verified across modules with a sourcemap and the Roblox definitions.

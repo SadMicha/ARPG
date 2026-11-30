@@ -9,6 +9,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Types = require(Shared.Types)
 local Items = require(Shared.Config.Items)
 local Heroes = require(Shared.Config.Heroes)
+local Legendaries = require(Shared.Config.Legendaries)
 local Power = require(Shared.Logic.Power)
 local ClientState = require(Shared.Net.ClientState)
 
@@ -20,7 +21,21 @@ local function base(item: Item): any
 	return Items.Bases[item.b]
 end
 
+-- The Legendary power of an item (03 §4), or nil.
+function ItemInfo.legendary(item: Item): Types.LegendaryDef?
+	local lp = item.lp
+	if lp == nil or item.r < 4 then
+		return nil
+	end
+	return (Legendaries.List :: any)[lp]
+end
+
+-- Legendary items carry their power's name ("Thundernap Hammer"); everything else the base name.
 function ItemInfo.name(item: Item): string
+	local legendary = ItemInfo.legendary(item)
+	if legendary then
+		return legendary.name
+	end
 	local b = base(item)
 	return if b then b.name else "Mystery Item"
 end
@@ -113,6 +128,36 @@ end
 function ItemInfo.equipTaught(): boolean
 	local profile = ClientState.get()
 	return profile ~= nil and profile.tutorial.equipTaught == true
+end
+
+-- Power of `item` if it had these stat lines at this item level (Forge preview).
+function ItemInfo.powerWith(item: Item, lines: { { number } }, itemLevel: number): number
+	local copy = table.clone(item)
+	copy.s = lines
+	copy.il = itemLevel
+	return ItemInfo.power(copy)
+end
+
+-- A clear upgrade for the active hero (the same rule Sell junk uses on the server).
+function ItemInfo.isUpgrade(item: Item): boolean
+	local _, sign = ItemInfo.compare(item)
+	return sign > 0 and (ItemInfo.canEquip(item))
+end
+
+-- Is this item worn by any hero (gear), and by which one?
+function ItemInfo.wornBy(itemId: number): string?
+	local profile = ClientState.get()
+	if profile == nil then
+		return nil
+	end
+	for heroId, hero in profile.heroes do
+		for _, worn in hero.gear do
+			if worn.id == itemId then
+				return heroId
+			end
+		end
+	end
+	return nil
 end
 
 return ItemInfo

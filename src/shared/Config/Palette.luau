@@ -60,10 +60,26 @@ local Palette = {
 		Fog = "#FFE9C9",
 	},
 
+	Glimmerwood = {
+		Dominant = "#1E8C5A", -- Emerald (blue-leaning, darker than Mint Green)
+		Accent = "#E8B84A", -- Lantern Gold (<= 60% saturation so Rare beams still win)
+		Ground = "#7DB88A", -- Moss
+		Shadow = "#3E5C6E",
+		Fog = "#CFEBD2",
+		EnemyBody = "#2E3B3A",
+		Bark = "#5A4632", -- trunks, logs, stumps (dark, low saturation)
+		MushroomCap = "#C9A9E8", -- soft lilac caps; never cyan, never full green
+	},
+
+	-- Hub-only accents
+	PrismCrystal = "#DDEBFF",
+	GoldenTrail = "#F6D77A", -- soft gold floor dots: "follow me" (pale, never Rare Gold)
+
 	-- 5.1 / 5.2 post-processing tints
 	ColorCorrectionTint = "#FFF4E6",
 	SunfallCoveTint = "#FFF1DD",
 	LumenSquareTint = "#FFF0DA",
+	GlimmerwoodTint = "#F2FFF0",
 }
 
 return Palette

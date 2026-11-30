@@ -1,9 +1,14 @@
 --!strict
--- Builds the placeholder world at server start (docs/tech/ARCHITECTURE.md §4, §5.10; 06 §1-§5).
+-- Builds the Sunfall Cove prologue at server start (docs/tech/ARCHITECTURE.md §4, §5.10; 06 §1-§5).
 -- "Toy box at golden hour": chunky Parts/WedgeParts in the biome palettes, flat SmoothPlastic,
 -- Neon only on gameplay things (portal, fountain ring, boss-door frame). Everything lives under
--- Workspace.World: one Atomic Model per room (streams as a unit), the Hub, and a Persistent folder
--- of doors + the exit portal (they must exist on the client before the player reaches them).
+-- Workspace.World: one Atomic Model per room (streams as a unit) and a Persistent folder of doors
+-- + the exit portal (they must exist on the client before the player reaches them).
+--
+-- [v2] Places: the prologue is built only where it is hosted (Prologue and Dev places). Lumen
+-- Square belongs to HubBuilder (X = 400) and Glimmerwood runs to GlimmerwoodBuilder (X >= 1200),
+-- so in the Dev place the three areas sit side by side. WorldBuilder still owns Workspace.World,
+-- the sea under prologue + hub, the first SpawnLocation and Lighting (global, or per player in Dev).
 --
 -- Layout numbers all come from Config/Zones (floor top at Y = 0). Decoration placement uses a
 -- fixed-seed Random so every server builds the same diorama.
@@ -11,7 +16,6 @@
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -22,7 +26,11 @@ local Palette = require(Shared.Config.Palette)
 local LightingConfig = require(Shared.Config.Lighting)
 local Heroes = require(Shared.Config.Heroes)
 local UIConfig = require(Shared.Config.UI)
+local HubConfig = require(Shared.Config.Hub)
+local Places = require(Shared.Config.Places)
+local Glimmerwood = require(Shared.Config.Glimmerwood)
 local Color = require(Shared.Util.Color)
+local PlaceKind = require(Shared.Util.PlaceKind)
 
 -- Prop colors the Palette does not list yet (reported as a contract gap). Kept at <= 60%
 -- saturation so reserved gameplay colors stay the loudest thing on screen (06 §1 rule 6).
@@ -37,7 +45,6 @@ local HEX_BRASS = "#C8A46E"
 local HEX_ROPE = "#D9C29A"
 local HEX_SKIN = "#E9B48A"
 local HEX_PRISM = "#B9A6F0"
-local HEX_LANTERN = "#FFD9A0"
 
 -- Geometry constants that are art direction, not tuning (not in Config).
 local SEA_TOP_Y = -2.5 -- water surface; floors sit 2.5 studs above it like toy islands
@@ -47,8 +54,11 @@ local BOUNDS_HEIGHT = 200 -- RoomBounds parts are very tall (§4)
 local DOOR_HEIGHT = 10
 local SPAWN_ROOT_Y = 3.5 -- HumanoidRootPart height for a 2-stud-leg R6 hero, plus a small drop
 local SHADOW_MIN_SIZE = 2 -- props smaller than this do not cast shadows (06 §5.1)
-local PROMPT_DISTANCE = 12 -- statues and the Map stand (matches ZoneService pick range)
-local HUB_LANTERNS = 12 -- 06 §5.2 Lumen Square: 12 lantern PointLights, no shadows
+local PROMPT_DISTANCE = 12 -- statues (matches ZoneService pick range)
+local SEA_MARGIN = 120 -- water reaches this far past the outermost island
+local WAITING_GLADE_SIZE = 24 -- Run place arrival glade
+local WAITING_GLADE_OFFSET_Z = 60 -- north of the run origin, clear of the start clearing
+local LIGHTING_ATTRIBUTE = Protocol.PlayerAttr.LightingPreset -- per-player preset, applied by the client
 local DECOR_SEED = 20240611
 
 local WorldBuilder = {}
@@ -931,183 +941,31 @@ local function buildPortal()
 	portal = { model = m, gate = gate, light = light, parts = parts, open = false }
 end
 
----------------------------------------------------------------------------------------------
--- Hub stub: Lumen Square (ROADMAP MVP). An empty plaza, a Map stand, 3 dim locked stations.
-
-local Hub = Zones.HubStub
-local LumenPal = Palette.LumenSquare
-
-local function lantern(parent: Instance, x: number, z: number)
-	block(parent, "LanternPost", Vector3.new(0.8, 6, 0.8), CFrame.new(x, 3, z), hex(HEX_WOOD_DARK))
-	local lamp = block(parent, "Lantern", Vector3.new(1.4, 1.6, 1.4), CFrame.new(x, 6.6, z), hex(HEX_LANTERN))
-	lamp.CastShadow = false
-	local roof = wedge(parent, "LanternCap", Vector3.new(1.8, 0.8, 1.8), CFrame.new(x, 7.8, z), hex(LumenPal.Accent))
-	roof.CastShadow = false
-	local light = Instance.new("PointLight")
-	light.Color = hex(HEX_LANTERN)
-	light.Range = 14
-	light.Brightness = 1
-	light.Shadows = false
-	light.Parent = lamp
-end
-
-local function house(parent: Instance, x: number, z: number, w: number, d: number, yaw: number)
-	local cf = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
-	local h = 8
-	local wall = block(parent, "House", Vector3.new(w, h, d), cf * CFrame.new(0, h / 2, 0), hex(LumenPal.Dominant))
-	tag(wall, Protocol.Tag.Occluder)
-	-- Two wedges make a gable roof in Roof Teal.
-	local roofH = 4
-	local r1 = wedge(
-		parent,
-		"Roof",
-		Vector3.new(w + 1, roofH, d / 2 + 0.5),
-		cf * CFrame.new(0, h + roofH / 2, -d / 4 - 0.25) * CFrame.Angles(0, math.pi, 0),
-		hex(LumenPal.Accent)
-	)
-	local r2 = wedge(
-		parent,
-		"Roof",
-		Vector3.new(w + 1, roofH, d / 2 + 0.5),
-		cf * CFrame.new(0, h + roofH / 2, d / 4 + 0.25),
-		hex(LumenPal.Accent)
-	)
-	tag(r1, Protocol.Tag.Occluder)
-	tag(r2, Protocol.Tag.Occluder)
-	block(parent, "Door", Vector3.new(2.2, 3.6, 0.4), cf * CFrame.new(0, 1.8, -d / 2 - 0.1), hex(HEX_WOOD_DARK))
-	block(parent, "Window", Vector3.new(1.6, 1.6, 0.3), cf * CFrame.new(w / 4 + 0.5, 5, -d / 2 - 0.1), hex(HEX_LANTERN))
-end
-
-local function mapStand(parent: Instance)
-	local x, z = Hub.mapStand[1], Hub.mapStand[2]
-	local m = Instance.new("Model")
-	m.Name = "MapStand"
-	m.Parent = parent
-	local base = solid(block(m, "Base", Vector3.new(5, 3, 3), CFrame.new(x, 1.5, z), hex(HEX_WOOD)))
-	local top = block(
-		m,
-		"Top",
-		Vector3.new(6.4, 0.6, 4.2),
-		CFrame.new(x, 3.6, z) * CFrame.Angles(math.rad(-15), 0, 0),
-		hex(HEX_WOOD_DARK)
-	)
-	local map = block(m, "Map", Vector3.new(5.6, 0.3, 3.4), top.CFrame * CFrame.new(0, 0.4, 0), hex(Palette.Parchment))
-	map.CastShadow = false
-	-- One lit island on the map (Glimmerwood ✓ in 05 §5.3); the rest are dark silhouettes.
-	cylinder(m, "Island", 1.4, 0.3, (map.CFrame * CFrame.new(-1.2, 0.25, 0.3)).Position, hex(LumenPal.Accent))
-	cylinder(m, "IslandDark", 1.1, 0.3, (map.CFrame * CFrame.new(1.4, 0.25, -0.5)).Position, hex(Palette.Disabled))
-	local glow = Instance.new("PointLight")
-	glow.Color = hex(HEX_LANTERN)
-	glow.Range = 10
-	glow.Brightness = 1.5
-	glow.Shadows = false
-	glow.Parent = map
-
-	base:SetAttribute(Protocol.Attr.InteractId, Protocol.InteractId.MapStand)
-	tag(base, Protocol.Tag.Interactable)
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "Prompt"
-	prompt.ActionText = "Adventure"
-	prompt.ObjectText = "Map"
-	prompt.HoldDuration = 0
-	prompt.RequiresLineOfSight = false
-	prompt.MaxActivationDistance = PROMPT_DISTANCE
-	prompt.Parent = base
-	billboardText(base, "Map", 6.5, Palette.Text, false)
-	interactables[Protocol.InteractId.MapStand] = base
-end
-
-local function lockedStation(parent: Instance, st: any)
-	local x, z = st.pos[1], st.pos[2]
-	local dimStone = hex(LumenPal.Dominant):Lerp(hex(Palette.Disabled), 0.6)
-	local m = newModel(parent, "Station_" .. st.id, Enum.ModelStreamingMode.Atomic)
-	solid(block(m, "Counter", Vector3.new(7, 3, 3), CFrame.new(x, 1.5, z), dimStone))
-	for _, s in { -1, 1 } do
-		block(m, "Pole", Vector3.new(0.6, 5, 0.6), CFrame.new(x + s * 3.2, 5.5, z), Color.darken(dimStone, 0.15))
+-- One water plane under the prologue and (Dev place) Lumen Square: the islands sit in it side by
+-- side. It collides so a hero who slips past a wall lands on water instead of falling into the void.
+-- Glimmerwood runs (X >= Places.Dev.RunSlotOriginX) bring their own forest floor.
+local function buildSea()
+	local hostsPrologue, hostsHub = PlaceKind.hosts("prologue"), PlaceKind.hosts("hub")
+	if not hostsPrologue and not hostsHub then
+		return
 	end
-	local roofColor = hex(LumenPal.Accent):Lerp(hex(Palette.Disabled), 0.6)
-	wedge(m, "Awning", Vector3.new(8, 1.6, 4), CFrame.new(x, 8.8, z), roofColor)
-	-- Padlock: chunky body + shackle (lock = "not yet", 05 §2 ~7:15).
-	block(m, "LockBody", Vector3.new(1.8, 1.6, 0.8), CFrame.new(x, 4.2, z - 1.6), hex(HEX_BRASS))
-	block(m, "LockShackle", Vector3.new(1.2, 1, 0.5), CFrame.new(x, 5.4, z - 1.6), hex(HEX_STONE_DARK))
-	local label = block(m, "LabelAnchor", Vector3.new(1, 1, 1), CFrame.new(x, 6, z), dimStone)
-	label.Transparency = 1
-	billboardText(label, string.format("%s · Lv %d", st.name, st.level), 4.5, Palette.Disabled, true)
-end
-
-local function buildHub()
-	local m = newModel(worldFolder, "Hub", Enum.ModelStreamingMode.Atomic)
-	roomModels.hub = m
-	local cx, cz, sx, sz = boxOf(Hub.floor)
-	island(m, "Floor", Hub.floor, hex(LumenPal.Ground))
-	-- 4 x 4 checker of plaza tiles: cheap pattern, reads as "town square".
-	local tile = sx / 4
-	for i = 0, 3 do
-		for j = 0, 3 do
-			if (i + j) % 2 == 0 then
-				local t = block(
-					m,
-					"Tile",
-					Vector3.new(tile - 0.6, 0.2, tile - 0.6),
-					CFrame.new(cx - sx / 2 + tile * (i + 0.5), 0.05, cz - sz / 2 + tile * (j + 0.5)),
-					hex(LumenPal.Dominant)
-				)
-				t.CastShadow = false
-			end
+	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+	local function cover(cx: number, cz: number, sx: number, sz: number)
+		minX = math.min(minX, cx - sx / 2 - SEA_MARGIN)
+		maxX = math.max(maxX, cx + sx / 2 + SEA_MARGIN)
+		minZ = math.min(minZ, cz - sz / 2 - SEA_MARGIN)
+		maxZ = math.max(maxZ, cz + sz / 2 + SEA_MARGIN)
+	end
+	if hostsPrologue then
+		for _, roomId in Zones.Prologue.RoomOrder do
+			local f = (Rooms :: any)[roomId].floor
+			cover(f[1], f[2], f[3], f[4])
 		end
 	end
-	edgeWalls(m, Hub.floor, {})
-	roomBounds(m, Hub.id, Hub.bounds)
-	spawnPoint(m, Hub.id, "hub", Hub.spawn[1], Hub.spawn[2])
-
-	-- Houses frame the plaza on three sides, lanterns ring it (12 lights total).
-	house(m, cx - sx / 2 + 7, cz - sz / 2 + 6, 10, 8, math.rad(10))
-	house(m, cx + sx / 2 - 7, cz - sz / 2 + 6, 10, 8, math.rad(-10))
-	house(m, cx - sx / 2 + 6, cz + 6, 8, 10, math.rad(90))
-	house(m, cx + sx / 2 - 6, cz + 6, 8, 10, math.rad(-90))
-	-- Lanterns along the plaza edges, clear of the corner houses (HUB_LANTERNS lights in total).
-	local inset = sx / 2 - 3
-	local spots = {
-		{ -30, inset },
-		{ -15, inset },
-		{ 0, inset },
-		{ 15, inset },
-		{ 30, inset },
-		{ -15, -inset },
-		{ 0, -inset },
-		{ 15, -inset },
-		{ inset, -18 },
-		{ inset, 20 },
-		{ -inset, -18 },
-		{ -inset, 20 },
-	}
-	for i = 1, math.min(HUB_LANTERNS, #spots) do
-		lantern(m, cx + spots[i][1], cz + spots[i][2])
+	if hostsHub then
+		local b = HubConfig.bounds
+		cover(b[1], b[2], b[3], b[4])
 	end
-	-- Side piece: a little Prism-shard fountain (no gameplay, no Neon), off the spawn -> Map path.
-	local fx, fz = cx + 18, cz + 12
-	cylinder(m, "PlazaFountain", 8, 1, Vector3.new(fx, 0.5, fz), hex(LumenPal.Dominant))
-	local pw = cylinder(m, "PlazaWater", 6.6, 1.05, Vector3.new(fx, 0.55, fz), hex(Sunfall.Dominant))
-	pw.Transparency = 0.15
-	wedge(
-		m,
-		"PlazaShard",
-		Vector3.new(1.6, 4, 1.6),
-		CFrame.new(fx, 3, fz) * CFrame.Angles(0, 0.6, math.rad(8)),
-		hex(HEX_PRISM)
-	)
-
-	mapStand(m)
-	for _, st in Hub.LockedStations do
-		lockedStation(m, st)
-	end
-end
-
-local function buildSea()
-	-- One big water plane under everything (prologue and hub are islands in it). It collides so a
-	-- hero that slips past a wall lands on water instead of falling into the void.
-	local minX, maxX = -220, Hub.floor[1] + 140
-	local minZ, maxZ = -360, 140
 	local sea = solid(
 		block(
 			worldFolder,
@@ -1121,20 +979,56 @@ local function buildSea()
 	sea.CanQuery = false
 end
 
+-- Run place only: a small mossy glade where characters wait for the hand-off (the run itself is
+-- built by GlimmerwoodBuilder once ZoneService.startRun has a plan). Without it the first
+-- character would fall into the void before the run exists.
+local function buildWaitingGlade(x: number, z: number)
+	local m = newModel(worldFolder, "WaitingGlade", Enum.ModelStreamingMode.Atomic)
+	local box = { x, z, WAITING_GLADE_SIZE, WAITING_GLADE_SIZE }
+	-- A plain slab, not island(): there is no sea under the Run place for a foam rim to sit on.
+	solid(block(m, "Floor", Vector3.new(box[3], 4, box[4]), CFrame.new(x, -2, z), hex(Palette.Glimmerwood.Ground)))
+	edgeWalls(m, box, {})
+	for i = 1, 6 do
+		local a = i / 6 * math.pi * 2
+		local r = WAITING_GLADE_SIZE / 2 + 3
+		local trunk = cylinder(
+			m,
+			"Trunk",
+			2.4,
+			8,
+			Vector3.new(x + math.cos(a) * r, 4, z + math.sin(a) * r),
+			hex(Palette.Glimmerwood.Bark)
+		)
+		trunk.CastShadow = true
+		ball(m, "Canopy", 8, trunk.Position + Vector3.new(0, 6, 0), hex(Palette.Glimmerwood.Dominant))
+	end
+end
+
+-- Where the very first character appears, before ZoneService/TravelService place it properly.
+local function firstSpawnPoint(): (number, number)
+	if PlaceKind.hosts("prologue") then
+		return Rooms.start.entrance[1], Rooms.start.entrance[2]
+	elseif PlaceKind.hosts("hub") then
+		return HubConfig.spawn[1], HubConfig.spawn[2]
+	end
+	return Places.RunOrigin[1], Places.RunOrigin[2] + WAITING_GLADE_OFFSET_Z
+end
+
 local function buildSpawnLocation()
-	-- Roblox needs a SpawnLocation for the first character; ZoneService moves the hero to the right
-	-- place once the save loads, so this only has to be somewhere valid (start entrance).
+	-- Roblox needs a SpawnLocation for the first character; ZoneService/TravelService move the hero
+	-- to the right place once the save loads, so this only has to be somewhere valid.
+	local x, z = firstSpawnPoint()
 	local s = Instance.new("SpawnLocation")
 	s.Name = "FirstSpawn"
 	s.Anchored = true
 	s.Size = Vector3.new(6, 1, 6)
-	s.CFrame = CFrame.new(Rooms.start.entrance[1], -0.45, Rooms.start.entrance[2])
+	s.CFrame = CFrame.new(x, -0.45, z)
 	s.Transparency = 1
 	s.CanCollide = false
 	s.CanQuery = false
 	s.CanTouch = false
 	s.Neutral = true
-	s.Duration = 0 -- no spawn ForceField: the prologue is safe anyway
+	s.Duration = 0 -- no spawn ForceField: arrival areas are safe anyway
 	s.Parent = worldFolder
 end
 
@@ -1222,24 +1116,22 @@ local function applyBaseline()
 	sky.StarCount = 0
 end
 
-local function applyPreset(name: string, seconds: number)
+-- Sets the final values at once. Tweening here would replicate every tween step to every client;
+-- the smooth blend is the client's job (VFXController, via the LightingPreset attribute).
+local function applyPreset(name: string)
 	local targets = presetTargets(name)
-	local function go(inst: Instance?, props: { [string]: any })
+	local function set(inst: Instance?, props: { [string]: any })
 		if inst == nil then
 			return
 		end
-		if seconds <= 0 then
-			for k, v in props do
-				(inst :: any)[k] = v
-			end
-		else
-			TweenService:Create(inst, TweenInfo.new(seconds, Enum.EasingStyle.Sine), props):Play()
+		for k, v in props do
+			(inst :: any)[k] = v
 		end
 	end
-	go(Lighting, targets.lighting)
-	go(postFx.atmosphere, targets.atmosphere)
-	go(postFx.bloom, targets.bloom)
-	go(postFx.color, targets.color)
+	set(Lighting, targets.lighting)
+	set(postFx.atmosphere, targets.atmosphere)
+	set(postFx.bloom, targets.bloom)
+	set(postFx.color, targets.color)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1260,21 +1152,30 @@ function WorldBuilder.Init(reg: Types.Registry)
 	persistentFolder = pers
 
 	-- Build detached, parent once: one replication burst instead of thousands of small ones.
+	-- [v2] Lumen Square is HubBuilder's; Glimmerwood runs are GlimmerwoodBuilder's (§4).
 	buildSea()
-	buildStart()
-	buildRoom1()
-	buildRoom2()
-	buildArena()
-	for doorId, cfg in Doors :: any do
-		buildDoor(doorId, cfg)
+	if PlaceKind.hosts("prologue") then
+		buildStart()
+		buildRoom1()
+		buildRoom2()
+		buildArena()
+		for doorId, cfg in Doors :: any do
+			buildDoor(doorId, cfg)
+		end
+		buildPortal()
+	elseif not PlaceKind.hosts("hub") then
+		local x, z = firstSpawnPoint()
+		buildWaitingGlade(x, z)
 	end
-	buildPortal()
-	buildHub()
 	buildSpawnLocation()
 	folder.Parent = Workspace
 
 	applyBaseline()
-	applyPreset("SunfallCove", 0)
+	local startPreset = if PlaceKind.hosts("prologue")
+		then Zones.Prologue.biome
+		elseif PlaceKind.hosts("hub") then HubConfig.lighting
+		else Glimmerwood.Biome.lighting
+	applyPreset(startPreset)
 end
 
 function WorldBuilder.Start()
@@ -1286,9 +1187,6 @@ end
 -- Public API
 
 function WorldBuilder.getRoomModel(roomId: string): Model?
-	if roomId == Zones.ArenaReplay.id then
-		roomId = Zones.ArenaReplay.room
-	end
 	return roomModels[roomId]
 end
 
@@ -1336,22 +1234,31 @@ function WorldBuilder.setPortalOpen(open: boolean)
 	p.light.Enabled = open
 end
 
+-- Snaps the server's (replicated) Lighting to a preset. Prefer applyLightingFor.
 function WorldBuilder.applyLightingPreset(name: string)
-	applyPreset(name, LightingConfig.TweenSeconds)
+	applyPreset(name)
+end
+
+-- The preset goes on the Player as an attribute and each client tweens its own Lighting
+-- (VFXController). In the Dev place one global Lighting would make players in different areas
+-- fight over it; elsewhere it still keeps tween traffic off the network.
+function WorldBuilder.applyLightingFor(player: Player, name: string)
+	player:SetAttribute(LIGHTING_ATTRIBUTE, name)
 end
 
 function WorldBuilder.getSpawnCFrame(roomId: string): CFrame
-	local x: number, z: number
-	if roomId == Hub.id then
-		x, z = Hub.spawn[1], Hub.spawn[2]
-	else
-		if roomId == Zones.ArenaReplay.id then
-			roomId = Zones.ArenaReplay.room
+	if roomId == HubConfig.id then
+		local Hub = registry and registry.Services.HubBuilder
+		if Hub and Hub.getSpawnCFrame then
+			return Hub.getSpawnCFrame()
 		end
-		local room = (Rooms :: any)[roomId] or Rooms.start
-		x, z = room.entrance[1], room.entrance[2]
+		local pos = Vector3.new(HubConfig.spawn[1], SPAWN_ROOT_Y, HubConfig.spawn[2])
+		local f = HubConfig.spawnFacing
+		return CFrame.lookAt(pos, pos + Vector3.new(f[1], 0, f[2]))
 	end
-	-- Every room (and the hub's Map stand) lies toward -Z from its entrance.
+	local room = (Rooms :: any)[roomId] or Rooms.start
+	local x, z = room.entrance[1], room.entrance[2]
+	-- Every prologue room lies toward -Z from its entrance.
 	local pos = Vector3.new(x, SPAWN_ROOT_Y, z)
 	return CFrame.lookAt(pos, pos + Vector3.new(0, 0, -1))
 end

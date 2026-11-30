@@ -1,16 +1,24 @@
 --!strict
--- The single client bootstrap (docs/tech/ARCHITECTURE.md §1.4). Waits for the remotes, requires
--- every controller in a fixed order, then runs all Init before any Start. A controller that fails
--- to load or init only warns, so one broken module never takes down the rest of the client.
+-- The single client bootstrap (docs/tech/ARCHITECTURE.md §1.4). Waits for the remotes, starts the
+-- profile mirror, requires every controller in a fixed order, then runs all Init before any Start.
+-- A controller that fails to load or init only warns, so one broken module never takes down the
+-- rest of the client.
+--
+-- [v2] The same tree runs in four places (Dev, Prologue, Hub, Run). Every controller is loaded in
+-- every place and decides with Util/PlaceKind what to build (ARCHITECTURE §1.2 "place gating"), so
+-- a public API is always there for its peers. The bootstrap only resolves the place kind once,
+-- before any controller runs, and tags this script with it for debugging in the Explorer.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Net.Remotes)
 local ClientState = require(Shared.Net.ClientState)
+local PlaceKind = require(Shared.Util.PlaceKind)
 local Types = require(Shared.Types)
 
 -- Order matters only for Init/Start sequencing; peers are looked up lazily via the registry.
+-- Input first (others subscribe to onAction in Start), the core visuals next, UI after them.
 local CONTROLLER_ORDER = {
 	"InputController",
 	"CameraController",
@@ -24,7 +32,24 @@ local CONTROLLER_ORDER = {
 	"SettingsController",
 	"HeroAnimator",
 	"DoorController",
+	-- [v2]
+	"SparkController",
+	"HeroPickerController",
+	"ForgeController",
+	"MapController",
+	"PartyController",
+	"DailyController",
+	"HubController",
+	"MinimapController",
+	"QuickChatController",
 }
+
+-- The place kind is read from ReplicatedStorage.PlaceKind, which replicates with the place file;
+-- wait briefly so a slow join never boots the Dev defaults in a shipped place.
+local PLACE_KIND_WAIT = 5
+ReplicatedStorage:WaitForChild("PlaceKind", PLACE_KIND_WAIT)
+local placeKind = PlaceKind.get()
+script:SetAttribute("PlaceKind", placeKind)
 
 Remotes.wait()
 -- Start the profile mirror before any controller subscribes, so its StateEvent handlers run

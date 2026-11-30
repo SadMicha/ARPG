@@ -3,6 +3,13 @@
 -- step: pitch 55°, yaw 45°, FOV 38, two zoom presets, follow smoothing with a small lead toward
 -- movement, capped screen shake and fading of Occluder-tagged walls. There is no rotation anywhere,
 -- so WASD stays predictable for kids (camera-relative movement keeps working off this CFrame).
+--
+-- [v2] Two modes, same angles (ARCHITECTURE §6.2, 06 §6 "no rotation anywhere"):
+--   "hub" - Lumen Square: a calmer follow (no lead, slower smoothing) a little farther out, so the
+--           stations around the plaza stay in view; boss presets never apply.
+--   "run" - zones (prologue and Glimmerwood): the combat camera. BossStart (bosses and mini-bosses)
+--           switches to Far, BossEnd back to Near; Dizzy and phase roars add a thump.
+-- The mode follows StateEvent Room ("hub" = hub) and resets on every area change.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -28,6 +35,8 @@ local OCCLUSION_RADIUS = 1.5 -- spherecast radius so thin gaps do not flicker
 local MAX_OCCLUDER_HITS = 4
 local PINCH_THRESHOLD = 0.15 -- relative pinch scale change that flips the preset
 local SNAP_DISTANCE = 60 -- a jump this large (respawn/teleport) snaps instead of gliding
+local HUB_DISTANCE = 48 -- hub "near" preset: a few studs farther so two stations fit on screen
+local HUB_SMOOTHING = 0.2 -- seconds; the hub is for strolling, not dodging
 
 local CameraController = {}
 
@@ -36,6 +45,7 @@ local trove = Trove.new()
 
 local localPlayer = Players.LocalPlayer
 
+local mode = "run" -- "hub" | "run"
 local zoomPreset = "near"
 local currentDistance = CameraConfig.Zoom.near
 local focusOverride: Vector3? = nil
@@ -85,6 +95,14 @@ local function shakeSetting(): string
 		return profile.settings.shake
 	end
 	return "full"
+end
+
+-- Studs from the focus for a preset in the current mode.
+local function distanceFor(preset: string): number
+	if mode == "hub" and preset == "near" then
+		return HUB_DISTANCE
+	end
+	return CameraConfig.Zoom[preset] or CameraConfig.Zoom.near
 end
 
 local function rebuildOccluderFilter()
@@ -208,7 +226,7 @@ local function onRenderStep(dt: number)
 		if root then
 			local lead = Vector3.zero
 			local humanoid = currentHumanoid()
-			if humanoid then
+			if humanoid and mode == "run" then
 				local move = humanoid.MoveDirection
 				if move.Magnitude > 0.05 then
 					lead = Vector3.new(move.X, 0, move.Z) * CameraConfig.LeadStuds
@@ -222,7 +240,8 @@ local function onRenderStep(dt: number)
 	end
 
 	-- Frame-rate independent exponential smoothing.
-	local alpha = 1 - math.exp(-dt / math.max(CameraConfig.FollowSmoothing, 1e-3))
+	local smoothing = if mode == "hub" then HUB_SMOOTHING else CameraConfig.FollowSmoothing
+	local alpha = 1 - math.exp(-dt / math.max(smoothing, 1e-3))
 	local focus = smoothedFocus
 	if focus == nil or (focus - target).Magnitude > SNAP_DISTANCE then
 		focus = target
@@ -232,7 +251,7 @@ local function onRenderStep(dt: number)
 	smoothedFocus = focus
 	assert(focus ~= nil, "unreachable")
 
-	local wanted = CameraConfig.Zoom[zoomPreset] or CameraConfig.Zoom.near
+	local wanted = distanceFor(zoomPreset)
 	local zoomAlpha = 1 - math.exp(-dt / ZOOM_SMOOTHING)
 	currentDistance += (wanted - currentDistance) * zoomAlpha
 
@@ -294,6 +313,26 @@ function CameraController.setFocusOverride(position: Vector3?)
 	focusOverride = position
 end
 
+-- Extension (contract gap): "hub" | "run", for controllers that frame things differently.
+function CameraController.getMode(): string
+	return mode
+end
+
+local function setMode(newMode: string)
+	if newMode == mode then
+		return
+	end
+	mode = newMode
+	-- A new area always starts on the default preset; a boss fight sets Far again itself.
+	zoomPreset = "near"
+	smoothedFocus = nil
+	currentDistance = distanceFor("near")
+end
+
+local function modeFromRoom(): string
+	return if ClientState.inHub() then "hub" else "run"
+end
+
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
 
@@ -334,15 +373,36 @@ function CameraController.Start()
 
 	local E = Protocol.StateEvent
 	trove:Add(StateEvents.on(E.BossStart, function()
-		CameraController.setZoom("far")
+		if mode == "run" then
+			CameraController.setZoom("far")
+		end
 	end))
 	trove:Add(StateEvents.on(E.BossEnd, function()
 		CameraController.setZoom("near")
+	end))
+	trove:Add(StateEvents.on(E.BossPhase, function()
+		CameraController.shake("medium")
+	end))
+	trove:Add(StateEvents.on(E.Dizzy, function()
+		CameraController.shake("medium") -- the boss just crashed into a crystal rock
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function()
 		smoothedFocus = nil -- snap after an in-place teleport instead of gliding across the map
 		CameraController.setZoom("near")
 	end))
+	trove:Add(StateEvents.on(E.ZoneStart, function()
+		setMode("run")
+	end))
+	trove:Add(ClientState.onChanged(function(what: string)
+		if what == "room" then
+			setMode(modeFromRoom())
+		end
+	end))
+	if ClientState.room() ~= "" then
+		setMode(modeFromRoom())
+	elseif ClientState.placeKind() == "Hub" then
+		setMode("hub")
+	end
 
 	-- PC: mouse wheel flips between the two presets (01 §10.2).
 	trove:Connect(UserInputService.InputChanged, function(input: InputObject, processed: boolean)

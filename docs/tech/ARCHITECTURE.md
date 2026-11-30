@@ -1,10 +1,11 @@
-# Shardfall – Architecture (MVP contract)
+# Shardfall – Architecture v2 (Alpha contract)
 
-> Status: v1 for the **MVP milestone** (`docs/concept/ROADMAP.md` §1): Brann, the Sunfall Cove prologue
-> (2 rooms + arena), Old Crackshell, loot + Bag, onboarding, saves, hub stub.
-> This file is **the contract** between the engineers who build in parallel. If you need something that is
-> not here, do not invent a cross-file API silently: add it to your own module and list it as a contract gap.
+> Status: **v2 for the Alpha milestone** (`docs/concept/ROADMAP.md` §2): the real loop **Prologue → Hub → Glimmerwood
+> zone → Hub** for 1–4 players, Brann + Mox, every system up to level 16. Builds on the CI-green MVP (v1).
+> This file is **the contract** between the engineers who build in parallel. If you need something that is not here,
+> do not invent a cross-file API silently: add it to your own module and list it as a contract gap.
 > Design source of truth: `docs/concept/GDD.md` and `06-art-audio-tech.md` Part C.
+> **New in v2** is marked **[v2]**. Everything unmarked is the v1 contract and still binding.
 
 ---
 
@@ -15,26 +16,30 @@
   ModuleScript that returns a table with `Init(registry)` and `Start()`.
 - All tunable numbers live in `src/shared/Config/*`. Never hard-code a number that is in Config; if a number you
   need is missing, add it to **your own module** as a named local constant at the top and report it as a gap.
-- Pure logic lives in `src/shared/Logic/*` (no Roblox APIs, **zero requires**). Config files are also
-  Roblox-free with zero requires, so `tests/` can load both in a plain Luau VM.
-- Server-authoritative: clients send intents only; the server validates type, range, NaN/inf, rate, distance,
-  room bounds and ownership (§3.2). Never trust client timestamps; lag compensation uses `Player:GetNetworkPing()`.
-- Enemies are server data records (`Types.EnemyRecord`), never Humanoids. Clients draw them from pools.
+- Pure logic lives in `src/shared/Logic/*` (no Roblox APIs, **zero requires**, plain numbers: no `Vector2`,
+  `Instance` or `game`). Config files are also Roblox-free with zero requires, so `tests/` loads both in a plain
+  Luau VM.
+- Server-authoritative: clients send intents only (`UseSkill`, `Dodge`, `Intent`, `Request`); the server validates
+  type, range, NaN/inf (`Logic/ArgCheck`), rate (token bucket), distance, room bounds and ownership (§3.2). Never
+  trust client timestamps or `TeleportData`; lag compensation uses `Player:GetNetworkPing()`.
+- Enemies **and summons** are server data records (`Types.EnemyRecord`), never Humanoids. Clients draw them from
+  pools. Snapshots go out as `buffer` chunks ≤ 800 B on an `UnreliableRemoteEvent`.
 - Every per-player or per-controller resource goes into a `Trove` (`Shared.Util.Trove`) and is cleaned on
   `PlayerRemoving` / controller teardown. Pool instances with `Shared.Util.Pool`. No per-frame allocations in
   hot loops (reuse tables, `decodeInto` APIs).
 - Placeholder art only: Parts/WedgeParts (no MeshPart assets), colors from `Config/Palette` via
   `Util/Color.fromHex`. Sound/image ids come from `Shared.Assets.AssetIds`; id `0` means "not uploaded":
   `AssetIds.content(id)` returns `nil` and the caller skips it silently.
-- **Studio:** `TeleportService` does not work there. Anything that teleports must, when `RunService:IsStudio()`
-  is true (and in this one-place MVP always), move the player inside the place instead (§6.4).
+- **[v2] Places:** the same `src/` runs in four places (§8). Every service and controller is loaded everywhere and
+  decides with `Shared.Util.PlaceKind` what to do. **Studio and the Dev place never teleport**: travel falls back
+  to moving the character inside the same place (`PlaceKind.canTeleport(kind)` is false there).
 - Comment the *why*, not the *what*. Keep functions short. Do not edit files you do not own (§10).
 
 ---
 
 ## 1. Layout, bootstraps and the registry
 
-### 1.1 Rojo layout (`default.project.json`)
+### 1.1 Rojo layout and the four projects [v2]
 
 | Folder | Becomes | Notes |
 |---|---|---|
@@ -42,8 +47,16 @@
 | `src/server` | `ServerScriptService.Server` | `Main.server.luau` + `Services/*.luau` |
 | `src/client` | `StarterPlayer.StarterPlayerScripts.Client` | `Main.client.luau` + `Controllers/*.luau` + `UI/*` |
 
-Workspace has `StreamingEnabled = true` (MinRadius 64, TargetRadius 160, Opportunistic) and
-`Lighting.Technology = Future`, both set in the project file. Everything else is built at runtime.
+| Project | Place kind (`ReplicatedStorage.PlaceKind` StringValue) | Hosts | Max players |
+|---|---|---|---|
+| `default.project.json` | `Dev` | prologue + hub + Glimmerwood runs in **one place** (Studio loop) | 4 |
+| `prologue.project.json` | `Prologue` | Sunfall Cove (start place) | 1 |
+| `hub.project.json` | `Hub` | Lumen Square | 24 |
+| `run.project.json` | `Run` | one Glimmerwood run per reserved server | 4 |
+
+All four share the tree; only `name`, `PlaceKind` and `Workspace.StreamingTargetRadius` (Hub 192, others 160)
+differ. `StreamingEnabled = true`, `MinRadius 64`, `Opportunistic`, `Lighting.Technology = Future`. CI builds all
+four. Max players are set per place in Game Settings (`Config/Places.MaxPlayers`); scripts cannot set them.
 
 Requiring shared code (any side):
 
@@ -51,10 +64,10 @@ Requiring shared code (any side):
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Protocol = require(Shared.Net.Protocol)
-local Zones = require(Shared.Config.Zones)
+local PlaceKind = require(Shared.Util.PlaceKind)
 ```
 
-### 1.2 Module shape
+### 1.2 Module shape (the registry convention, unchanged)
 
 ```lua
 --!strict
@@ -78,135 +91,188 @@ end
 return FooService
 ```
 
-- **Init(registry):** build own state, create own instances (WorldBuilder builds the map here). Do **not** call
-  other modules: they may not be initialised yet.
+- **Init(registry):** build own state, create own instances (builders build the map here). Do **not** call other
+  modules: they may not be initialised yet.
 - **Start():** called after every `Init` finished. Connect events, register gate handlers, start loops. `Start`
   must not yield for long; spawn loops with `task.spawn` / `RunService` connections.
 - **Registry:** `registry.Services.<Name>` on the server, `registry.Controllers.<Name>` on the client
   (`Types.Registry`). Names are the file names. Peers are typed `any`; call only the functions listed here.
 - **Callbacks:** cross-module events use `onX(fn) -> () -> ()` (returns a disconnect function), not
   BindableEvents. Callbacks run synchronously; a callback must not yield (spawn if it needs to).
+- **[v2] Place gating:** a module whose area is not hosted (`PlaceKind.hosts("hub" | "run" | "prologue")` is false)
+  still loads, keeps its public API callable, and simply builds/starts nothing for that area.
 
-### 1.3 Server bootstrap (`src/server/Main.server.luau`, owner: server-world)
+### 1.3 Server bootstrap (`src/server/Main.server.luau`, owner: world-hub) [v2 order]
 
 1. `Remotes.create()` (before anything, so clients can `WaitForChild`).
-2. Require services in this order and put each in `registry.Services[name]`:
+2. Require services in this order into `registry.Services[name]`:
    `AntiCheatService, DataService, AnalyticsService, ProgressionService, InventoryService, LootService,
-   EntityService, AIService, CombatService, WorldBuilder, HeroRigService, ZoneService`.
-3. Call `Init(registry)` on each in order, then `Start()` on each in order. Wrap each call in `xpcall` with a
-   traceback and `warn("[Boot] <Name>.Init failed: ...")`, then keep booting the rest (a broken service must not
-   take down the whole server in Studio).
+   EntityService, AIService, CombatService, WorldBuilder, HubBuilder, GlimmerwoodBuilder, HeroRigService,
+   PartyService, DailyService, ChatService, ZoneService, HubService, TravelService`.
+3. `Init` each in order, then `Start` each in order, each wrapped in `xpcall` with a traceback and
+   `warn("[Boot] <Name>.Init failed: ...")`; keep booting the rest. A missing file is skipped with a warning (so a
+   builder's service can land after the bootstrap).
 
-### 1.4 Client bootstrap (`src/client/Main.client.luau`, owner: client-core)
+### 1.4 Client bootstrap (`src/client/Main.client.luau`, owner: client-core) [v2 order]
 
 1. `Remotes.wait()`, then `ClientState.get()` so the profile mirror subscribes to StateEvents before any
-   controller (its handlers run first in every batch, so controllers always read updated flags).
+   controller (its handlers run first in every batch).
 2. Require controllers in this order into `registry.Controllers[name]`:
    `InputController, CameraController, EntityRenderer, VFXController, AudioController, LootLabelController,
-   HUDController, BagController, TutorialController, SettingsController, HeroAnimator, DoorController`.
-3. `Init` all, then `Start` all, same error handling as the server. `ClientState` (shared) is not a controller.
+   HUDController, BagController, TutorialController, SettingsController, HeroAnimator, DoorController,
+   SparkController, HeroPickerController, ForgeController, MapController, PartyController, DailyController,
+   HubController, MinimapController, QuickChatController`.
+3. `Init` all, then `Start` all, same error handling (missing file = warning). `ClientState` is not a controller.
 
 ---
 
-## 2. Shared foundation (already written; read-only for builders)
+## 2. Shared foundation (tech lead; read-only for builders)
 
 | Path | What it gives you |
 |---|---|
-| `Shared/Types.luau` | `Item`, `HeroSave`, `Profile`, `ClientProfile`, `TutorialSave`, `Settings`, `EnemyRecord`, `SpawnOpts`, `PlayerCombatState`, `SkillDef`, `HeroDef`, `GroundLoot`, `RequestResult`, `Registry` |
-| `Shared/Net/Protocol.luau` | Wire enums: `Slot`, `SlotKey`, `GearSlots`, `Rarity`, `Stat`, `IntentAction` + `IntentArg`, `TutorialAck`, `SettingKeys`, `RequestKind`, `StateEvent` (payloads documented inline), `CombatEventKind`, `CombatFlag`, `EntityState`, `EntityFlag`, `Status`, `TelegraphShape`, `TutorialBeat`, `Funnel` + `FunnelName`, `Tag`, `Attr`, `InteractId` |
-| `Shared/Net/Remotes.luau` | `Remotes.create()` (server), `Remotes.wait(timeout?)` (client), `Remotes.get()`; returns `RemoteSet` |
+| `Shared/Types.luau` | v1: `Item`, `HeroSave`, `Profile`, `ClientProfile`, `TutorialSave`, `Settings`, `WorldSave`, `EnemyRecord`, `SpawnOpts`, `PlayerCombatState`, `SkillDef`, `HeroDef`, `GroundLoot`, `RequestResult`, `Registry`. **[v2]** `DailyGoalSave`, `DailySave`, `CosmeticsSave`, `PurchasesSave`, `SparkOption`, `SparkDef`, `LegendaryDef`, `SummonDef`, `Party`, `PartyMemberView`, `PartyView`, `PartySummary`, `PartyHandoff`, `PackPlan`, `RoomKind`, `RoomPlan`, `ZoneRunPlan`, `RoomLayout`; `EnemyRecord` gains optional `ownerUserId, summonKind, expiresAt, spawnedAt, miniBoss, partyMult`; `SkillDef` gains Mox/Spark fields |
+| `Shared/Net/Protocol.luau` | Wire enums (§3). **[v2]** `SparkSlots`, IntentActions 10–17, `IntentArg` kinds, `TutorialAck.SparkCardSeen/FirstOpenPrefix`, `FirstOpen`, RequestKinds 4–11 + `RequestArg`, StateEvents 11–19, 26, 36–39, 44–45, 70–77, 80–83, 90–92, `ProjectileKind`, `BonusKind`, `DailyKey`, tags `Station/Portal/CrystalRock/BonusObject`, attrs `StationId/PortalId/RockIndex/BonusKind/RunSlot`, `InteractId.Station/Lumi/Stage`, `StationId` |
+| `Shared/Net/Remotes.luau` | Unchanged: 8 remotes. `Remotes.create()` (server), `Remotes.wait(timeout?)` (client), `Remotes.get()` |
 | `Shared/Net/StateEvents.luau` | Server: `send(player, kind, payload)`, `broadcast(kind, payload)` (batched per frame). Client: `on(kind, fn) -> disconnect` |
-| `Shared/Net/ClientState.luau` | Client mirror of the profile: `get()`, `waitForProfile(t?)`, `hero()`, `findItem(id)`, `stats` (`level, xp, xpToNext, power, maxHealth, hp, moveSpeed`), `isUnlocked(id)`, `room()` / `inHub()` (from StateEvent `Room`; the one combat on/off signal), `setSetting(key, value)` (local apply + `Intent SetSetting`), `onChanged(fn(what))` with `what` in `profile, stats, health, gold, bag, gear, level, tutorial, settings, room`. Tutorial flags it mirrors after login: `equipTaught` (on `Equipped`), `heroPicked` (on `TutorialBeatDone` PickHero), `prologueDone` (on `Teleport` to `"hub"`) |
-| `Shared/Config/*.luau` | `Heroes, Skills, Combat, Enemies, Items, Loot, Progression (XP + UnlockLadder), Budgets, Palette, Zones, Lighting, Camera, UI, Audio, VFX, Save, AntiCheat, Places`. Tuning that used to be service-local now lives here: `Zones.Prologue.Flow` (ZoneService timings/radii), `Enemies.AI`, `Enemies.Sim`, `Combat.AutoAim.defaultReach/aimEpsilon` (shared by client and server), `Combat.Orb.ringRadius/tickSeconds`, `Combat.Respawn.invulnerableSeconds`, `Save.GetProfileWaitSeconds/WriteRetries/ShutdownBudgetSeconds/SchedulerTickSeconds/StoreWaitSeconds/MaxItemId`, `Loot.PopSeconds/WalkOverHz/MaxGroundPerPlayer`, `VFX.BatterySaver.sampleSeconds/fpsLow`, `VFX.DoorSlideSeconds`, `UI.Toasts` (all toast copy), `UI.Settings`, `Places.HubPlaceId/PrologueMaxPlayers`, `AntiCheat.MaxRootHeight` |
-| `Shared/Logic/*.luau` | Pure functions (§2.1) |
-| `Shared/Util/Trove.luau` | `Trove.new()`, `:Add(x)`, `:Connect(signal, fn)`, `:Extend()`, `:Remove(x)`, `:Clean()` |
-| `Shared/Util/Pool.luau` | `Pool.new(create, reset, maxParked, destroy?)`, `:Get()`, `:Release(obj)`, `:Prewarm(n)`, `:Destroy()`. `destroy` runs when parking is full and from `:Destroy()`; required for table objects that hold Instances (default destroys Instances only) |
-| `Shared/Util/Color.luau` | `Color.fromHex("#RRGGBB"): Color3` (cached), `Color.lerpHex(a, b, t)`, `Color.darken(c, amount)` |
-| `Shared/Assets/AssetIds.luau` | `Sounds`, `Music`, `Ambience`, `Animations`, `Images` (all `0` now), `AssetIds.content(id): string?` |
+| `Shared/Net/ClientState.luau` | Client mirror of the profile (v1 API) **[v2]** plus: mirrors `StashAdded/Removed, ItemUpgraded, SparksChanged, SparkOffer, HeroSwitched, TutorialFlag, DailyGoals, DailyProgress, PartyState, BadLuck, LegendaryFound, Unlock "zone:*", ZoneStart, ZoneEnd`; `findItem` searches Bag, Stash and every hero's gear; accessors `placeKind()`, `sparkOffer()`, `party()`, `isLeader()`, `daily()`, `dailyBonusReady()`, `zone()`, `badLuck()`, `firstOpenDone(id)`; `onChanged` `what` adds `stash, sparks, hero, daily, party, world, zone` |
+| `Shared/Util/PlaceKind.luau` **[v2]** | `get(): "Dev"|"Prologue"|"Hub"|"Run"`, `isDev()`, `hosts(area)`, `canTeleport(targetKind)` (false in Studio, Dev, or place id 0), `placeId(kind)` |
+| `Shared/Util/Trove.luau`, `Pool.luau`, `Color.luau` | Unchanged (v1) |
+| `Shared/Assets/AssetIds.luau` | `Sounds`, `Music`, `Ambience`, `Animations`, `Images` (all `0`), `AssetIds.content(id): string?`. **[v2]** Mox sounds, UI/party/forge sounds, Lumi chirp, Glimmerwood music + ambience, Mox animations, station/chat/spark icons |
 
-### 2.1 Logic modules (pure, tested in `tests/specs`)
+### 2.1 Config files
+
+| File | Holds |
+|---|---|
+| `Heroes` | v1 + **[v2]** `Playable = {"brann","mox"}`, `SecondHeroStartLevel = 6`, full **Mox** (200 Health, wrench, skills, `special = {id="BuddyBot", summon="gizmo", rebuildSeconds=5}`, starter Tin Wrench) |
+| `Skills` | v1 + **[v2]** `BoltWrench` (projectile, bounces 2), `TurretPop` (summon "turret", maxActive 2), `MagnetMine` (circle + pull), `MegaGizmo` (buff, 8 s stomps); `tags` |
+| `Summons` **[v2]** | `gizmo` (typeId 20, isGizmo, 60% of owner Health, follow), `turret` (21, static, 10 s), `anvilWall` (22, taunt); `TypeIdToKey` |
+| `Sparks` **[v2]** | `Schedule` (attack 8, skill1 13, special 16, skill2 19, super 22), per hero per slot `{slot, level, A, B}` with `set/mul/add` mods and word-only `text`; `CardPrompt`, `SpecialPrompt`, `Footer`, `BannedWords` |
+| `Legendaries` **[v2]** | `List` (append-only, index = `Item.lp`): Thundernap Hammer, Quakestep Boots (Brann), Tinker's Apron, Pocket Workshop (Mox), Twinspark Gloves, Prismcatch Charm; `FirstToast` |
+| `Enemies` | v1 + **[v2]** `Rigs` (7), `PartyEnemiesPerExtra`, typeIds 4–13: `acornBeetle` (Swarmer), `stumpGolem` (Brute), `seedSpitter` (Shooter), `bristleBoar` (Charger), `popPod` (Bomber), `lanternKeeper` (Support), `logNest` (Spawner), mini-bosses `bristleback`, `puffcapMother`, boss `thornhorn` (3 phases, `phaseAttacks`, Charge → `dizzySeconds`); Elite `Modifiers` Big/Fast/FastSpawns, `RandomPool`, `ModifiersPerElite = 1` |
+| `Glimmerwood` **[v2]** | `Biome`, `ZoneOrder`, `Zones.gw1..gw3` (name, baseLevel, recommendedPower, boss, next, `packs`, `elites`), `Run` (sequence, chances, waves, corridor, `trailSpacing`, `roomIds`, `liveRoomIdFormat`), 5 `Layouts`, `Bonus` (treasure / crystalSmash / lanternGuard), `Arena`, `FirstClear` |
+| `Hub` **[v2]** | Lumen Square: `center`, `bounds`, `spawn`, `Prism`, `Stage`, `Lumi`, `StationOrder`, `Stations.*` (pos, unlock id, placeholder), `FirstArrivalDim`, `Adventure` |
+| `Lumi` **[v2]** | `Zones` lines, `Hub` lines, `BossCards` subtitles, word limits |
+| `Forge` **[v2]** | `UpgradeCostPerItemLevel = 20`, `FirstUpgradeFree`, `HubOnly`, `ConfirmSellRarity`, `JunkMaxRarity = 2` |
+| `Daily` **[v2]** | `GoalsPerDay 3`, `BankDays 3`, `MaxWaiting 9`, `SecondsPerDay`, `Goals`, `Pool`, `Reward`, `BonusChest` |
+| `Social` **[v2]** | `Party` (MaxSize 4, ReadyCountdownSeconds 10, InviteSeconds, BoardRows 6), `QuickChat` (6 lines, 1 per 2 s, pings) |
+| `Places` | **[v2]** `Kinds`, `PlaceIds` (0 = unknown), `HubPlaceId`, `MaxPlayers`, `Hosts`, `MemoryStore.PartyHandoff/FriendJoin`, `Teleport` (2 retries, backoff {2, 4}), `Dev.RunSlots/RunSlotOriginX/RunSlotSpacing`, `RunOrigin` |
+| `Progression` | **[v2]** ladder L1–L22 complete (`secondHero`, `playWithFriends`, `partyTile`, `spark:<slot>`, `sell`, `shopTile`), `AlphaMaxLevel = 16`, `NotYetLive` (welcomeGifts, seasonBar), `Placeholder` (shop) |
+| `Items` | **[v2]** bases 15–23 (Mox wrenches, Glimmerwood gear; append-only), `StashTabSize`, `StashBaseTabs`, `FreeStashTabLevel`, `MaxBoughtStashTabs`, `StashHubOnly` |
+| `Loot` | **[v2]** `LegendariesEnabled = true`, `BossSources`, `FirstLegendaryBoss = "thornhorn"`, `LegendaryFromAnySource`, `Scripted.firstWeapon.baseByHero` |
+| `Combat` | **[v2]** `Respawn.reviveRadius/reviveCheckSeconds/wipeRespawnDelay`, `RaiseToZoneBase` |
+| `AntiCheat` | **[v2]** `AfkWarnSeconds = 90`, `AfkSeconds = 120`, `AfkMoveStuds` |
+| `Audio` | **[v2]** `Tracks` (SunfallCove, LumenSquare, Glimmerwood, Boss) → `AssetIds.Music` keys |
+| `Palette`, `Lighting`, `UI`, `Save` | **[v2]** Glimmerwood palette + preset, `GoldenTrail`, `PrismCrystal`; `UI.Toasts` additions, `UI.Errors`, `SparkCards`, `Minimap`; `Save.SchemaVersion = 2`, `SaveSoonReasons` |
+| unchanged | `Budgets`, `Camera`, `VFX` |
+
+### 2.2 Logic modules (pure, tested in `tests/specs`)
+
+v1 (unchanged): `Shapes2D`, `AutoAim`, `Damage`, `Power`, `Rng`, `LootRoll`, `SnapshotCodec`, `CombatEventCodec`,
+`TokenBucket`, `Xp` — signatures as in v1:
 
 ```lua
--- Shapes2D (yaw convention: CFrame.Angles(0, yaw, 0) faces (dirX, dirZ) = (-sin yaw, -cos yaw))
-Shapes2D.isFiniteNumber(n: any): boolean
-Shapes2D.distSq(ax, az, bx, bz): number
-Shapes2D.normalize(x, z): (number, number, number)            -- unit x, unit z, length (0,0,0 for zero)
-Shapes2D.yawFromDir(dirX, dirZ): number
-Shapes2D.dirFromYaw(yaw): (number, number)
-Shapes2D.clampToRange(ox, oz, tx, tz, maxRange): (number, number)
-Shapes2D.circleHits(cx, cz, radius, ex, ez, er): boolean       -- ground circle, aura
-Shapes2D.arcHits(ox, oz, dirX, dirZ, range, halfAngleRad, ex, ez, er): boolean
-Shapes2D.closestOnSegment(ax, az, bx, bz, px, pz): (number, number)
-Shapes2D.lineHits(ax, az, bx, bz, halfWidth, ex, ez, er): boolean  -- dash line, projectile sweep
-Shapes2D.pointInBox(x, z, cx, cz, halfX, halfZ): boolean
-
--- AutoAim (01 §4): boss in cone > sticky in range > closest in cone (ties: lower hp) > closest within fallback > 0
-AutoAim.pick(ox, oz, faceX, faceZ, range, halfConeRad, fallbackRadius,
-             candidates: {AutoAim.Candidate}, count: number, stickyId: number): number
--- Candidate = { id, x, z, r, hp, isBoss }
-
--- Damage
-Damage.levelSkillMult(level, perLevel): number
-Damage.maxHealth(startHealth, level, perLevel, itemHealth): number
-Damage.critChance(critPct, capPct): number                     -- 0..1
-Damage.cooldownMult(cooldownPct, capPct): number
-Damage.attackIntervalMult(cooldownPct, capPct): number
-Damage.moveSpeedMult(moveSpeedPct, capPct): number
-Damage.rollHit(heroBaseDamage, itemDamage, coef, levelMult, critFraction, roll01, critMult): (number, boolean)
-Damage.incoming(amount, nearbyEnemies, braceMinEnemies, braceMult, extraMult): number
-Damage.enemyHealth(baseHp, level, perLevel, eliteMult, partyMult): number
-Damage.enemyDamage(baseDamage, level, perLevel): number
-Damage.partyHealthMult(partySize, perExtra): number
-Damage.rewindSeconds(interpDelay, rttSeconds, maxRewind): number
-Damage.formatShort(n): string                                   -- "1.2K", "3.4M" (also for Gold)
-
--- Power
-Power.itemPower(item, weights, legendaryBonus): number
-Power.heroPower(level, perLevel, gear, weights, legendaryBonus): number
-Power.sumStats(gear, statCount, out: {number}): {number}        -- totals per Protocol.Stat index
-Power.compare(newPower, wornPower): (delta, sign)                 -- sign 1 ▲ / -1 ▼ / 0 =
-Power.bagLess(a, b, slotOrder: (item) -> number, powerOf: (item) -> number): boolean
-
--- Rng (seeded LCG, explicit state; never math.random)
-Rng.new(seed): Rng ;  rng:next() [0,1) ; rng:int(lo, hi) ; rng:range(lo, hi) ; rng:chance(p)
-rng:weighted(weights, from?, to?): index ; rng:state(): number
-
--- LootRoll (pass an Rng and Config tables)
-LootRoll.rollRarity(rng, weights, minRarity): number
-LootRoll.statValue(base, itemLevel, perLevel, roll): number
-LootRoll.rollSlot(rng, slots, unlocked: {[string]: boolean}): string?
-LootRoll.pickBase(rng, Items, slot, weaponType?): number        -- 0 = none
-LootRoll.rollItem(rng, Items, baseIndex, rarity, itemLevel): { b, r, il, s }   -- caller assigns id
-LootRoll.rollSource(rng, source, weights, out: {number}): number -- count; rarities in out
-LootRoll.bossLegendary(rng, chance, meter, pityAt): (boolean, newMeter)
-LootRoll.goldAmount(rng, pile, level, jitter): number
-LootRoll.sellPrice(rarity, itemLevel, prices): number
-LootRoll.placement(rarity, isUpgrade, autoSellOn, bagFull, stashFull): "bag" | "stash" | "sell"
-
--- SnapshotCodec (13 B header + 12 B/entity; chunks <= maxBytes)
-SnapshotCodec.encode(entities, count, seq, serverTime, maxBytes): {buffer}
-SnapshotCodec.decodeHeader(buf, outHeader): boolean
-SnapshotCodec.decodeInto(buf, outHeader, outEntities): number   -- reuses tables
-SnapshotCodec.maxPerChunk(maxBytes): number ; SnapshotCodec.MAX_COORD (±4095 studs)
-
--- CombatEventCodec (1 B header + 8 B/event; priority dropping)
-CombatEventCodec.encode(events, count, maxBytes): (buffer?, kept, dropped)
-CombatEventCodec.decodeInto(buf, out): number
-CombatEventCodec.hasFlag(flags, bit): boolean ; CombatEventCodec.capacity(maxBytes): number
-
--- TokenBucket (caller passes os.clock())
-TokenBucket.new(capacity, ratePerSecond, now): Bucket ; TokenBucket.take(b, now, cost?): boolean ; TokenBucket.peek(b, now)
-
--- Xp
-Xp.toNext(level, curve): number ; Xp.totalToReach(level, curve) ; Xp.neededToReach(level, xp, target, curve)
-Xp.add(level, xp, amount, ceiling, curve): (newLevel, newXp, levelsGained)  -- stops one point below full at ceiling
+Shapes2D.isFiniteNumber(n) ; distSq ; normalize(x, z) ; yawFromDir ; dirFromYaw ; clampToRange
+Shapes2D.circleHits(cx, cz, radius, ex, ez, er) ; arcHits(ox, oz, dirX, dirZ, range, halfAngleRad, ex, ez, er)
+Shapes2D.closestOnSegment ; lineHits(ax, az, bx, bz, halfWidth, ex, ez, er) ; pointInBox(x, z, cx, cz, hx, hz)
+AutoAim.pick(ox, oz, faceX, faceZ, range, halfConeRad, fallbackRadius, candidates, count, stickyId): number
+Damage.levelSkillMult ; maxHealth ; critChance ; cooldownMult ; attackIntervalMult ; moveSpeedMult ; rollHit
+Damage.incoming ; enemyHealth ; enemyDamage ; partyHealthMult ; rewindSeconds ; formatShort
+Power.itemPower ; heroPower ; sumStats ; compare ; bagLess
+Rng.new(seed) ; rng:next() ; int(lo, hi) ; range(lo, hi) ; chance(p) ; weighted(w, from?, to?) ; state()
+LootRoll.rollRarity ; statValue ; rollSlot ; pickBase ; rollItem ; rollSource ; bossLegendary ; goldAmount
+LootRoll.sellPrice ; placement
+SnapshotCodec.encode ; decodeHeader ; decodeInto ; maxPerChunk ; MAX_COORD
+CombatEventCodec.encode ; decodeInto ; hasFlag ; capacity
+TokenBucket.new ; take ; peek
+Xp.toNext ; totalToReach ; neededToReach ; add
 ```
+
+**[v2] new:**
+
+```lua
+-- Sparks (02 §3): never mutates Config
+Sparks.apply(def, option?): table                -- option.set replaces, .mul multiplies, .add adds
+Sparks.applyPick(def, sparkDef?, pick: "A"|"B"|nil): table
+Sparks.isUnlocked(level, sparkDef?): boolean
+Sparks.pending(level, picks, heroSparks?, slots): { string }  -- unlocked, unpicked, in `slots` order
+Sparks.validPick(level, heroSparks?, slot, pick): boolean
+Sparks.cardTextOk(text, maxWords, banned): boolean
+
+-- Legendary (03 §4)
+Legendary.Kind = { PullOnCast, SummonRebuild, SummonDuration, ExtraProjectiles, CooldownResetOnEliteKill }
+Legendary.applies(def, heroId): boolean
+Legendary.effectsFor(heroId, lps: { number }, list): { Effect }
+Legendary.resolveSkill(def, effects): table       -- after Sparks; adds pullRadius/pullStuds, summonDurationMult, projectiles
+Legendary.resolveHooks(effects): { summonRebuildSeconds: number?, cooldownResetIcd: number? }
+Legendary.canReset(lastAt: number?, now, icd): boolean
+Legendary.pickDrop(rng, heroId, slot?, list): number   -- lp, 0 = none
+
+-- CastPlan: what one cast puts into the world (CombatService casts from it; the budget test checks it)
+CastPlan.plan(def): { projectiles, hitsPerProjectile, impacts, summonKind?, summonsPerCast, maxActive,
+                      summonDurationMult, pulls }
+CastPlan.summonPeak(defs, specialSummon?): number
+
+-- PartyScaling (04 §7.3, §3.4)
+PartyScaling.healthMult(n, perExtra) ; enemyCount(base, n, perExtra) ; splitByCap(total, alive, cap): (now, queued)
+PartyScaling.xpMult(n, perMember, max) ; zoneLevel(highest, base, cap) ; raisedLevel(heroLevel, base)
+PartyScaling.catchUpMult(heroLevel, highestHeroLevel, levels, mult)
+
+-- Forge (03 §6-§7)
+Forge.upgradeCost(itemLevel, perLevel, free) ; canUpgrade(itemLevel, heroLevel)
+Forge.scaleValue(value, itemLevel, perLevel) ; upgradedLines(lines, itemLevel, perLevel)  -- new table
+Forge.isJunk(rarity, locked, isUpgrade, maxRarity) ; junkTotal(items, isUpgradeFn, prices, maxRarity): (ids, gold)
+
+-- BadLuck (03 §5)
+BadLuck.rollBoss(rng, chance, meter, pityAt, guaranteed): (drops, newMeter)
+BadLuck.firstGuaranteed(bossKey, firstBossKey, legendariesFound) ; onLegendaryFound(meter) -> 0 ; segments(meter, pityAt)
+
+-- RoomPlan (04 §3.5): deterministic from the seed
+RoomPlan.plan(rng, Glimmerwood, Enemies, zoneId, { seed, level, partySize, originX, originZ, enemiesPerExtra })
+    -> Types.ZoneRunPlan-shaped table (rooms with world coords, packs, waves, golden trail)
+RoomPlan.mirrorX(x, mirror) ; shuffle(rng, list) ; trail(points, spacing, out?)
+
+-- DailyGoals (04 §6)
+DailyGoals.dayNumber(t, spd) ; secondsUntilReset(t, spd) ; pickForDay(rng, pool, count)
+DailyGoals.refresh(daily, today, {perDay, bankDays, maxWaiting}, picker: (day) -> {string}): boolean
+DailyGoals.report(daily, key, amount, goalsCfg): { index } ; isComplete(goal, cfg) ; claim(daily, index, cfg): boolean
+DailyGoals.bonusReadyDays(daily, perDay): { day } ; claimBonus(daily, perDay): day?
+
+-- SummonBudget (02 §2.1, 06 §17.1)
+SummonBudget.evictFor(summons: { {id, ownerUserId, kind, isGizmo, spawnedAt} }, ownerUserId, skillKind,
+                      skillMaxActive, perPlayer, perServer): (allowed, evictIds)
+
+-- SaveMigration (06 §19.1)
+SaveMigration.Steps[v](data, ctx)               -- v -> v + 1; Steps[1] = MVP -> Alpha
+SaveMigration.migrate(data, targetVersion, { firstZoneId, sparkSlots }): fromVersion
+
+-- ArgCheck (the gate's arg kinds)
+ArgCheck.check(kind, arg, { maxString, maxId, maxCoord, settingKeys }): (ok, clean)
+ArgCheck.isFinite ; isInteger(n, lo, hi) ; isShortString(s, maxLen)
+-- kinds: none, id (1..maxId), userId (non-zero integer within ±2^53: PartyInvite/PartyKick; Studio test
+-- players are negative, newer accounts pass 2^32), index, string, boolean, setting, spark, stashMove, point
+
+-- Unlocks (one rule for ProgressionService.isUnlocked and ClientState.isUnlocked)
+Unlocks.isHeroId(id): boolean                  -- attack/dodge/skill1/skill2/super/sparks/specialSpark, slot:*, spark:*
+Unlocks.levelFor(ladder, id): number?          -- first UnlockLadder level listing id (system or quiet)
+Unlocks.highestLevel(heroes): number           -- highest HeroSave.level (1 with none)
+Unlocks.isUnlocked(need, id, heroLevel, highestLevel): boolean   -- hero ids: active hero; others: account-wide
+```
+
+### 2.3 Save schema v2 (`Types.Profile`, `Config/Save.SchemaVersion = 2`)
+
+v1 fields plus: `world.zonesCleared`, `world.highestFloor`, `world.legendariesFound`;
+`tutorial.firstOpens`, `tutorial.freeUpgradeUsed`, `tutorial.legendaryTaught`; `daily = {day, goals, bonusClaimed}`;
+`cosmetics = {owned, equipped}` (stub); `purchases = {stashTabs, receiptIds}` (stub). `HeroSave.sparks` holds real
+picks (`attack|skill1|skill2|super|special -> "A"|"B"`). `heroes.mox` is created on the first `SwitchHero` at
+`Heroes.SecondHeroStartLevel` with `Heroes.mox.starterGear`. Stash stays 60 (2 tabs × 30).
+`ClientProfile` gains `daily` and `cosmetics`. Migration v1 → v2 = `Logic/SaveMigration.Steps[1]`: adds the
+sections, keeps every item, unlocks `gw1` for players with `tutorial.prologueDone`, drops non-`A/B` spark garbage.
 
 ---
 
 ## 3. Networking
 
-### 3.1 Remotes (`Shared/Net/Remotes.luau`, names from 06 §16.2)
+### 3.1 Remotes (`Shared/Net/Remotes.luau`, unchanged)
 
 | Remote | Class | Dir | Args | Rate (Config/Budgets.RemoteRates) | Server listener |
 |---|---|---|---|---|---|
@@ -214,9 +280,9 @@ Xp.add(level, xp, amount, ceiling, curve): (newLevel, newXp, levelsGained)  -- s
 | `Dodge` | RemoteEvent | C→S | `(dir: Vector2)` XZ direction | 3/s | AntiCheatService → CombatService |
 | `Intent` | RemoteEvent | C→S | `(action: number, arg: any)` | 15/s | AntiCheatService → registered handler |
 | `Request` | RemoteFunction | C→S | `(kind: number, arg: any) -> RequestResult` | 2/s | AntiCheatService → registered handler |
-| `Snapshots` | UnreliableRemoteEvent | S→C | `(chunk: buffer)` | 10 Hz | EntityService sends |
-| `CombatEvents` | UnreliableRemoteEvent | S→C | `(packet: buffer)` per player | 20 Hz | CombatService sends |
-| `Projectiles` | RemoteEvent | S→C | reserved (Brann has no projectiles) | – | – |
+| `Snapshots` | UnreliableRemoteEvent | S→C | `(chunk: buffer)` ≤ 800 B | 10 Hz | EntityService |
+| `CombatEvents` | UnreliableRemoteEvent | S→C | `(packet: buffer)` ≤ 800 B per player | 20 Hz | CombatService |
+| `Projectiles` | RemoteEvent | S→C | **[v2]** `({ spawn/end })` batched, see §3.6 | on change | EntityService (`sendProjectile`) |
 | `StateEvents` | RemoteEvent | S→C | `({ StateEvent })` batched | per frame | via `Shared/Net/StateEvents` only |
 
 There is **no revive remote and no debug remote**. CI fails if a `Debug*` remote appears in `src/`.
@@ -225,448 +291,689 @@ There is **no revive remote and no debug remote**. CI fails if a `Debug*` remote
 
 AntiCheatService is the **only** module that connects `OnServerEvent` / `OnServerInvoke` for C→S remotes. It:
 1. Drops the call silently if the player's token bucket for that remote is empty (+`Score.rateLimit`).
-2. Type-checks every argument: `UseSkill` slot is an integer 1–4 and `aim` a `Vector2` with finite components;
-   `Dodge` dir a finite `Vector2` (zero vector → hero facing); `Intent` action a known `Protocol.IntentAction` and
-   `arg` matching `Protocol.IntentArg[action]` (`"id"` integer 1..2^32−1, `"string"` ≤ 32 chars, `"setting"`
-   `{key, value}` with `key` in `Protocol.SettingKeys` and value of that type, `"spark"`); `Request` kind known.
-   Bad args → drop + `Score.badArgs`.
-3. Dispatches to the handler registered for it. Handlers receive **already validated plain values**
-   (numbers, not Vector2). A missing handler → drop (Request returns `{ok=false, err="unavailable"}`).
+2. Type-checks every argument. `UseSkill` slot integer 1–4, `aim` a finite `Vector2` inside ±4095; `Dodge` dir a
+   finite `Vector2`; **[v2]** `Intent` action known and `arg` passing `ArgCheck.check(Protocol.IntentArg[action],
+   arg, limits)`; `Request` kind known and `arg` passing `ArgCheck.check(Protocol.RequestArg[kind], arg, limits)`
+   with `limits = { maxString = AntiCheat.MaxStringLength, maxId = Save.MaxItemId, maxCoord =
+   SnapshotCodec.MAX_COORD, settingKeys = Protocol.SettingKeys }`. Bad args → drop + `Score.badArgs`.
+3. Dispatches the **cleaned** value (`ArgCheck`'s second return) to the one handler registered for it. A missing
+   handler → drop (Request returns `{ok=false, err="unavailable"}`). Request handlers run in `pcall`.
 
-Handlers still check *game* rules (cooldowns, ownership, distance, room bounds).
+Handlers still check *game* rules (cooldowns, ownership, distance, station range, room bounds, hub-only).
 
-### 3.3 StateEvents
+### 3.3 Intent and Request owners [v2]
 
-Reliable, batched per frame, payload = plain table with `k = Protocol.StateEvent.X`. The payload fields of each
-kind are documented next to the enum in `Protocol.luau` and are binding. Send only through
-`StateEvents.send/broadcast`. Owners of each kind:
+| Intent (`Protocol.IntentAction`) | Arg kind | Handler (registers with `AntiCheatService.onIntent`) |
+|---|---|---|
+| 1 Pickup | id | LootService |
+| 2 Equip, 3 Sell, 4 Lock | id | InventoryService (Sell needs `sellJunk` unlocked; Lock works in Bag, Stash, gear) |
+| 5 PickHero | string | ZoneService (prologue statues only) |
+| 6 TutorialAck | string | ZoneService (`bagOpened`, `promptSeen`, `sparkCardSeen` → `tutorial.sparkTaught`, `firstOpen:<FirstOpen id>` → `tutorial.firstOpens[id]`; sends `TutorialFlag`) |
+| 7 SetSetting | setting | DataService |
+| 8 Upgrade | id | InventoryService (hub, near the Forge, `forge` unlocked) |
+| 9 ChooseSpark, 10 Respec | spark / string | ProgressionService (ChooseSpark: in the hub or between rooms with no living enemies in the player's room; Respec: hub only) |
+| 11 SellJunk | none | InventoryService (`sellJunk` unlocked) |
+| 12 StashMove | stashMove | InventoryService (hub, near the Stash) |
+| 13 ClaimDaily | index | DailyService (hub, near the Board) |
+| 14 PartyReady | boolean | PartyService |
+| 15 QuickChat, 16 QuickPing | index / point | ChatService |
+| 17 SwitchHero | string | ProgressionService (hub, near the Hero station) |
+
+| Request (`Protocol.RequestKind`) | Arg kind | Handler (`AntiCheatService.onRequest`) |
+|---|---|---|
+| 1 GetProfile | none | DataService |
+| 2 StartZone | string | **[v2] PartyService** (was ZoneService in the MVP; the MVP `arenaReplay` path is retired) |
+| 3 ReturnToHub | none | **[v2] TravelService** (was ZoneService) |
+| 4 PartyCreate, 5 PartyInvite, 6 PartyAccept, 7 PartyLeave, 8 PartyKick, 10 GetPartyBoard, 11 SetPartyOpen | none / id / string | PartyService |
+| 9 GetMapData | none | HubService (in a run it returns `ZoneService.getRoomMap(player)`) |
+
+`RequestResult.err` values are keys of `Config/UI.Errors` (`rateLimited, badArgs, unavailable, locked, notLeader,
+partyFull, notInHub, zoneLocked, busy`); the client shows `UI.Errors[err] or "Try again"`.
+
+### 3.4 StateEvents
+
+Reliable, batched per frame, payload = plain table with `k = Protocol.StateEvent.X`. Payload fields are documented
+next to the enum in `Protocol.luau` and are binding. Send only through `StateEvents.send/broadcast`. Never
+broadcast run-only events server-wide in the Dev place: send them to the run's players (`ZoneService.getRunPlayers`).
 
 | Kind | Sent by | Main listeners |
 |---|---|---|
 | `Profile` | DataService | ClientState |
-| `HeroStats`, `LevelUp`, `Unlock` | ProgressionService (`Unlock` reserved: not sent in the MVP) | ClientState, HUD, Input, Tutorial, Audio |
-| `Gold`, `BagAdded`, `BagRemoved`, `Equipped`, `ItemLocked`, `Toast` | InventoryService (`Toast` also ZoneService) | ClientState, HUD, Bag, Audio |
+| `HeroStats`, `LevelUp`, `Unlock` (level unlocks) | ProgressionService | ClientState, HUD, Input, Tutorial, Audio, Hub |
+| `Unlock` `"zone:<id>"` **[v2]** | ZoneService (on a clear) | ClientState, MapController |
+| `Gold`, `BagAdded`, `BagRemoved`, `Equipped`, `ItemLocked`, `Toast` | InventoryService (`Toast` from any service) | ClientState, HUD, Bag, Audio |
+| `StashAdded`, `StashRemoved`, `ItemUpgraded`, `SoldJunk` **[v2]** | InventoryService | ClientState, Bag, Forge |
+| `SparksChanged`, `SparkOffer`, `HeroSwitched` **[v2]** | ProgressionService | ClientState, SparkController, HUD (spark badge), HeroPicker, Input |
+| `TutorialFlag` **[v2]** | the service that sets the flag (ZoneService firstOpens/sparkTaught, InventoryService freeUpgradeUsed, LootService legendaryTaught) | ClientState |
 | `LootDropped`, `LootPicked`, `LootExpired` | LootService | LootLabelController, Audio |
-| `OrbDropped`, `OrbTaken`, `OrbExpired`, `Health`, `Status`, `Died`, `Respawned`, `SkillRejected`, `Dodged` | CombatService | HUD, VFX, Audio, Input, ClientState (`Status` has no HUD icon yet) |
-| `EntityDied`, `EliteSpawned` | EntityService | EntityRenderer, VFX, Tutorial |
-| `Telegraph`, `TelegraphEnd`, `BossStart`, `BossPhase`, `BossEnd` | AIService | VFX, Camera, HUD, Audio |
-| `TimeScale` | EntityService (`setTimeScale`) | EntityRenderer, VFX |
-| `Room`, `Wave`, `Portal`, `Teleport`, `TutorialBeat`, `TutorialBeatDone` | ZoneService | Tutorial, HUD, Audio, ClientState. `Room` drives combat on/off on the client (`roomId == "hub"` = off) via `ClientState.inHub()`; `Wave` and `Portal` are informational |
+| `LegendaryFound`, `BadLuck` **[v2]** | LootService (`LegendaryFound` to the finder and their party) | VFX (Legendary moment), HUD toast, Minimap meter, ClientState |
+| `OrbDropped`, `OrbTaken`, `OrbExpired`, `Health`, `Status`, `Died`, `Respawned`, `SkillRejected`, `Dodged` | CombatService | HUD, VFX, Audio, Input, ClientState |
+| `ReviveRing`, `Revived` **[v2]** | CombatService | VFX (cyan ring + timer), HUD |
+| `EntityDied`, `EliteSpawned`, `SummonSpawned` **[v2]** | EntityService | EntityRenderer, VFX, Tutorial, Minimap |
+| `Telegraph`, `TelegraphEnd`, `BossStart`, `BossPhase`, `BossEnd`, `LinkBeam` **[v2]**, `Dizzy` **[v2]** | AIService | VFX, Camera, HUD, Audio, EntityRenderer |
+| `AfkWarning` **[v2]** | AntiCheatService | HUD ("Still there?") |
+| `TimeScale` | EntityService | EntityRenderer, VFX |
+| `Room`, `Wave`, `Portal`, `TutorialBeat`, `TutorialBeatDone` | ZoneService | Tutorial, HUD, Audio, ClientState (`Room` = combat on/off: `"hub"` = off) |
+| `ZoneStart`, `ZoneEnd`, `GoldenTrail`, `BonusRoom`, `PortalsOpen` **[v2]** | ZoneService | HUD, VFX (trail), Minimap, Map (room map), Audio, ClientState |
+| `LumiLine` **[v2]** | HubService (hub moments), ZoneService (zone start) | HubController / HUD (portrait bubble), Audio (chirp) |
+| `Teleport`, `TravelFailed` **[v2]**, `Countdown` (reason `"travel"`) | TravelService (ZoneService keeps sending `Teleport` for the prologue portal screen) | Tutorial/HUD travel screen, Audio, ClientState |
+| `Countdown` (reason `"party"`), `PartyState`, `PartyInvite`, `PartyBoard` **[v2]** | PartyService | PartyController, HUD, MapController |
+| `QuickChat` **[v2]** | ChatService | QuickChatController, Minimap (pings) |
+| `DailyGoals`, `DailyProgress`, `DailyClaimed` **[v2]** | DailyService | DailyController, HUD toast, ClientState |
 | `Funnel` | AnalyticsService (Studio only) | – |
 
-### 3.4 Snapshots and time
+### 3.5 Snapshots and time
 
-- EntityService sends one `SnapshotCodec.encode(...)` set per 0.1 s to every player (`FireAllClients` per chunk),
-  `serverTime = workspace:GetServerTimeNow()`. Clients render at `GetServerTimeNow() - Combat.Lag.interpDelay`
-  and interpolate between the two snapshots around that time. A missing entity in a complete snapshot (all chunks of
-  a `seq`) means "gone": release its model. `hp == 0` or `state == Dead` = play death if `EntityDied` was missed.
+- EntityService sends one `SnapshotCodec.encode(...)` set per 0.1 s (`FireAllClients` per chunk, or per run's
+  players in the Dev place when more than one run is live), `serverTime = workspace:GetServerTimeNow()`. Clients
+  render at `GetServerTimeNow() - Combat.Lag.interpDelay` and interpolate. A missing entity in a complete snapshot
+  means "gone". `hp == 0` or `state == Dead` = play death if `EntityDied` was missed.
+- **[v2]** Summons travel in the same snapshots with the `Summon` flag; their typeIds are `Config/Summons.TypeIdToKey`
+  (20+), enemies are 1–19. `SummonSpawned` tells clients the owner (party color ring).
 - Positions are studs on the XZ plane; the world fits inside ±4095 studs (`SnapshotCodec.MAX_COORD`).
-- The server **sim clock** for AI and cooldown-free enemy timing is `EntityService.simTime()` (scaled by the
-  prologue `timeScale`). Hero cooldowns use real `os.clock()`.
+- The server **sim clock** for AI is `EntityService.simTime(roomId)`: each room has its own clock, slowed only while
+  that room has a time scale (the prologue dodge lesson, `setTimeScale(scale, roomId)`), so a run next door in the
+  Dev place is never affected. Compare a record's timers only with its own room's clock. `TimeScale` goes to that
+  room's audience only; clients reset to 1 on `Teleport`. Hero cooldowns use real `os.clock()`.
 
-### 3.5 CombatEvents
+### 3.6 CombatEvents and Projectiles
 
-CombatService collects `CombatEventCodec.Event` records per player during a 0.05 s window and sends one packet
-each (≤ 800 B, priority dropping built in). `id` = enemy entity id; `id = 0` = the recipient's own hero.
-Flags are relative to the recipient (`Mine` = the recipient caused it, `Ally` = another player did).
+- CombatService collects `CombatEventCodec.Event` records per player during 0.05 s and sends one packet each (≤ 800 B,
+  priority dropping built in). `id` = entity id; `id = 0` = the recipient's own hero. Flags are relative to the
+  recipient (`Mine`, `Ally`).
+- **[v2] Projectiles are never streamed** (06 §17). `EntityService.sendProjectile(players?, payload)` batches per
+  frame on the `Projectiles` remote:
+  `{ op = "spawn", id, kind = Protocol.ProjectileKind, ownerUserId, path = { x1, z1, x2, z2, ... }, speed }` and
+  `{ op = "end", id, hit }`. Bolt Wrench bounces (and the Boomerang return) are resolved at cast time on the server:
+  `path` already holds every hop; the server applies each hop's damage when the projectile would arrive
+  (`distance / speed`). Enemy bolts (Shooter, Thorn Volley) fly straight; the server checks the hero with
+  `Shapes2D.lineHits` along the same path. Clients fly them with `EntityRenderer` pools.
 
 ---
 
-## 4. World conventions (WorldBuilder builds, everyone reads)
+## 4. World conventions (builders build, everyone reads)
 
-- Coordinates come from `Config/Zones`: boxes `{cx, cz, sizeX, sizeZ}`, points `{x, z}`, floor top at **Y = 0**.
-  Prologue rooms run along −Z (`start` → `room1` → `room2` → `arena`); the hub stub is at X = 400.
-- `Workspace.World` (Folder) holds everything WorldBuilder builds: one `Model` per room named by room id
-  (`ModelStreamingMode = Atomic`), plus `Hub`. Doors and the portal are `Persistent`.
-- `Workspace.ClientFx` is created by each client for client-only visuals (enemy models, VFX, labels). Server code
-  never touches it.
+- Coordinates: boxes `{cx, cz, sizeX, sizeZ}`, points `{x, z}`, floor top at **Y = 0**.
+  - Prologue rooms run along −Z around X = 0 (`Config/Zones.Prologue`, WorldBuilder).
+  - **[v2]** Lumen Square is centred at (400, 0) (`Config/Hub`, HubBuilder). It replaces the MVP hub stub: WorldBuilder
+    no longer builds `Zones.HubStub` (kept in Config only for reference).
+  - **[v2]** Glimmerwood runs are built by GlimmerwoodBuilder from a `ZoneRunPlan` (`Logic/RoomPlan`) starting at the
+    run origin and advancing toward −Z. Run place: origin `Places.RunOrigin` (slot 1). Dev place: slot `i` (1..
+    `Places.Dev.RunSlots`) at X = `RunSlotOriginX + (i − 1) × RunSlotSpacing`; ZoneService allocates slots.
+- **[v2] Room ids.** Prologue: `start, room1, room2, arena`. Hub: `"hub"` (combat off). Run rooms:
+  `string.format(Glimmerwood.Run.liveRoomIdFormat, slot, planRoomId)` → `"1:r3"`. This live id is what
+  `ZoneService.getPlayerRoom` returns, what `RoomBounds` parts carry in `RoomId` and what `EnemyRecord.roomId` holds.
+  `ZoneService.getRoomFloor(roomId)` gives the floor box for any of them (EntityService clamps movement with it).
+- `Workspace.World` (Folder) holds everything the builders make: prologue room `Model`s (WorldBuilder),
+  **[v2]** `Hub` (HubBuilder), `Run_<slot>` with one `Model` per room named by live room id (GlimmerwoodBuilder).
+  Room models use `ModelStreamingMode = Atomic`; doors, end portals and the hub landmarks are `Persistent`.
+- `Workspace.ClientFx` is created by each client for client-only visuals. Server code never touches it.
 - CollectionService tags (`Protocol.Tag`) and attributes (`Protocol.Attr`):
-  - `RoomBounds`: invisible, `CanCollide/CanQuery/CanTouch = false` Part per room, size from `bounds`, very tall
-    (Y size 200), attribute `RoomId`. The hub has one with `RoomId = "hub"`.
-  - `SpawnPoint`: attribute `RoomId` + `SpawnId` (`"entrance"`, `"boss"`, `"hub"`).
-  - `Interactable`: attribute `InteractId` (`statue_brann`, `statue_vela`, `statue_mox`, `portal`, `mapStand`,
-    `fountain_room2`). Statues and the map stand carry a `ProximityPrompt` (`RequiresLineOfSight = false`,
-    `HoldDuration = 0`). Statues also carry attribute `HeroId`.
-  - `Door`: attribute `DoorId` (`doorStart`, `door1`, `doorBoss`).
-  - `Occluder`: walls/props the camera fades.
-- Collision groups (created by HeroRigService in Init): `Heroes` (does not collide with `Heroes`). Client enemy
-  models are `CanCollide = false`, `CanQuery = false`, `CanTouch = false` and anchored.
-- `ReplicatedStorage.HeroModels.<HeroId>` (built by HeroRigService) is the template the Bag viewport clones.
+  - `RoomBounds` (RoomId), `SpawnPoint` (RoomId, SpawnId), `Interactable` (InteractId), `Door` (DoorId), `Occluder`.
+  - **[v2]** `Station` (StationId): one anchor Part per hub station with a `ProximityPrompt` (`RequiresLineOfSight =
+    false`, `HoldDuration = 0`, `MaxActivationDistance = AntiCheat.StationRange`); InteractId `station_<id>`.
+    Lumi is `Interactable` with InteractId `lumi`; the Show-off Stage `stage`.
+  - **[v2]** Run doors are `Door` with DoorId `"<liveRoomId>:exit"`; `Portal` (PortalId `"hub"`/`"next"`, plus
+    RunSlot); `CrystalRock` (RockIndex) in the Thornhorn arena; `BonusObject` (BonusKind) for the chest, smash
+    crystals and the Lantern Guard circle; Healing Fountains keep InteractId `fountain_<liveRoomId>`.
+- Player attributes (`Protocol.PlayerAttr`, set by the server, replicated): `InHub`, `PartyId`, `PartyLeader`,
+  `HubGlowStation`, `PrismGlow`, `LightingPreset` (each client tweens its own Lighting), `Health` and `MaxHealth`
+  (CombatService.sendHealth, same throttle as the Health event; allies' party portraits read them).
+- Collision groups: `Heroes` (no hero-hero collisions). Client enemy/summon models: `CanCollide/CanQuery/CanTouch =
+  false`, anchored.
+- `ReplicatedStorage.HeroModels.<HeroName>` (built by HeroRigService): **[v2]** `Brann` and `Mox` templates; the Bag,
+  Hero station and Show-off viewports clone them.
 
 ---
 
 ## 5. Server services
 
 Format per service: **path · owner** · purpose · public API · remotes/StateEvents · Config read · calls.
+`[v2]` APIs are new; everything else keeps its v1 behaviour unless noted.
 
 ### 5.1 DataService — `src/server/Services/DataService.luau` · server-data
 
-Session-locked saves with ProfileStore rules (06 §19.1, `Config/Save`): `UpdateAsync` lock with a lease
-(`LockLeaseSeconds`) renewed every `LockHeartbeatSeconds`; retries with `RetryBackoff`; "save soon" queue that
-writes at most once per `MinWriteInterval` and within `SaveSoonDelay`; autosave every `AutosaveSeconds`;
-release on `PlayerRemoving` and in `BindToClose`; migrations by `schemaVersion`.
-- Store vs memory is decided **once at boot**: only when `RunService:IsStudio()` and `Save.StudioMemoryFallback`,
-  and only when `GetDataStore` fails or a probe `GetAsync` fails with a Studio API-access error ("Studio access to
-  API", "publish this place", "403 (Forbidden)"). The mode never changes while sessions exist. A **live server never
-  uses memory**: it retries `GetDataStore` with `RetryBackoff`; a load waits up to `Save.StoreWaitSeconds` for it,
-  then kicks with `KICK_LOAD_FAILED` instead of handing out a fresh profile.
-- `migrate` + `reconcile` run in a `pcall`. On failure the lock is cleared with an `UpdateAsync` that keeps
-  `record.data` unchanged, and the player is kicked. `reconcile` resets fields whose type is wrong (against the new
-  profile defaults, nested sections included), replaces non-table hero saves with `newHeroSave`, drops invalid items
-  from bag/stash/gear (bad base/rarity/shape) and re-ids duplicate item ids.
-- A release write (player left, server running) retries with backoff until it succeeds, the lock is found stolen,
-  or `Save.LockLeaseSeconds` passed; only `BindToClose` is bounded (`Save.ShutdownBudgetSeconds`).
-- If a profile cannot be loaded after retries: kick with "We couldn't load your save. Please rejoin!".
+Session-locked saves with ProfileStore rules (06 §19.1, `Config/Save`), unchanged mechanics (lease lock, retries,
+"save soon", autosave, release on leave/BindToClose, Studio memory fallback decided once at boot, kick on load
+failure).
 
 ```lua
 DataService.getProfile(player: Player): Types.Profile?
 DataService.waitForProfile(player: Player, timeout: number?): Types.Profile?   -- yields
 DataService.getActiveHero(player: Player): Types.HeroSave?
-DataService.onProfileLoaded(fn: (Player, Types.Profile) -> ()): () -> ()  -- also fires at once for already-loaded players
-DataService.onProfileReleasing(fn: (Player, Types.Profile) -> ()): () -> ()  -- last chance to write state
-DataService.markDirty(player: Player, reason: string)          -- "save soon"; never forces a write
+DataService.onProfileLoaded(fn: (Player, Types.Profile) -> ()): () -> ()  -- also fires for already-loaded players
+DataService.onProfileReleasing(fn: (Player, Types.Profile) -> ()): () -> ()
+DataService.markDirty(player: Player, reason: string)          -- "save soon" (Save.SaveSoonReasons)
 DataService.forceSave(player: Player, reason: string): boolean  -- yields; only teleport/shutdown/purchase
-DataService.release(player: Player): boolean                    -- yields; save + unlock (before a real teleport)
-DataService.nextItemId(player: Player): number                  -- returns profile.nextItemId then increments (u32)
-DataService.toClientProfile(profile: Types.Profile): Types.ClientProfile   -- deep copy minus `flags`
-DataService.isNewPlayer(player: Player): boolean                -- not tutorial.prologueDone
+DataService.release(player: Player): boolean                    -- yields; save + unlock (PlayerRemoving/BindToClose)
+DataService.releaseForTeleport(player: Player): boolean         -- yields; save + unlock before TeleportAsync so the
+    -- destination loads at once; later changes here are dropped. false = write failed, lock kept
+DataService.reclaim(player: Player): boolean                    -- yields; the teleport failed: take the lock back
+    -- (kicks if another server touched the record meanwhile)
+DataService.nextItemId(player: Player): number
+DataService.toClientProfile(profile: Types.Profile): Types.ClientProfile   -- deep copy minus flags/purchases
+DataService.isNewPlayer(player: Player): boolean
+-- [v2]
+DataService.createHero(player: Player, heroId: string, level: number): Types.HeroSave?  -- nil if exists/unknown;
+    -- level/xp 0, empty sparks, starterGear with fresh ids; markDirty("hero")
 ```
-- New profile: `schemaVersion = Save.SchemaVersion`, `activeHero = Heroes.Starting`, Brann at L1/0 XP with
-  `Heroes.brann.starterGear` (item ids assigned from `nextItemId`, starting at 1), `gold = 0`, empty bag/stash,
-  `world = {unlockedZones = {}, bossesBeaten = {}, storyStep = 0, badLuckMeter = 0}`, tutorial all false with
-  `lastRoom = "start"`, settings `{shake="full", numbers="mine", autoSell=true, slowMotion=true, music=0.5,
-  sfx=0.8, ui=0.6, uiScale=1}`, `flags = {cheatScore = 0}`.
-- Remotes: registers `Request GetProfile` → `{ok=true, data=toClientProfile(profile)}` (waits up to 10 s for the
-  load, `Save.GetProfileWaitSeconds`) and `Intent SetSetting` → checks choices, clamps volumes to 0..1 and
-  `uiScale` to `UI.Settings.uiScaleRange`, writes `profile.settings[key]`, `markDirty`.
-- StateEvents: sends `Profile` once after load.
-- Config: `Save`, `Heroes`, `Items`.
+- **[v2] Migration:** load → `SaveMigration.migrate(data, Save.SchemaVersion, { firstZoneId =
+  Glimmerwood.ZoneOrder[1], sparkSlots = Protocol.SparkSlots })` → `reconcile` (now also covering `daily`,
+  `cosmetics`, `purchases` and the new `world`/`tutorial` keys). The in-file MVP `MIGRATIONS` table is replaced.
+- New profile: as v1 plus `world.zonesCleared = {}`, `highestFloor = 0`, `legendariesFound = 0`,
+  `tutorial.firstOpens = {}`, `freeUpgradeUsed = false`, `legendaryTaught = false`,
+  `daily = {day = 0, goals = {}, bonusClaimed = {}}`, `cosmetics = {owned = {}, equipped = {}}`,
+  `purchases = {stashTabs = 0, receiptIds = {}}`.
+- `reconcile` keeps `activeHero` pointing at an existing hero save (else `Heroes.Starting`) and clamps `gold` to an
+  integer in 0..`Save.MaxGold` (NaN -> 0).
+- Only a missing record (or one with no `data`) is a new player. A record whose root or `data` is not a table fails
+  the load (kick, record left untouched and unlocked), so a heartbeat can never overwrite it with defaults.
+- Remotes: `Request GetProfile`, `Intent SetSetting`. StateEvents: `Profile`. Config: `Save`, `Heroes`, `Items`,
+  `Glimmerwood`. Logic: `SaveMigration`.
 
 ### 5.2 InventoryService — `src/server/Services/InventoryService.luau` · server-data
 
-Bag (30, account-wide), equip, sell, lock, Gold, stat totals and Power (03 §5–§7).
+Bag (30, account-wide), Stash (60), equip, sell, sell junk, lock, Forge Upgrade, Gold, stat totals and Power.
 
 ```lua
-InventoryService.addItem(player: Player, item: Types.Item, x: number?, z: number?): string
-    -- "bag" | "stash" | "sell" via LootRoll.placement (auto-sell setting, Bag/Stash full). Sold items add Gold.
-InventoryService.equip(player: Player, itemId: number): (boolean, string?)
-InventoryService.sell(player: Player, itemId: number): (boolean, number)          -- needs isUnlocked "sellJunk"
-InventoryService.toggleLock(player: Player, itemId: number): boolean
-InventoryService.addGold(player: Player, amount: number, reason: string, x: number?, z: number?)
-InventoryService.getStatTotals(player: Player): { number }   -- per Protocol.Stat, equipped gear (cached, read-only)
-InventoryService.getPower(player: Player): number             -- Hero Power (10 × level + gear)
-InventoryService.isUpgrade(player: Player, item: Types.Item): (boolean, number)   -- vs worn item in its slot; delta
-InventoryService.weakestSlot(player: Player): string          -- unlocked slot with the lowest worn Power (empty first)
+InventoryService.addItem(player, item: Types.Item, x: number?, z: number?): string   -- "bag" | "stash" | "sell"
+InventoryService.equip(player, itemId: number): (boolean, string?)
+InventoryService.sell(player, itemId: number): (boolean, number)     -- Bag or Stash; needs "sellJunk"
+InventoryService.toggleLock(player, itemId: number): boolean         -- [v2] Bag, Stash or any hero's gear
+InventoryService.addGold(player, amount: number, reason: string, x: number?, z: number?)
+InventoryService.spendGold(player, amount: number, reason: string): boolean   -- [v2] false if not enough
+InventoryService.getStatTotals(player): { number }
+InventoryService.getPower(player): number
+InventoryService.isUpgrade(player, item: Types.Item): (boolean, number)
+InventoryService.weakestSlot(player): string
+InventoryService.addToStash(player, item: Types.Item, quiet: boolean?): string
 InventoryService.onEquipped(fn: (Player, slot: string, item: Types.Item) -> ()): () -> ()
-InventoryService.addToStash(player: Player, item: Types.Item, quiet: boolean?): string  -- extra: LootService "left behind"
-InventoryService.onStatsChanged(fn: (Player) -> ()): () -> ()  -- gear changed: CombatService/Progression refresh
+InventoryService.onStatsChanged(fn: (Player) -> ()): () -> ()
+-- [v2]
+InventoryService.upgrade(player, itemId: number): (boolean, string?)  -- Forge; err "notInHub"|"locked"|"maxLevel"|"gold"
+InventoryService.sellJunk(player): (number, number)                   -- count, gold
+InventoryService.moveToStash(player, itemId: number): boolean
+InventoryService.moveToBag(player, itemId: number): boolean
+InventoryService.wornLegendaries(player): { number }                  -- lp of the active hero's gear (cached)
+InventoryService.onUpgraded(fn: (Player, Types.Item) -> ()): () -> ()
+InventoryService.onLegendaryEquipped(fn: (Player) -> ()): () -> ()     -- worn lp set changed (CombatService refresh)
 ```
-- Equip rules: item must be in the Bag, its slot unlocked (`ProgressionService.isUnlocked(player, "slot:"..slot)`),
-  weapon type must match the active hero. The worn item goes back to the Bag (a swap never overflows). Sends
-  `BagRemoved{reason="equip"}`, `Equipped`, then `BagAdded` for the old item. First equip → `tutorial.equipTaught
-  = true`, `AnalyticsService.funnel(player, Protocol.Funnel.FirstEquip)`.
-- `addItem` sends `BagAdded{item, isUpgrade, delta}`, or `Gold` (+ `Toast "Stash full! Sold for Gold."`), or
-  `Toast "Bag full! Sent to Stash."`. Every change → `DataService.markDirty`.
-- Intents: `Equip`, `Sell`, `Lock` (via `AntiCheatService.onIntent`). `Upgrade` and `ChooseSpark` are rejected
-  (post-MVP).
-- Config: `Items`, `Loot`, `Progression`. Logic: `Power`, `LootRoll` (placement, sellPrice).
+- **Forge Upgrade** (`Intent Upgrade`): `ProgressionService.isUnlocked(player, "forge")`, `HubService.isAtStation(
+  player, "forge")`, item owned (Bag, Stash or any hero's gear), `Forge.canUpgrade(item.il, activeHero.level)`,
+  cost `Forge.upgradeCost(il, Forge.UpgradeCostPerItemLevel, not tutorial.freeUpgradeUsed)`; on success
+  `item.il += 1`, `item.s = Forge.upgradedLines(item.s, il, Items.StatPerItemLevel)`, `tutorial.freeUpgradeUsed =
+  true` (+ `TutorialFlag`), `ItemUpgraded{item, cost, free}`, `Gold`, `onStatsChanged` if worn, `onUpgraded`,
+  `markDirty("upgrade")`, Daily `forgeUpgrade` via DailyService.report.
+- **Sell junk** (`Intent SellJunk`): `Forge.junkTotal(bag, isUpgrade, Items.SellPrice, Forge.JunkMaxRarity)` →
+  `BagRemoved{reason="sell"}` each, one `Gold`, `SoldJunk{count, gold}`.
+- **Stash** (`Intent StashMove`): hub only (`HubService.isAtStation(player, "stash")`), Bag ↔ Stash with capacity
+  checks; `StashAdded{reason="move"}`/`BagRemoved{reason="stash"}` or `StashRemoved{reason="move"}`/`BagAdded`.
+  "Bag full → Stash" placement unchanged (`LootRoll.placement`) but now sends `StashAdded{reason="bagFull"}`.
+- Equip: weapon type must match the **active** hero; gear is per hero.
+- Config: `Items`, `Loot`, `Progression`, `Forge`. Logic: `Power`, `LootRoll`, `Forge`.
 
 ### 5.3 LootService — `src/server/Services/LootService.luau` · server-data
 
-Per-player instanced drops, scripted prologue loot, pickups, ground-loot lifetime (03 §5, 06 §20.7/§20.11).
-
 ```lua
-LootService.dropFromSource(player: Player, sourceKey: string, level: number, x: number, z: number)
-LootService.dropScripted(player: Player, key: string, x: number, z: number): boolean  -- false if already granted
-LootService.dropItem(player: Player, rolled: { b: number, r: number, il: number, s: { { number } } },
-                     x: number, z: number): number                      -- assigns id, tracks, sends LootDropped
-LootService.pickup(player: Player, itemId: number): boolean
-LootService.leaveRoom(player: Player, roomId: string)    -- Rare+ left behind → Stash, the rest vanish
+LootService.dropFromSource(player, sourceKey: string, level: number, x: number, z: number)
+LootService.dropScripted(player, key: string, x: number, z: number): boolean
+LootService.dropItem(player, rolled: { b: number, r: number, il: number, s: { { number } }, lp: number? },
+                     x: number, z: number): number
+LootService.pickup(player, itemId: number): boolean
+LootService.leaveRoom(player, roomId: string)
 LootService.onPickedUp(fn: (Player, Types.Item) -> ()): () -> ()
+-- [v2]
+LootService.dropChest(player, sourceKey: string, level: number, x: number, z: number)  -- room chest, Treasure,
+    -- Lantern Guard, loot fountain; reports Daily chestOpened
+LootService.dropFirstClear(player, zoneId: string, level: number, x: number, z: number) -- +1 Rare + Gold, once per zone
+LootService.grantItem(player, rarity: number, level: number, reason: string): Types.Item?  -- straight into
+    -- InventoryService.addItem (Daily rewards); random unlocked slot, active hero's weapon type
+LootService.rollLegendary(player, level: number, slot: string?): Types.Item?   -- r = 4 + lp (Legendary.pickDrop)
 ```
-- Subscribes to `EntityService.onDied`: for every player in the dead enemy's room (solo: the one player) rolls
-  `Config/Enemies[key].drop` (Elites use `Enemies.Elite.drop`) at `ZoneService.getZoneLevel(player)`, plus Gold via
-  `InventoryService.addGold(..., x, z)`. In the prologue, `normal` uses `Loot.PrologueNormalItemChance`. If
-  `record.scriptedDrop` is set, also `dropScripted`. Boss death also drops `Loot.Scripted.bossShower` (once, flag).
-- Scripted keys (`Loot.Scripted`): `firstWeapon` uses the fixed base/stats; `eliteRare` rolls a Rare in a random
-  unlocked slot; `bossRare` rolls a Rare for `InventoryService.weakestSlot`. Each sets
-  `tutorial.scriptedLootGranted[key] = true` and `markDirty`.
-- Rolls: one `Rng` per player seeded from `Random.new():NextInteger(1, 2^31 - 1)`; slots from unlocked
-  `slot:*`; weapons of the active hero's `Items.WeaponTypeByHero`; `Loot.LegendariesEnabled = false` turns a
-  rolled 4 into 3.
-- Pickup: `Intent Pickup` (tap): item is this player's ground loot, ≤ `Items.PickupRange` (12) from the hero, and
-  `AntiCheatService.inRoomBounds(player, x, z)`. Walk-over: a 5 Hz loop picks up loot within
-  `Items.WalkOverPickupRadius`. A per-item pickup lock prevents double grants. Success → `InventoryService.addItem`,
-  `LootPicked`. Expiry after `Items.GroundLootLifetime` → `LootExpired`.
-- StateEvents: `LootDropped{itemId, item, x, z, isUpgrade, delta, fromX, fromZ}`, `LootPicked`, `LootExpired`.
-- Config: `Loot`, `Items`, `Enemies`. Logic: `LootRoll`, `Rng`.
+- **[v2] Legendaries:** `Loot.LegendariesEnabled = true`: any rolled rarity 4 gets an `lp` from
+  `Legendary.pickDrop(rng, activeHero, slot, Legendaries.List)` (fallback to Rare if 0). Boss kills (`Loot.BossSources`)
+  roll `BadLuck.rollBoss(rng, Loot.BossLegendaryChance, world.badLuckMeter, Loot.BadLuckPityAt,
+  BadLuck.firstGuaranteed(key, Loot.FirstLegendaryBoss, world.legendariesFound))`; a hit replaces one boss item with
+  a Legendary. Every Legendary: `world.legendariesFound += 1`, `badLuckMeter = 0`, `markDirty("legendary")`,
+  `LegendaryFound` to the finder and `PartyService.getMembers(player)`, first one ever → `Toast
+  Legendaries.FirstToast` + `tutorial.legendaryTaught`. After every boss kill send `BadLuck{meter, pityAt}`.
+- Per-player instanced drops in a party: every player in the dead enemy's room (`ZoneService.getRunPlayers`) rolls
+  their own loot at **their own** level (04 §3.4: `ZoneService.getLootLevel(player)`).
+- Mini-boss/boss `drop` sources from `Config/Enemies`; Elites `Enemies.Elite.drop`.
+- Config: `Loot`, `Items`, `Enemies`, `Legendaries`, `Glimmerwood`. Logic: `LootRoll`, `Rng`, `Legendary`, `BadLuck`.
 
 ### 5.4 ProgressionService — `src/server/Services/ProgressionService.luau` · server-data
 
-XP, levels 1–6 (max 25 supported), the unlock ladder, the HeroStats push.
-
 ```lua
-ProgressionService.getLevel(player: Player): number
-ProgressionService.addXp(player: Player, amount: number, reason: string)
-ProgressionService.ensureLevel(player: Player, level: number, reason: string)   -- scripted prologue levels
-ProgressionService.setLevelCeiling(player: Player, level: number)              -- default Progression.MaxLevel
-ProgressionService.isUnlocked(player: Player, unlockId: string): boolean        -- UnlockLadder system/quiet ids
-ProgressionService.pushStats(player: Player)                                    -- sends HeroStats
+ProgressionService.getLevel(player): number
+ProgressionService.addXp(player, amount: number, reason: string)
+ProgressionService.ensureLevel(player, level: number, reason: string)
+ProgressionService.setLevelCeiling(player, level: number)
+ProgressionService.isUnlocked(player, unlockId: string): boolean
+ProgressionService.pushStats(player)
 ProgressionService.onLevelUp(fn: (Player, level: number, unlocks: { string }) -> ()): () -> ()
+-- [v2]
+ProgressionService.getSparks(player): { [string]: string }           -- active hero's picks (read-only)
+ProgressionService.chooseSpark(player, slot: string, pick: string): (boolean, string?)
+ProgressionService.respec(player, slot: string): boolean              -- slot or "all"; hub only
+ProgressionService.offerSparks(player)                                -- sends SparkOffer (call after a room clear / hub arrival)
+ProgressionService.switchHero(player, heroId: string): (boolean, string?)  -- creates at SecondHeroStartLevel
+ProgressionService.highestHeroLevel(player): number
+ProgressionService.onSparksChanged(fn: (Player) -> ()): () -> ()
+ProgressionService.onHeroSwitched(fn: (Player, heroId: string) -> ()): () -> ()
 ```
-- Kill XP: subscribes to `EntityService.onDied`; every living player within `Progression.PartyXpRadius` of the kill
-  gets `Enemies[key].xp` (× `Elite.xpMult` for Elites). `Xp.add` with the current ceiling.
-- Level-up: updates `HeroSave`, sends `LevelUp{level, unlocks}` (the ladder `system` + `quiet` ids of each new
-  level), then `pushStats`; fires `onLevelUp`; `markDirty`.
-- `pushStats` sends `HeroStats{level, xp, xpToNext, power = InventoryService.getPower, maxHealth, moveSpeed}`
-  with `maxHealth`/`moveSpeed` from `CombatService.getPlayerState(player)`. Also called on
-  `InventoryService.onStatsChanged` (after CombatService refreshed).
-- Config: `Progression`, `Enemies`. Logic: `Xp`.
+- **Sparks:** `Sparks.validPick(level, Config/Sparks[hero], slot, pick)`; allowed in the hub, or in a run when the
+  player's room has no living enemies (`EntityService.countAlive(ZoneService.getPlayerRoom(player)) == 0`) — never
+  mid-fight. Writes `HeroSave.sparks`, sends `SparksChanged`, fires `onSparksChanged` (CombatService rebuilds the
+  loadout), `markDirty("spark")`. `Respec` clears picks (hub only, free). `offerSparks` sends
+  `SparkOffer{slots = Sparks.pending(...)}`; called on `ZoneService.onRoomCleared`, on hub arrival and after a
+  level-up that happens outside combat.
+- **Hero switch** (`Intent SwitchHero`, hub, near the Hero station): unknown/unplayable → reject; no save →
+  `DataService.createHero(player, id, Heroes.SecondHeroStartLevel)`; sets `activeHero`, sends `HeroSwitched` and
+  `HeroStats`, fires `onHeroSwitched` (HeroRigService swaps the rig, CombatService refreshes), `markDirty("hero")`.
+  The prologue is never replayed.
+- **XP:** kill XP × `PartyScaling.xpMult(ZoneService.getPartySize(player), PartyXpPerMember, PartyXpMax)` ×
+  `PartyScaling.catchUpMult(level, highestHeroLevel, CatchUpLevels, CatchUpMult)`; every living party member within
+  `PartyXpRadius` gets full kill XP. Kill XP is granted at the player's own level.
+- **Ladder:** `LevelUp{level, unlocks}` as v1; toasts/glows are skipped for `Progression.NotYetLive` ids (client
+  also checks). Levels 1–25 work; Alpha content ends at 16.
+- Config: `Progression`, `Enemies`, `Heroes`, `Sparks`. Logic: `Xp`, `Sparks`, `PartyScaling`.
 
 ### 5.5 AnalyticsService — `src/server/Services/AnalyticsService.luau` · server-data
 
 ```lua
-AnalyticsService.funnel(player: Player, step: number)   -- Protocol.Funnel; once per player (tutorial.funnel[tostring(step)])
-AnalyticsService.event(player: Player, name: string, value: number?)
+AnalyticsService.funnel(player, step: number)
+AnalyticsService.event(player, name: string, value: number?)
 ```
-- Uses `game:GetService("AnalyticsService"):LogOnboardingFunnelStepEvent(player, step, Protocol.FunnelName[step])`
-  in `pcall`; in Studio also `print` and sends `StateEvent Funnel{step}`.
-- Callers: ZoneService (`HeroPicked, FirstKill, FirstDodge, BossStart, BossKill, HubReached, FirstZoneStarted`),
-  InventoryService (`FirstEquip`).
+- **[v2]** Events (custom, `pcall`): `zoneStart:<zoneId>`, `zoneClear:<zoneId>` (value = seconds), `sparkPick:<id>`,
+  `forgeUpgrade`, `legendary:<id>`, `partySize` (value = n), `heroSwitch:<id>`, `dailyClaim`, `travelFail`.
 
 ### 5.6 EntityService — `src/server/Services/EntityService.luau` · server-combat
 
-Enemy records, 20 Hz movement, budgets, snapshots, the prologue time scale (06 §17).
+Enemy **and summon** records, 20 Hz movement, budgets, snapshots, the prologue time scale, projectile batching.
 
 ```lua
 EntityService.spawn(key: string, x: number, z: number, opts: Types.SpawnOpts): Types.EnemyRecord?
-    -- nil when over Budgets.MaxActiveEnemies: the spawn is queued and happens when a slot frees (onSpawned fires)
 EntityService.get(id: number): Types.EnemyRecord?
-EntityService.getAll(): { Types.EnemyRecord }            -- live array; read-only; do not keep across yields
-EntityService.countAlive(roomId: string?): number
-EntityService.pendingCount(roomId: string?): number     -- queued spawns
-EntityService.queryCircle(x: number, z: number, radius: number, out: { Types.EnemyRecord },
-                          rewindSeconds: number?): number   -- fills `out`, returns count; uses rewound positions
-EntityService.positionAt(record: Types.EnemyRecord, secondsAgo: number): (number, number)
-EntityService.applyDamage(record: Types.EnemyRecord, amount: number, attacker: Player?): boolean  -- true = killed
-EntityService.knockback(record: Types.EnemyRecord, dirX: number, dirZ: number, studs: number)  -- Elite 50%, boss 0
-EntityService.stun(record: Types.EnemyRecord, seconds: number)        -- bosses immune
-EntityService.slow(record: Types.EnemyRecord, seconds: number)
-EntityService.setInvulnerable(record: Types.EnemyRecord, on: boolean)
-EntityService.despawn(record: Types.EnemyRecord)
-EntityService.despawnRoom(roomId: string)
-EntityService.setTimeScale(scale: number)               -- broadcasts TimeScale
-EntityService.getTimeScale(): number
-EntityService.simTime(): number                          -- scaled seconds since start (AI timers use this)
-EntityService.onSpawned(fn: (Types.EnemyRecord) -> ()): () -> ()
-EntityService.onDied(fn: (Types.EnemyRecord, killer: Player?) -> ()): () -> ()
--- Extras used by peers:
-EntityService.isInvulnerable(record: Types.EnemyRecord): boolean
-EntityService.setHpFloor(record: Types.EnemyRecord, hp: number?)      -- damage never drops hp below this (nil = off)
-EntityService.onDespawned(fn: (Types.EnemyRecord, killed: boolean) -> ()): () -> ()  -- every removal, kills too
+EntityService.getAll(): { Types.EnemyRecord }
+EntityService.countAlive(roomId: string?): number          -- enemies only (summons excluded)
+EntityService.pendingCount(roomId: string?): number
+EntityService.queryCircle(x, z, radius, out, rewindSeconds: number?): number   -- enemies only
+EntityService.positionAt(record, secondsAgo: number): (number, number)
+EntityService.applyDamage(record, amount: number, attacker: Player?): boolean
+EntityService.knockback(record, dirX, dirZ, studs) ; stun(record, s) ; slow(record, s) ; setInvulnerable(record, on)
+EntityService.despawn(record) ; despawnRoom(roomId)
+EntityService.setTimeScale(scale, roomId?) ; getTimeScale(roomId?) ; simTime(roomId?)   -- per-room clocks (§3.5);
+    -- setTimeScale(1) with no room resets every slowed room
+EntityService.onSpawned(fn) ; onDied(fn(record, killer: Player?)) ; onDespawned(fn(record, killed))
+EntityService.isInvulnerable(record) ; setHpFloor(record, hp?)
+-- [v2]
+EntityService.spawnSummon(owner: Player, kind: string, x: number, z: number,
+                          opts: { maxActive: number, durationMult: number?, hp: number? }): Types.EnemyRecord?
+    -- SummonBudget.evictFor(...) first; nil = refused. Broadcasts SummonSpawned to the run.
+EntityService.getSummons(owner: Player): { Types.EnemyRecord }
+EntityService.getGizmo(owner: Player): Types.EnemyRecord?
+EntityService.despawnSummons(owner: Player, kind: string?)
+EntityService.querySummons(x, z, radius, out): number    -- summons enemies can hit/taunt
+EntityService.pull(record, towardX: number, towardZ: number, studs: number)   -- enemies only; bosses immune
+EntityService.addShield(record, amount: number)          -- Support archetype; absorbed before hp
+EntityService.sendProjectile(players: { Player }?, payload: { [string]: any })  -- nil = everyone (§3.6)
+EntityService.nextProjectileId(): number
+EntityService.setScale(record, scale: number)            -- Mega Gizmo, Big modifier (snapshot-visible via flags/variant)
 ```
-- Records: ids are u16, recycled. `hp/maxHp` from `Damage.enemyHealth(Enemies[key].hp, level, Enemies.HpPerLevel,
-  elite ? Elite.hpMult × modifier.hpMult : 1, 1)`; bosses with `fixedStats` use `hp` as is.
-- Movement 20 Hz: steer toward `record.moveX/moveZ` at `speed × slow × timeScale`, separation by
-  `Enemies[key].separation`, clamped to the room floor (`Zones.Prologue.Rooms[roomId].floor`; `arenaReplay` uses
-  `arena`). Keeps `Combat.Lag.historySeconds` of positions for rewind.
-- `applyDamage` multiplies by nothing (CombatService already applied `damageTakenMult`), sets `flashUntil`,
-  `lastHitUserId`; on death: `state = Dead`, broadcasts `EntityDied{id, typeId, x, z, elite}`, fires `onDied`, frees
-  the id after one snapshot. Elite spawn broadcasts `EliteSpawned{id, modifier, modifierId}` (`modifier` = the
-  modifier's display `name`, `modifierId` = its `id`).
-- Tuning: `Enemies.Sim` (spawn rise, hit-flash flag, arrive epsilon, separation push).
-- Snapshots: 10 Hz, `flags` derived each tick (`Elite, Boss, Slowed, Stunned, Invulnerable, HitFlash, Aggro`).
-- Config: `Enemies`, `Budgets`, `Combat.Lag`, `Zones`. Logic: `SnapshotCodec`, `Damage`, `Shapes2D`.
+- **[v2] Room floors:** movement clamps use `ZoneService.getRoomFloor(record.roomId)` (prologue, hub and run rooms).
+- **[v2] Party scaling:** `SpawnOpts.partyMult` (new optional field, set by ZoneService from
+  `PartyScaling.healthMult(n, Enemies.PartyHpPerExtra or BossPartyHpPerExtra)`) multiplies max Health; stored in
+  `record.partyMult`. `Budgets.MaxActiveEnemies` still caps live enemies (summons have their own caps).
+- **[v2] Summons:** records with `ownerUserId`, `summonKind`, `spawnedAt`, `expiresAt`; Health from
+  `Summons[kind].hpOfOwner × owner maxHealth` (nil = cannot be hurt); typeId from `Config/Summons`; flag `Summon`.
+  Expired or owner-left summons despawn. Gizmo is never evicted by the budget.
+- Spawner archetype children use `SpawnOpts` in the same room and count toward the cap.
+- Config: `Enemies`, `Summons`, `Budgets`, `Combat.Lag`. Logic: `SnapshotCodec`, `Damage`, `Shapes2D`,
+  `SummonBudget`, `PartyScaling`.
 
 ### 5.7 AIService — `src/server/Services/AIService.luau` · server-combat
 
-Archetype state machines (01 §11) at 10 Hz, staggered across records, and the Old Crackshell script.
+Archetype state machines at 10 Hz (staggered), summon brains, boss/mini-boss scripts.
 
 ```lua
-AIService.startBoss(record: Types.EnemyRecord)          -- sends BossStart, runs the 2-phase script
-AIService.scriptDodgeLesson(record: Types.EnemyRecord, player: Player,
-                            onDone: (dodged: boolean) -> ())   -- prologue: harmless smash + slow motion
-AIService.onBossPhase(fn: (Types.EnemyRecord, phase: number) -> ()): () -> ()
-AIService.secondsUntilHit(player: Player): number   -- extra: real seconds until the next telegraph on this hero lands (math.huge = none)
+AIService.startBoss(record)                       -- Crackshell, Bristleback, Puffcap Mother, Old Thornhorn
+AIService.scriptDodgeLesson(record, player, onDone: (dodged: boolean) -> ())
+AIService.onBossPhase(fn: (record, phase: number) -> ()): () -> ()
+AIService.secondsUntilHit(player): number
+-- [v2]
+AIService.onBossDefeated(fn: (record) -> ()): () -> ()  -- after BossEnd{defeated=true} (bosses and mini-bosses)
+AIService.resetBossPhase(record)                  -- whole party down: back to the start of its current phase
 ```
-- States (`Protocol.EntityState`): Idle → Notice (`noticeRange`) → Approach → Telegraph → Attack → Recover.
-  Targets the nearest living player from `CombatService.getPlayerStates()` in the same room. Swarmer bite and
-  Brute smash per `Enemies.crab.attack` / `Enemies.brute.attack`; damage `Damage.enemyDamage(...)`.
-- Telegraphs: broadcast `Telegraph{tid, entityId, shape, x, z, dirX, dirZ, radius, halfAngle, length, width,
-  duration, followUserId?, followFor?}` at wind-up start (units in the `Protocol.StateEvent.Telegraph` comment:
-  studs, radians, sim seconds; `width` is 0 in the MVP) (duration in real seconds = sim duration / timeScale is handled by the
-  client using `TimeScale`), then on resolve test players with `Shapes2D` and call
-  `CombatService.damagePlayer(player, amount, record)`; broadcast `TelegraphEnd{tid, hit}`.
-- Old Crackshell: attacks `ClawSweep` (cone) and `ShellDrop` (circle follows the target for `follow` s, locks for
-  `lock` s, then hits; `recover` = tired opening), `attackGap` between attacks. At 50%: `Roar` state with
-  `setInvulnerable` for `Phase2.roar` s, `CombatService.dropOrbs(x, z, Phase2.orbs)`, spawns `Phase2.adds`, applies
-  `speedMult`/`attackGapMult`, broadcasts `BossPhase`, fires `onBossPhase`. On death `BossEnd{defeated=true}`.
-- Dodge lesson: telegraph a Brute smash circle under the player with `harmless = true`,
-  `EntityService.setTimeScale(Zones.Prologue.DodgeLesson.timeScale)` until `CombatService.onDodge` for that player or
-  `maxSlowSeconds`; restore scale 1; on success stun the brute `stunAfter` s; if the player is "hit", no damage and
-  repeat once (`repeatOnFail`); then `onDone(dodged)`. With `settings.slowMotion == false` use scale 0 (pause).
-- The prologue boss assist is **not** here: ZoneService owns it (it knows the mode).
-- Config: `Enemies` (incl. `Enemies.AI`), `Combat.Status`, `Budgets.AiHz`, `Zones.Prologue.DodgeLesson`.
+- **[v2] Archetypes** (01 §11, `Config/Enemies`): Swarmer and Brute as v1; **Shooter** (keeps `keepAway`, red aim line
+  `telegraph`, then an `EnemyBolt` projectile); **Charger** (red lane, rush at `rushSpeed`, `missStun` after a miss);
+  **Bomber** (blinks + red circle, pops and dies; `popsOnDeath` repeats the telegraphed pop where it died);
+  **Support** (keeps away, `LinkBeam` to the ally with most Health, `EntityService.addShield`); **Spawner** (pulse
+  telegraph, `spawn` child every `interval`, `maxAlive`). Elite modifiers: `speedMult`, `attackCooldownMult`,
+  `spawnIntervalMult`, `scale`.
+- Targets: nearest living player in the room; **taunting summons** (Anvil Wall, Gizmo with Bodyguard) within their
+  `tauntRadius` are preferred. Boss target-based attacks pick a random living player (04 §4). Enemies never move
+  players.
+- **[v2] Summon brains:** Gizmo follows its owner (`followDistance`, teleports back past `leash`), attacks the nearest
+  enemy in `range` at `attacksPerSecond`; Mega Gizmo stomps (`Skills.MegaGizmo`) while the buff lasts. Turrets fire
+  `TurretShot` projectiles at the nearest enemy (chain with Zap Turret). Damage via
+  `CombatService.summonHit(owner, summonRecord, targetRecord, coef)`.
+- **[v2] Mini-bosses:** 3 attacks from `attacks`, one phase, modifier from `modifier`; `BossStart` with the name card.
+  **Old Thornhorn:** `phaseAttacks` add one attack per phase at 66%/33% (roar `Phase.roar` s invulnerable,
+  `CombatService.dropOrbs`, adds); a `Charge` that ends within `rockRadius` of a `CrystalRock` (positions from
+  `ZoneService.getCrystalRocks(record.roomId)`) → `Dizzy{id, seconds}` and `Recover` state for `dizzySeconds`.
+- Config: `Enemies`, `Summons`, `Skills`, `Combat.Status`, `Budgets.AiHz`. Logic: `Shapes2D`, `Damage`.
 
 ### 5.8 CombatService — `src/server/Services/CombatService.luau` · server-combat
 
-Hero skills, Dodge, Health, healing, death/respawn, statuses, CombatEvents (01 §2–§9, §14; 06 §16).
-
 ```lua
-CombatService.getPlayerState(player: Player): Types.PlayerCombatState?
-CombatService.getPlayerStates(): { Types.PlayerCombatState }          -- read-only
-CombatService.damagePlayer(player: Player, amount: number, source: Types.EnemyRecord?): boolean  -- applied?
-CombatService.healPlayer(player: Player, amount: number)
-CombatService.healFull(player: Player)                                 -- Healing Fountain
-CombatService.dropOrbs(x: number, z: number, count: number, player: Player?)  -- nil = every player in that room
-CombatService.applyStatus(player: Player, status: number, duration: number)   -- Protocol.Status; sends Status
-CombatService.refreshStats(player: Player)       -- maxHealth/moveSpeed from level + InventoryService.getStatTotals
-CombatService.setHubMode(player: Player, on: boolean)   -- hub: no skills, Combat.HubMoveSpeed
-CombatService.respawnAt(player: Player, x: number, z: number)          -- full Health, cooldowns ready
-CombatService.onDodge(fn: (Player, perfect: boolean) -> ()): () -> ()
-CombatService.onSkillUsed(fn: (Player, slotKey: string) -> ()): () -> ()
-CombatService.onPlayerDied(fn: (Player) -> ()): () -> ()
-CombatService.onEnemyHit(fn: (Player, Types.EnemyRecord, amount: number, crit: boolean) -> ()): () -> ()
+CombatService.getPlayerState(player): Types.PlayerCombatState?
+CombatService.getPlayerStates(): { Types.PlayerCombatState }
+CombatService.damagePlayer(player, amount: number, source: Types.EnemyRecord?): boolean
+CombatService.healPlayer(player, amount) ; healFull(player)
+CombatService.dropOrbs(x, z, count, player: Player?)
+CombatService.applyStatus(player, status, duration)
+CombatService.refreshStats(player)
+CombatService.setHubMode(player, on: boolean)
+CombatService.respawnAt(player, x, z)
+CombatService.onDodge(fn) ; onSkillUsed(fn(player, slotKey)) ; onPlayerDied(fn) ; onEnemyHit(fn)
+-- [v2]
+CombatService.refreshLoadout(player)       -- rebuild resolved skill defs: Sparks.applyPick -> Legendary.resolveSkill
+CombatService.getLoadout(player): { [string]: { [string]: any } }   -- slotKey -> resolved def (read-only)
+CombatService.setCombatLevel(player, level: number?)  -- party raise to the zone base level (nil = own level)
+CombatService.summonHit(owner: Player, summon: Types.EnemyRecord, target: Types.EnemyRecord, coef: number)
+CombatService.resetCooldowns(player)
+CombatService.isDown(player): boolean      -- lying in a revive ring
+CombatService.onRevived(fn: (Player, by: Player) -> ()): () -> ()
+CombatService.onPartyWiped(fn: (roomId: string) -> ()): () -> ()
 ```
-- `UseSkill` (via the gate): slot unlocked (`ProgressionService.isUnlocked(player, Protocol.SlotKey[slot])`),
-  alive, not stunned, combat enabled, cooldown ready (`Combat.CooldownGrace`), aim within `castRange +
-  Combat.AimRangeTolerance` then clamped. Attack repeats every `interval × Damage.attackIntervalMult`. Hit tests
-  with `EntityService.queryCircle` + `Shapes2D` on positions rewound by `Damage.rewindSeconds(Combat.Lag.interpDelay,
-  player:GetNetworkPing(), Combat.Lag.maxRewind)` (`GetNetworkPing` is the round trip). Damage `Damage.rollHit(hero.baseDamage, totals[Damage],
-  coef, levelMult, critChance, rng:next(), Combat.CritMult) × record.damageTakenMult`. Leap Slam / dodge grant
-  movement bursts with `AntiCheatService.grantBurst`. Rejections send `SkillRejected{slot, reason, readyIn}`.
-- If the client sends no useful aim (aim == hero position), auto-aim with `AutoAim.pick` over live records.
-- `Dodge`: 2 charges, 3 s recharge each (`Skills.Dodge`); invulnerable for `invulnerable + rewindSeconds`; sends
-  `Dodged{chargesLeft, rechargeIn}`; fires `onDodge` (perfect if a telegraph resolved within `perfectWindow`).
-- Health: `maxHp = Damage.maxHealth(hero.startHealth, level, Combat.HealthPerLevel, totals[Health])`; Crowd Brace
-  via `Damage.incoming` counting enemies within `special.radius`; `harmless` sources do nothing. Sends `Health` and
-  `PlayerHit` CombatEvents. Regen after `Combat.Regen.delay`. Orbs: `Combat.Orb` (1 in 8 normal kills, 3 for Elites,
-  `firstOrbBelow` rule in the prologue), pickup radius 6, `OrbDropped/OrbTaken`.
-- Death: `Died{respawnIn}`; respawn after `Combat.Respawn.delay` (prologue: `prologueDelay`) at
-  `ZoneService.getRespawnPoint(player)`; fires `onPlayerDied`. Enemies keep their Health; no penalty.
-- Movement speed: sets `Humanoid.WalkSpeed` (zones 18 × item mult, × `AttackMoveMult` while holding Attack, ×
-  `Status.slowMult` when slowed; hub 22) and `AntiCheatService.setMoveAllowance(player, studsPerSecond)`.
-- CombatEvents 20 Hz per player (`CombatEventCodec.encode`, `Budgets.MaxUnreliableBytes`).
-- Config: `Skills`, `Heroes`, `Combat`, `Items` (caps), `Budgets`. Logic: `Shapes2D`, `Damage`, `AutoAim`,
-  `CombatEventCodec`, `Rng`.
+- **[v2] Loadout:** per player, rebuilt on `ProgressionService.onSparksChanged/onHeroSwitched`,
+  `InventoryService.onLegendaryEquipped` and level-up. Every cast uses `CastPlan.plan(def)`: projectiles (Bolt Wrench
+  path with bounces resolved now, §3.6), `charges` ("uses"), `count`/`pattern = "line"` impacts, `pullRadius/
+  pullStuds` (`EntityService.pull`), summons (`EntityService.spawnSummon(owner, plan.summonKind, x, z,
+  {maxActive = plan.maxActive, durationMult = plan.summonDurationMult})`), Mega Gizmo buff on
+  `EntityService.getGizmo`, `everyNth/nthMult`, `finisherCoef`. Special: Brann Crowd Brace (+ Spark Thorny /
+  Second Wind), Mox Buddy Bot (spawns/rebuilds Gizmo after `special.rebuildSeconds` or
+  `hooks.summonRebuildSeconds`; Bodyguard/Fix-It Beam). Prismcatch: on an Elite kill by this player,
+  `Legendary.canReset(lastResetAt, os.clock(), hooks.cooldownResetIcd)` → `resetCooldowns`.
+- **Humanoid deaths:** the client disables Reset Character (`StarterGui:SetCore("ResetButtonCallback", false)`,
+  InputController). A Humanoid death only counts as a void fall (respawn at the door, no ring) when the root is
+  gone or within `Combat.Respawn.fallMarginY` of `Workspace.FallenPartsDestroyHeight`; any other takes the normal
+  death path (co-op ring + wipe check). Either way the next respawn keeps cooldowns, Super and dodge charges.
+- **[v2] Revive rings** (01 §9, no remote): in a run with ≥ 2 players, 0 Health → down (not dead): broadcast
+  `ReviveRing{userId, x, z, secondsLeft, progress}` every `Respawn.reviveCheckSeconds`; an ally alive within
+  `Respawn.reviveRadius` and `AntiCheatService.inRoomBounds` accumulates; after `reviveStandSeconds` → revive at
+  `reviveHealth`, `Revived`. Timeout `coopRingSeconds` → normal respawn at the room entrance after
+  `Respawn.delay`. Whole party down → `onPartyWiped(roomId)` (ZoneService respawns everyone, AIService resets the boss
+  phase). Solo keeps the v1 rule.
+- **[v2] Combat level:** Health and skill damage use `math.max(level, combatLevel)` during a run
+  (`Combat.RaiseToZoneBase`); XP and loot stay at the hero's own level.
+- AFK input: every accepted `UseSkill` calls `AntiCheatService.noteInput(player)`.
+- Config: `Skills`, `Heroes`, `Sparks`, `Summons`, `Legendaries`, `Combat`, `Items`, `Budgets`. Logic: `Shapes2D`,
+  `Damage`, `AutoAim`, `CombatEventCodec`, `Rng`, `Sparks`, `Legendary`, `CastPlan`.
 
 ### 5.9 AntiCheatService — `src/server/Services/AntiCheatService.luau` · server-combat
 
-The remote gate (§3.2), movement checks and soft flags (06 §16.3, §20).
+```lua
+AntiCheatService.onUseSkill(fn) ; onDodge(fn) ; onIntent(action, fn) ; onRequest(kind, fn)
+AntiCheatService.inRoomBounds(player, x, z): boolean     -- RoomBounds of ZoneService.getPlayerRoom (live ids)
+AntiCheatService.grantBurst(player, studs) ; setMoveAllowance(player, sps) ; allowTeleport(player)
+AntiCheatService.flag(player, reason, score) ; getScore(player)
+-- [v2]
+AntiCheatService.nearPoint(player, x: number, z: number, range: number): boolean   -- station/NPC distance check
+AntiCheatService.noteInput(player)                       -- skill input resets the AFK timer
+AntiCheatService.onAfk(fn: (Player) -> ()): () -> ()     -- AfkSeconds without movement/skill input, in a run
+```
+- **[v2]** Gate uses `Logic/ArgCheck` for every Intent/Request kind (§3.2).
+- **[v2] AFK** (04 §7.1, 06 §20.10): in a run only, movement ≥ `AfkMoveStuds` per speed check or `noteInput`
+  resets it; at `AfkWarnSeconds` send `AfkWarning{secondsLeft}`; at `AfkSeconds` fire `onAfk` (TravelService sends
+  the player to the hub, keeping all loot). Movement clears the warning (`AfkWarning{secondsLeft = 0}`).
+- Room bounds: run rooms and corridors are covered by the run's `RoomBounds` parts; a hero standing in a corridor
+  overlap keeps their current room.
+- Config: `AntiCheat`, `Budgets.RemoteRates`, `Save.MaxItemId`. Logic: `TokenBucket`, `Shapes2D`, `ArgCheck`.
+
+### 5.10 WorldBuilder — `src/server/Services/WorldBuilder.luau` · world-zone
+
+Builds the Sunfall Cove prologue (v1) in **Init when `PlaceKind.hosts("prologue")`**. **[v2]** It no longer builds the
+MVP hub stub (HubBuilder owns Lumen Square); `getSpawnCFrame("hub")` delegates to `HubBuilder.getSpawnCFrame()`.
+Lighting presets now include `Glimmerwood`.
 
 ```lua
-AntiCheatService.onUseSkill(fn: (Player, slot: number, aimX: number, aimZ: number) -> ())
-AntiCheatService.onDodge(fn: (Player, dirX: number, dirZ: number) -> ())      -- unit vector or (0, 0)
-AntiCheatService.onIntent(action: number, fn: (Player, arg: any) -> ())        -- one handler per action
-AntiCheatService.onRequest(kind: number, fn: (Player, arg: any) -> Types.RequestResult)  -- may yield
-AntiCheatService.inRoomBounds(player: Player, x: number, z: number): boolean  -- inside the RoomBounds of ZoneService.getPlayerRoom
-AntiCheatService.grantBurst(player: Player, studs: number)        -- dodge/leap: allowed extra distance for BurstWindow
-AntiCheatService.setMoveAllowance(player: Player, studsPerSecond: number)
-AntiCheatService.allowTeleport(player: Player)                    -- call right before a server-side move
-AntiCheatService.flag(player: Player, reason: string, score: number)
-AntiCheatService.getScore(player: Player): number                 -- extra: current decayed score (QA)
+WorldBuilder.getRoomModel(roomId) ; getInteractable(interactId) ; getStatue(heroId)
+WorldBuilder.setDoorOpen(doorId, open) ; isDoorOpen(doorId) ; setPortalOpen(open)
+WorldBuilder.applyLightingPreset(name: string)   -- snaps the server Lighting (no tween); prefer applyLightingFor
+WorldBuilder.applyLightingFor(player: Player, name: string)   -- every place: PlayerAttr.LightingPreset; the client
+    -- (VFXController) tweens its own Lighting, so no tween steps replicate and Dev-place players never fight
+WorldBuilder.getSpawnCFrame(roomId: string): CFrame
 ```
-- Token buckets per player per remote from `Budgets.RemoteRates` (`TokenBucket`).
-- Speed check every `SpeedCheckInterval`: allowed distance = allowance × interval × `SpeedTolerance` + bursts; a
-  violation snaps the character back to the last good position (`PivotTo`) and adds `Score.speed`. Leaving the
-  room bounds snaps back too (`Score.bounds`), and so does a root above `MaxRootHeight` (`Score.height`). Locked
-  doors are enforced by ZoneService (room-change gating, `Score.doorSkip`). Scores decay; log at `Score.logAt`;
-  kick only at `Score.kickAt`.
-- Config: `AntiCheat`, `Budgets.RemoteRates`. Logic: `TokenBucket`, `Shapes2D`.
+- **[v2]** Mox's statue becomes playable (`Heroes.mox.playable`); Vela stays "Coming soon!".
+- Config: `Zones`, `Palette`, `Lighting`, `Heroes`.
 
-### 5.10 WorldBuilder — `src/server/Services/WorldBuilder.luau` · server-world
+### 5.11 HubBuilder [v2] — `src/server/Services/HubBuilder.luau` · world-hub
 
-Builds the placeholder low-poly world from Parts/WedgeParts in **Init**: the Sunfall Cove start beach with the 3
-hero statues (Brann playable; Vela/Mox dim with "Coming soon!"), room 1, the broken bridge, room 2 with the Healing
-Fountain, the boss door, Crackshell's Nest, the exit portal (hidden until opened) and the hub stub plaza with a Map
-stand and 3 dim locked stations (`Zones.HubStub.LockedStations`). Applies `Config/Lighting` (Atmosphere, Bloom,
-ColorCorrection, SunRays, Sky colors) and tags (§4).
+Builds Lumen Square in **Init when `PlaceKind.hosts("hub")`** from Parts/WedgeParts (cream stone + teal roofs,
+`Palette.LumenSquare`): round plaza (`Hub.plazaRadius`), `RoomBounds` with `RoomId = "hub"`, spawn point
+(`SpawnId "hub"`), the broken Prism floating over the Show-off Stage, Lumi (round guide NPC, `Interactable lumi`),
+and the 6 stations at `Hub.Stations[*].pos` with unnamed keeper NPCs, each tagged `Station` (StationId) with a
+`ProximityPrompt`. Stations are built neutral: lit/dim/padlock is per player and drawn by HubController.
 
 ```lua
-WorldBuilder.getRoomModel(roomId: string): Model?
-WorldBuilder.getInteractable(interactId: string): BasePart?
-WorldBuilder.getStatue(heroId: string): Model?
-WorldBuilder.setDoorOpen(doorId: string, open: boolean)   -- snaps CFrame + collision; sets slab attribute "Open"
-WorldBuilder.isDoorOpen(doorId: string): boolean          -- extra: ZoneService door gating
-WorldBuilder.setPortalOpen(open: boolean)
-WorldBuilder.applyLightingPreset(name: string)     -- "SunfallCove" | "LumenSquare", tweened Lighting.TweenSeconds
-WorldBuilder.getSpawnCFrame(roomId: string): CFrame -- room entrance (hub: Zones.HubStub.spawn), facing into the room
+HubBuilder.getStationAnchor(stationId: string): BasePart?
+HubBuilder.getStationModel(stationId: string): Model?
+HubBuilder.getSpawnCFrame(): CFrame                -- Hub.spawn, facing the Map
+HubBuilder.getLumi(): Model?
+HubBuilder.setPrismGlow(fraction: number)          -- 0..1, Hub.Prism.glowPerBiome per biome boss beaten
 ```
-- Doors: the server never tweens. Each slab carries `ClosedCFrame`/`OpenCFrame`/`Open` attributes; the client
-  `DoorController` replays the slide locally (`VFX.DoorSlideSeconds`).
-- Config: `Zones`, `Palette`, `Lighting`. Uses `Protocol.Tag/Attr/InteractId`.
+- Config: `Hub`, `Palette`, `Lighting`. Uses `Protocol.Tag/Attr/InteractId/StationId`.
 
-### 5.11 ZoneService — `src/server/Services/ZoneService.luau` · server-world
+### 5.12 GlimmerwoodBuilder [v2] — `src/server/Services/GlimmerwoodBuilder.luau` · world-zone
 
-Room flow, waves, doors, the prologue script mode (tutorial beats), failsafes, boss start/end, the portal to the hub
-stub, the Map stand replay, the Healing Fountain.
+Builds one run from a plan, from Parts only (`Palette.Glimmerwood`: emerald + lantern gold, bark, lilac mushroom
+caps; no cyan, no full green): each room's floor (`sizeX × sizeZ`), low walls (`Occluder`), layout props (mirrored
+with the room), the exit door slab (`Door`, closed), corridors, `RoomBounds` per room covering floor + its entry
+corridor, `SpawnPoint` entrance per room, the Healing Fountain at room 1's entrance and at the arena door, bonus
+objects (`BonusObject`), the arena with `CrystalRock`s (Thornhorn only), loot fountain spot and the two end portals
+(`Portal`, hidden until opened).
 
 ```lua
-ZoneService.getPlayerRoom(player: Player): string        -- "start" | "room1" | "room2" | "arena" | "hub" | "arenaReplay"
-ZoneService.isPrologue(player: Player): boolean
-ZoneService.isHub(player: Player): boolean
-ZoneService.getZoneLevel(player: Player): number         -- hero level clamped to the zone's min/max (item level)
-ZoneService.getRespawnPoint(player: Player): (number, number)
-ZoneService.teleportToHub(player: Player)                 -- same-place move (+ TeleportService only outside Studio, later)
-ZoneService.startArenaReplay(player: Player): (boolean, string?)
-ZoneService.onRoomChanged(fn: (Player, roomId: string) -> ()): () -> ()
+GlimmerwoodBuilder.build(plan: Types.ZoneRunPlan, slot: number, liveRoomId: (planId: string) -> string): Model
+GlimmerwoodBuilder.destroy(slot: number)
+GlimmerwoodBuilder.setDoorOpen(slot: number, liveRoomId: string, open: boolean)   -- the room's exit door
+GlimmerwoodBuilder.setPortalsOpen(slot: number, open: boolean)
+GlimmerwoodBuilder.getPortal(slot: number, portalId: string): BasePart?            -- "hub" | "next"
+GlimmerwoodBuilder.getCrystalRocks(slot: number): { { number } }                  -- world { x, z }
+GlimmerwoodBuilder.getBonusObjects(slot: number): { BasePart }
+GlimmerwoodBuilder.removeBonusObject(part: BasePart)                               -- smashed crystal / opened chest
 ```
-- On `DataService.onProfileLoaded`: new players spawn at `start` (or `tutorial.lastRoom`) and get beat `PickHero`;
-  players with `prologueDone` go straight to the hub stub. `HubReached` is logged on every hub arrival
-  (AnalyticsService de-duplicates per profile), so a player who left during the teleport screen still gets it.
-- Placement retries `moveHero` up to `Flow.placeRetries` until the root is within `Flow.placeTolerance`; a
-  character that spawns while a placement runs (`st.busy`) sets `pendingMove` and is placed again afterwards.
-- One player per server: doors, portal, lighting and time scale are shared world state. `Start` warns when
-  `Players.MaxPlayers > Places.PrologueMaxPlayers`. Multiplayer needs them per player first.
-- Beats: sends `TutorialBeat{beat, prompt, ghost, targetX, targetZ}` from `Zones.Beats[beat]` and
-  `TutorialBeatDone{beat}` when the server sees it done: PickHero (`Intent PickHero "brann"` within 12 studs of
-  the statue → `tutorial.heroPicked`, door opens, funnel `HeroPicked`), Move (hero reaches `room1.moveTarget`),
-  Attack (first kill, funnel `FirstKill`), Grab (`LootService.onPickedUp` of `firstWeapon`), OpenBag (`Intent
-  TutorialAck "bagOpened"`), Equip (`InventoryService.onEquipped`), then `ProgressionService.ensureLevel(2)`,
-  Dodge (`AIService.scriptDodgeLesson`, funnel `FirstDodge`), FirstSkill (`CombatService.onSkillUsed "skill1"`),
-  SecondSkill (L4 level-up + use), Elite (Elite spawn), Fountain, BossIntro (funnel `BossStart`), BossPhase2, Super
-  (boss kill → `ensureLevel(6)`, funnel `BossKill`), Portal, HubMap. Only one beat is active at a time.
-- Waves: from `Zones.Prologue.Waves[roomId]`, next wave when `countAlive + pendingCount == 0`; `levelOnClear` →
-  `ensureLevel`; sends `Room` and `Wave`. Per-room level ceilings from `Zones.Prologue.LevelCeilings`.
-- Room changes (position inside a `RoomBounds`): `tutorial.lastRoom`, `markDirty`, `LootService.leaveRoom`,
-  `onRoomChanged`. Doors via `WorldBuilder.setDoorOpen` per `Zones.Prologue.Doors`.
-- Door gating (server-side): a forward room change needs every exit door on the way open (`isDoorOpen`) and every
-  room on the way cleared. A hero past a closed door (`Flow.doorPastMargin`) is flagged
-  (`AntiCheat.Score.doorSkip`) and moved back to the current room's entrance; one standing in the doorway overlap
-  just keeps the current room. Hub mode only allows `hub`, replay mode only `arenaReplay`.
-- Fountain: 4 Hz proximity (`Combat.Fountain.radius`) → `CombatService.healFull`.
-- Boss: on arena entry spawn `crackshell` and `AIService.startBoss`; count `CombatService.onPlayerDied` in the arena
-  (prologue only; ZoneService is the single owner of this rule) → after `Enemies.crackshell.Assist.deathsBeforeAssist`
-  set `record.damageTakenMult = Assist.damageTakenMult`. Boss dead →
-  `Portal{open=true}`, `WorldBuilder.setPortalOpen(true)`, `world.bossesBeaten.crackshell = true`.
-- Portal: hero within 4 studs → `tutorial.prologueDone = true`, `DataService.forceSave`, `Teleport{target="hub"}`,
-  `AntiCheatService.allowTeleport`, move to `HubStub.spawn`, `CombatService.setHubMode(true)`,
-  `WorldBuilder.applyLightingPreset("LumenSquare")`, beat `HubMap`, funnel `HubReached`. **One place in the MVP:
-  this is always an in-place move.** (When places split later: `TeleportService:TeleportAsync` outside Studio with
-  2 retries per `Failsafes`, in-place fallback when `RunService:IsStudio()`.)
-- Map stand (server `ProximityPrompt.Triggered`) and `Request StartZone "arenaReplay"`: `startArenaReplay` moves the
-  hero to the arena entrance, resets/despawns the arena, spawns the boss again at `ArenaReplay.level` with
-  `roomId = "arenaReplay"` (= `getPlayerRoom` during the replay, so LootService's room match is exact), funnel
-  `FirstZoneStarted`. Its portal returns to the hub. `Request ReturnToHub` leaves early (client: SettingsController's
-  Leave button).
-- Failsafes: `Zones.Prologue.Failsafes` (re-hints are client-side; the server only handles respawn and assist).
-- Config: `Zones` (incl. `Zones.Prologue.Flow`), `Enemies`, `Combat`, `Loot`, `Places`, `UI.Toasts`.
+- Builds synchronously and cheaply (≤ 5 rooms × a few dozen Parts); rooms are `Model`s with
+  `ModelStreamingMode = Atomic`; doors/portals `Persistent`. Doors use the v1 slab attributes
+  (`ClosedCFrame/OpenCFrame/Open`), so DoorController animates them unchanged.
+- Config: `Glimmerwood`, `Palette`, `Places`. Logic: `RoomPlan` (mirrorX for props).
 
-### 5.12 HeroRigService — `src/server/Services/HeroRigService.luau` · server-world
+### 5.13 HeroRigService — `src/server/Services/HeroRigService.luau` · world-zone
 
-Placeholder custom hero (DECISIONS A1): a chunky R6-compatible Brann built from Parts (3 heads tall, widest
-silhouette, big stone-and-brass hammer on his back) placed at `StarterPlayer.StarterCharacter` and as a template in
-`ReplicatedStorage.HeroModels.Brann` (Init). On `CharacterAdded`: collision group `Heroes`, `JumpHeight = 0` in
-zones, a BillboardGui with the Roblox display name (Skill White on Ink stroke), and weapon look from the worn
-weapon's rarity.
+v1 Brann rig plus **[v2] Mox**: smallest hero, backpack workshop, glowing teal wrench (`HeroAccent.mox`); templates
+`ReplicatedStorage.HeroModels.Brann` / `.Mox`. The character model follows the active hero.
 
 ```lua
 HeroRigService.getTemplate(heroId: string): Model?
-HeroRigService.setWeaponLook(player: Player, item: Types.Item?)   -- recolors the hammer head by rarity
-HeroRigService.setJumpEnabled(player: Player, on: boolean)
+HeroRigService.setWeaponLook(player, item: Types.Item?)
+HeroRigService.setJumpEnabled(player, on: boolean)
+HeroRigService.applyHero(player, heroId: string)    -- [v2] rebuild the character as that hero (keeps position)
 ```
-- Subscribes to `InventoryService.onEquipped` (Weapon slot).
+- Subscribes to `InventoryService.onEquipped` (Weapon) and **[v2]** `ProgressionService.onHeroSwitched`.
+  `StarterPlayer.StarterCharacter` stays Brann; `CharacterAdded` swaps to the active hero's rig.
 - Config: `Heroes`, `Palette`, `Items`.
+
+### 5.14 ZoneService — `src/server/Services/ZoneService.luau` · world-zone
+
+v1: room flow, waves, doors, the prologue script mode (tutorial beats), failsafes, boss start/end, the prologue portal,
+the Healing Fountain. **[v2]** adds Glimmerwood runs (run place and Dev place). The MVP hub-stub Map stand,
+`arenaReplay`, `Request StartZone` and `Request ReturnToHub` handlers are retired (PartyService / TravelService own
+those requests; HubService owns the hub).
+
+```lua
+ZoneService.getPlayerRoom(player): string    -- prologue ids | "hub" | live run ids ("1:r3")
+ZoneService.isPrologue(player): boolean ; isHub(player): boolean
+ZoneService.getZoneLevel(player): number     -- prologue: clamp; run: plan.level (party's zone level)
+ZoneService.getRespawnPoint(player): (number, number)
+ZoneService.teleportToHub(player)            -- prologue portal; [v2] calls TravelService.toHub({ player })
+ZoneService.onRoomChanged(fn: (Player, roomId: string) -> ()): () -> ()
+-- [v2]
+ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff): (boolean, string?)
+    -- allocates a slot (Run place: 1), RoomPlan.plan(Rng.new(seed), ...), GlimmerwoodBuilder.build, places
+    -- everyone at room 1, CombatService.setHubMode(false) + setCombatLevel, ZoneStart + LumiLine, first wave
+ZoneService.leaveRun(player)                 -- keeps loot/XP; LootService.leaveRoom; frees the slot when empty
+ZoneService.getRun(player): { slot: number, plan: Types.ZoneRunPlan, roomIndex: number, players: { Player } }?
+ZoneService.getRunPlayers(player): { Player }   -- everyone in the same run (solo: { player }; hub/prologue: { player })
+ZoneService.getPartySize(player): number        -- players in the run (1 outside runs)
+ZoneService.getLootLevel(player): number        -- the hero's own level clamped to the zone (04 §3.4)
+ZoneService.getRoomFloor(roomId: string): (number, number, number, number)?   -- cx, cz, sizeX, sizeZ
+ZoneService.getRoomMap(player): { [string]: any }?   -- GetMapData "run" shape (Protocol comment)
+ZoneService.getCrystalRocks(roomId: string): { { number } }
+ZoneService.onRoomCleared(fn: (players: { Player }, liveRoomId: string, kind: string) -> ()): () -> ()
+ZoneService.onZoneCleared(fn: (players: { Player }, zoneId: string) -> ()): () -> ()
+ZoneService.onRunStarted(fn: (players: { Player }, zoneId: string) -> ()): () -> ()
+```
+- **Run flow** (04 §3.5): rooms in plan order; the current room's exit door stays closed until its waves are cleared;
+  waves spawn `PackPlan`s (`EntityService.spawn` with `partyMult`, `elite`, `modifier`), next wave when
+  `countAlive + pendingCount == 0`. Room clear → open door, `Room{state="cleared"}`, `GoldenTrail` of the next room,
+  `onRoomCleared` (ProgressionService offers Sparks), `markDirty("roomClear")`, room chest for fight/elite rooms
+  (`LootService.dropChest(player, "chest", ...)` per player). Bonus rooms: Treasure (chest), Crystal Smash (3 crystal
+  `BonusObject`s with `crystalHp`, hit by skills via `CombatService.onEnemyHit`-style checks inside the room, 20 s,
+  Gold per crystal + all-3 bonus), Lantern Guard (stand in the circle 20 s while `wavePack`s spawn) — `BonusRoom`
+  updates, Daily `bonusCleared`. Arena: name card (`BossStart`), `AIService.startBoss`; mini-boss/boss death →
+  loot fountain (`dropChest(player, "boss"/"miniboss")` per player), `PortalsOpen`, `ZoneEnd{cleared, firstClear,
+  nextZoneId}`, `world.zonesCleared`, `world.unlockedZones[next] = true` + `Unlock{"zone:"..next}`,
+  `world.bossesBeaten[key]`, `LootService.dropFirstClear`, Daily `bossKill`, `onZoneCleared`.
+- **Portals:** Hub → `TravelService.toHub(runPlayers)`; Next Zone (leader's step decides for the party) →
+  `TravelService.toNextZone(runPlayers, nextZoneId)`.
+- **Revive and wipe:** `CombatService.onPartyWiped(roomId)` → respawn all at the room entrance; arena: also
+  `AIService.resetBossPhase`.
+- Healing Fountains: 4 Hz proximity per run (`Combat.Fountain.radius`) → `CombatService.healFull`.
+- Room changes inside a run follow the v1 door gating (a forward change needs the exit door open).
+- Prologue: v1 behaviour; Mox can be picked at the statue (`Heroes.Playable`); the first weapon uses
+  `Loot.Scripted.firstWeapon.baseByHero[heroId]` (LootService). The prologue place runs one player.
+- Config: `Zones`, `Glimmerwood`, `Enemies`, `Combat`, `Loot`, `Lumi`, `Places`, `UI.Toasts`. Logic: `RoomPlan`,
+  `Rng`, `PartyScaling`.
+
+### 5.15 HubService [v2] — `src/server/Services/HubService.luau` · world-hub
+
+The station framework (CollectionService `Station` tags + server proximity checks), hub arrival, Lumi, the Map data.
+
+```lua
+HubService.arrive(player, opts: { fromRun: boolean? }?)  -- place at Hub.spawn (next to the Map), setHubMode(true),
+    -- Room{roomId="hub"}, lighting/music preset, LumiLine for the next unlock moment, SparkOffer, HubReached funnel
+HubService.isInHub(player): boolean
+HubService.isAtStation(player, stationId: string): boolean  -- in hub + AntiCheatService.nearPoint(station, StationRange)
+HubService.isStationUnlocked(player, stationId: string): boolean   -- ProgressionService.isUnlocked(station.unlock)
+HubService.getMapData(player): { [string]: any }          -- GetMapData "hub" shape: islands -> zones with
+    -- unlocked (world.unlockedZones), cleared, recommendedPower, status "ok"|"hard"|"locked" (Power vs recommended)
+HubService.lumi(player, key: string)                      -- LumiLine from Config/Lumi.Hub
+HubService.onStationTriggered(fn: (Player, stationId: string) -> ()): () -> ()  -- server ProximityPrompt
+```
+- Registers `Request GetMapData` (hub → `getMapData`; in a run → `ZoneService.getRoomMap`).
+- Station prompts are server-validated and only *inform* (open UI is client-side: the client listens to the same
+  prompt via `ProximityPromptService`); every state-changing station action re-checks `isAtStation` in its owner.
+- Prism glow: `HubBuilder.setPrismGlow(#biome bosses beaten × Hub.Prism.glowPerBiome)` per player is client-side;
+  the server sets the global glow from the hub's highest progress only for the Show-off moment (Beta). Alpha: client.
+- Config: `Hub`, `Lumi`, `Glimmerwood`, `AntiCheat.StationRange`.
+
+### 5.16 TravelService [v2] — `src/server/Services/TravelService.luau` · world-hub
+
+Every move between areas: real `TeleportService` between places, in-place moves in Studio and the Dev place.
+
+```lua
+TravelService.toHub(players: { Player })                  -- Run/Prologue -> Hub (ONE TeleportAsync for the group)
+TravelService.toRun(players: { Player }, zoneId: string, partyId: string?): (boolean, string?)
+TravelService.toNextZone(players: { Player }, zoneId: string)   -- Run place: restarts locally (no teleport)
+TravelService.getHandoff(player): Types.PartyHandoff?     -- Run place: what this player arrived with
+TravelService.onArrived(fn: (Player, area: string) -> ()): () -> ()   -- "hub" | "run" | "prologue"
+```
+- `toRun`: `runId = HttpService:GenerateGUID(false)`, `seed = Random.new():NextInteger(1, 2^31 − 1)`, handoff
+  `{runId, partyId, zoneId, leaderUserId, members, seed, createdAt}`.
+  - `PlaceKind.canTeleport("Run")`: write the handoff to MemoryStore `Places.MemoryStore.PartyHandoff`
+    (key runId, TTL), `TeleportService:ReserveServer(placeId)`, send `Teleport{target="run", zoneId}`, wait
+    `Places.Teleport.screenSeconds`, `DataService.releaseForTeleport(p)` each member in parallel (forceSave if that
+    fails), `TeleportAsync(placeId, players,
+    TeleportOptions{ReservedServerAccessCode, TeleportData = {runId = runId}})`. `TeleportData` is only a lookup
+    key; everything else comes from MemoryStore and the profile.
+  - Otherwise (Studio / Dev / place id 0): `Teleport{...}` screen, then `ZoneService.startRun(players, handoff)`.
+  Players still here after the last retry get `DataService.reclaim(p)` before `TravelFailed`.
+- `toHub`: Run/Prologue place with `canTeleport("Hub")` → releaseForTeleport + one `TeleportAsync(HubPlaceId, players)`;
+  otherwise `ZoneService.leaveRun(p)` + `HubService.arrive(p, {fromRun = true})`.
+- Failures (`TeleportInitFailed` or a thrown call): retry `Places.Teleport.retries` times after
+  `Places.Teleport.backoff[i]` s; then keep the players where they are (their profile is still loaded: the lock is
+  only released by `PlayerRemoving` after a successful teleport), send `TravelFailed{text = UI.Toasts.teleportFail}`,
+  `AnalyticsService.event("travelFail")`.
+- Arrival: Run place → read `TeleportData.runId` from `player:GetJoinData()`, fetch the handoff, wait up to
+  `Teleport.arriveTimeoutSeconds` for every listed member that is coming, then one `ZoneService.startRun`;
+  `PartyService.adoptFromHandoff(handoff)`. No/expired handoff → send to the hub. Hub place → `HubService.arrive`.
+  Prologue place → a player with `tutorial.prologueDone` is sent to the hub at once (06 §14).
+- Registers `Request ReturnToHub` (leave a run: `toHub({player})`, the run goes on) and handles
+  `AntiCheatService.onAfk` (→ `toHub({player})`).
+- Config: `Places`, `UI.Toasts`. Util: `PlaceKind`.
+
+### 5.17 PartyService [v2] — `src/server/Services/PartyService.luau` · server-social
+
+Same-server parties (04 §7): create, invite, accept, leave, kick, Ready + countdown, the Party Board, starting a zone.
+
+```lua
+PartyService.getParty(player): Types.Party?
+PartyService.getMembers(player): { Player }        -- online members on this server (solo: { player })
+PartyService.getPartySize(player): number
+PartyService.isLeader(player): boolean
+PartyService.startZone(player, zoneId: string): (boolean, string?)   -- the Request StartZone handler
+PartyService.adoptFromHandoff(handoff: Types.PartyHandoff)           -- Run place: rebuild the party, all ready
+PartyService.onPartyChanged(fn: (party: Types.Party) -> ()): () -> ()
+```
+- Requests: `PartyCreate` (needs `ProgressionService.isUnlocked("party")`, hub only), `PartyInvite(userId)` (same
+  server, not already in a party, expires after `Social.Party.InviteSeconds` → `PartyInvite` event), `PartyAccept
+  (partyId)` (invite or open Board party, `MaxSize`), `PartyLeave`, `PartyKick(userId)` (leader), `GetPartyBoard`
+  (≤ `BoardRows` open parties), `SetPartyOpen`. Intent `PartyReady(boolean)`. Friend invites from outside the server
+  use `SocialService:PromptGameInvite` on the client (no server call).
+- `StartZone(zoneId)`: zone exists in `Glimmerwood.Zones` and `world.unlockedZones[zoneId]` for the requester; solo
+  → `TravelService.toRun({player}, zoneId)`. Party: leader only (`notLeader`), sets `zoneId`, starts the
+  `ReadyCountdownSeconds` countdown (`Countdown{seconds, reason="party"}`); all Ready → go at once; countdown end →
+  `TravelService.toRun(members, zoneId, party.id)`. Members do not need the zone unlocked.
+- Sends `PartyState{party = PartyView}` to every member on every change (and `{party = nil, reason}` to a leaver),
+  `PartyBoard` to hub players at most every `BoardPushSeconds`. Leader leaves → the next member leads; empty → gone.
+- In a run, a member who leaves the run leaves the party for that run only (the run goes on; 04 §7.1).
+- Config: `Social.Party`, `Glimmerwood`. Calls `TravelService`, `ProgressionService`, `InventoryService.getPower`.
+
+### 5.18 DailyService [v2] — `src/server/Services/DailyService.luau` · server-social
+
+Daily Goals (04 §6) on the Board from L10.
+
+```lua
+DailyService.report(player, key: string, amount: number)   -- Protocol.DailyKey; ignored before L10
+DailyService.refresh(player)                                -- UTC rollover check (on load, hub arrival, every minute)
+```
+- On load / L10 level-up / rollover: `DailyGoals.refresh(profile.daily, DailyGoals.dayNumber(os.time(),
+  Daily.SecondsPerDay), rules, picker)` with `picker(day) = DailyGoals.pickForDay(Rng.new(userId * 7919 + day),
+  Daily.Pool, Daily.GoalsPerDay)` → `DailyGoals{day, goals, bonusReady}`.
+- Gameplay reports: `swarmerKill` (EntityService.onDied for `archetype == "Swarmer"`, the killer's party in the room),
+  `eliteKill`, `bossKill` (ZoneService.onZoneCleared / mini-boss + boss deaths), `chestOpened` (LootService.dropChest),
+  `bonusCleared` (ZoneService), `forgeUpgrade` (InventoryService.onUpgraded) → `DailyProgress`, toast
+  `UI.Toasts.dailyDone` on completion.
+- `Intent ClaimDaily(index)`: hub, near the Board, `dailyGoals` unlocked; `1..9` → `DailyGoals.claim` → Gold
+  (`Reward.goldBase + goldPerLevel × level`) + `LootService.grantItem(player, Reward.itemRarity, level, "daily")`;
+  `0` → `DailyGoals.claimBonus` → `BonusChest` (`items` × Rare + Gold). Sends `DailyClaimed`, `markDirty("daily")`.
+- Config: `Daily`, `Loot.Gold`. Logic: `DailyGoals`, `Rng`.
+
+### 5.19 ChatService [v2] — `src/server/Services/ChatService.luau` · server-social
+
+Quick Chat (07 §3.2): pre-written lines and map pings, never typed text (Roblox chat stays as is).
+
+```lua
+ChatService.sendLine(player, line: number)          -- also the Intent QuickChat handler
+ChatService.sendPing(player, x: number, z: number)  -- also the Intent QuickPing handler
+```
+- Rate limit: one bubble or ping per `Social.QuickChat.CooldownSeconds` per player (silently dropped).
+- Line index 1..#Lines; ping within `PingMaxDistance` of the hero and `AntiCheatService.inRoomBounds`.
+- Recipients: the sender's run players (in a run) or party members (in the hub), always including the sender.
+  Sends `QuickChat{userId, line}` / `QuickChat{userId, x, z}`.
+- Config: `Social.QuickChat`.
 
 ---
 
@@ -674,252 +981,324 @@ HeroRigService.setJumpEnabled(player: Player, on: boolean)
 
 Same module shape (`Init(registry)`, `Start()`); peers via `registry.Controllers.X`. Everything client-created goes
 under `Workspace.ClientFx` or `PlayerGui`. `ScreenGui.ResetOnSpawn = false`, `ScreenInsets = DeviceSafeInsets`,
-`UIScale` for size. Read live data from `ClientState`; listen to server events with `StateEvents.on`.
+`UIScale` for size. Read live data from `ClientState`; listen with `StateEvents.on`. Menus never pause, close with
+✕ / Esc / B, full-screen on phones (05 §5).
 
 ### 6.1 InputController — `src/client/Controllers/InputController.luau` · client-core
 
-One intent API across touch, PC and gamepad (01 §10). Movement uses the default PlayerModule controls (WASD / left
-stick / thumbstick; the touch jump button hides because `JumpHeight = 0`). Binds with `ContextActionService`.
-
 ```lua
-InputController.getInputKind(): string        -- "Touch" | "KeyboardMouse" | "Gamepad"
-InputController.onInputKindChanged(fn: (string) -> ()): () -> ()
-InputController.press(slotKey: string)        -- "attack" | "skill1" | "skill2" | "super" | "dodge" (HUD touch buttons)
-InputController.release(slotKey: string)
-InputController.pressAt(slotKey: string, worldX: number, worldZ: number)   -- touch drag-to-aim release
-InputController.onAction(fn: (slotKey: string, phase: string) -> ()): () -> ()  -- "began" | "ended" | "cast" | "rejected"
-InputController.getCooldown(slotKey: string): (number, number)   -- remaining, total (client prediction)
-InputController.getDodgeCharges(): (number, number)              -- charges, seconds to next
-InputController.setEnabled(on: boolean)        -- false while a guided moment or menu blocks input
-InputController.setCombatEnabled(on: boolean)  -- hub
-InputController.getFacing(): (number, number)
+InputController.getInputKind(): string ; onInputKindChanged(fn) ; press(slotKey) ; release(slotKey)
+InputController.pressAt(slotKey, worldX, worldZ) ; onAction(fn(slotKey, phase)) ; getCooldown(slotKey): (rem, total)
+InputController.getDodgeCharges(): (charges, toNext) ; setEnabled(on) ; setCombatEnabled(on) ; getFacing()
+InputController.cancel(slotKey) ; getSkillId(slotKey): string? ; isCombatEnabled(): boolean
+-- [v2]
+InputController.getUses(slotKey: string): (number, number)   -- uses left, max (Double Leap, Two Mines)
+InputController.getResolvedSkill(slotKey: string): { [string]: any }?  -- client copy of Sparks + Legendary resolve
 ```
-- PC: LMB hold = Attack, Q/E/R = Skill/Skill/Super, Space = Dodge, B = `BagController.toggle()`, mouse aims.
-  Gamepad: RT hold, X/Y/B, A dodge, LB = pick up nearest loot (`LootLabelController.pickupNearest()`), D-pad Up = Bag,
-  right stick overrides aim.
-- Fires `UseSkill(slot, Vector2.new(x, z))` (aim from mouse ray on Y = 0, stick, or `AutoAim.pick` over
-  `EntityRenderer.getTargets`) and `Dodge(Vector2)`. Attack hold repeats at the skill interval. Locked slots (not
-  `ClientState.isUnlocked`) do nothing. Plays local prediction via `VFXController.playSkill`.
-- Listens: `SkillRejected`, `Dodged`, `LevelUp`, `Died`/`Respawned`.
-- Config: `Skills`, `Combat`, `Heroes`.
+- **[v2]** Skills come from the **active** hero (`ClientState.hero()` + `Heroes[activeHero].skills`); rebuilt on
+  `HeroSwitched`, `SparksChanged`, gear changes (same `Sparks.applyPick` → `Legendary.resolveSkill` as the server,
+  for prediction only). Mox aim: Bolt Wrench auto-aims the first target; Turret Pop / Magnet Mine aim like circle
+  skills; Mega Gizmo has no aim. Cooldown resets: listen for the server's `SkillRejected` corrections only.
+- PC: LMB / Q / E / R / Space / B (Bag) / **[v2]** M (Map in the hub), H (Hero station screen in the hub); gamepad
+  as v1. Config: `Skills`, `Combat`, `Heroes`, `Sparks`, `Legendaries`.
 
 ### 6.2 CameraController — `src/client/Controllers/CameraController.luau` · client-core
 
 ```lua
-CameraController.setZoom(preset: string)                 -- "near" | "far"
-CameraController.shake(kind: string)                     -- "small" | "medium"; respects settings.shake
-CameraController.setFocusOverride(position: Vector3?)    -- intro fly-down / boss name card; nil = hero
+CameraController.setZoom(preset) ; shake(kind) ; setFocusOverride(position?) ; getZoom(): string
 ```
-- `Scriptable` camera on `RenderStepped`, pitch 55°, yaw 45°, FOV 38, smoothing + lead (`Config/Camera`). Fades
-  `Occluder`-tagged parts between camera and hero. `BossStart` → far; `BossEnd` → near.
+- Fixed 55° everywhere (hub included). `BossStart` (bosses **and** mini-bosses) → far; `BossEnd` → near.
 
 ### 6.3 EntityRenderer — `src/client/Controllers/EntityRenderer.luau` · client-core
 
 ```lua
-EntityRenderer.getTargets(out: { any }): number          -- fills AutoAim.Candidate records, returns count
-EntityRenderer.getPosition(id: number): Vector3?
-EntityRenderer.getModel(id: number): Model?
-EntityRenderer.flash(id: number)                          -- 0.08 s color swap (Config/VFX.HitFlashSeconds)
-EntityRenderer.getAggroCount(): number                    -- enemies with the Aggro flag (music)
+EntityRenderer.getTargets(out): number ; getPosition(id): Vector3? ; getModel(id): Model? ; flash(id)
+EntityRenderer.getAggroCount(): number ; hitStop(s) ; setTarget(id) ; getTypeId(id) ; getHeight(id) ; isBoss(id)
+-- [v2]
+EntityRenderer.isSummon(id: number): boolean ; getOwner(id: number): number?   -- userId from SummonSpawned
+EntityRenderer.getAll(out: { { id: number, x: number, z: number, kind: string } }): number  -- minimap feed
 ```
-- Decodes `Snapshots` with `SnapshotCodec.decodeInto` (reused tables), interpolates at
-  `GetServerTimeNow() - Combat.Lag.interpDelay`. One `Pool` per typeId of placeholder low-poly models built from
-  Parts: crab (6-legged critter), brute (big biped boar), Old Crackshell (giant crab, magenta weak spot); Elites at
-  `Modifiers[variant].scale` with a purple crown nameplate. State-driven placeholder animation (bob, wind-up squash,
-  roar). `EntityDied` → `VFXController.deathBurst`, model back to the pool. Respects `TimeScale`.
-- Config: `Enemies`, `Combat.Lag`, `Palette`, `VFX`.
+- **[v2]** One `Pool` per typeId: **7 shared rigs** (`Enemies.Rigs`) built from Parts, skinned by
+  `Enemies[key].skin` colors (Glimmerwood: dark desaturated bodies, magenta weak spots), plus the 3 bosses/mini-bosses
+  as scaled rigs with a name nameplate, and the 3 summons (Gizmo: round teal bot; turret; anvil wall) with the
+  owner's party-color ring (you = cyan, allies = `Palette.Party`). Elites: purple crown nameplate + modifier name.
+- **[v2] Projectiles:** listens to the `Projectiles` remote, flies pooled bolts/wrenches along `path` at `speed`
+  (player = cyan/white, enemy = red with an Ember core), releases on `end` or arrival.
+- `Dizzy` → stars over the boss. Config: `Enemies`, `Summons`, `Combat.Lag`, `Palette`, `VFX`.
 
 ### 6.4 VFXController — `src/client/Controllers/VFXController.luau` · client-core
 
 ```lua
-VFXController.playSkill(slotKey: string, x: number, z: number, dirX: number, dirZ: number)  -- own skills, cyan/white
-VFXController.damageNumber(position: Vector3, amount: number, kind: string)  -- "hit" | "crit" | "taken" | "heal"
-VFXController.deathBurst(position: Vector3, scale: number)
-VFXController.lootBeam(itemId: number, position: Vector3, rarity: number)
-VFXController.clearLootBeam(itemId: number)
-VFXController.levelUp()
-VFXController.setBatterySaver(on: boolean)
+VFXController.playSkill(slotKey, x, z, dirX, dirZ) ; damageNumber(pos, amount, kind) ; deathBurst(pos, scale)
+VFXController.lootBeam(itemId, pos, rarity) ; clearLootBeam(itemId) ; levelUp() ; setBatterySaver(on)
+VFXController.damageNumberFor(key, pos, amount, kind) ; isBatterySaver(): boolean
+-- [v2]
+VFXController.showTrail(points: { number }) ; clearTrail()      -- golden trail dots (Palette.GoldenTrail)
+VFXController.legendaryMoment(name: string)                     -- 0.3 s local slow-mo, orange edge glow, banner
+VFXController.stationBeam(position: Vector3, seconds: number)   -- one sky beam on a station unlock
 ```
-- Listens: `CombatEvents` (decode → numbers + `EntityRenderer.flash`), `Telegraph`/`TelegraphEnd` (red Neon ground
-  shape, edge 100%, fill 35% growing to full over `duration`, never dropped), `OrbDropped`/`OrbTaken` (green orbs),
-  `TimeScale`, `LevelUp`, `Dodged` (cyan trail), `Died`. Damage numbers only once `ClientState.isUnlocked
-  ("damageNumbers")`, capped by `Budgets.DamageNumbers`, merged within `UI.DamageNumbers.mergeWindow`, white + "!" for
-  crits (1.6×), red for damage taken, green "+" for heals, numbers per `settings.numbers`.
+- **[v2]** Mox skill VFX (teal accent `HeroAccent.mox`), `ReviveRing` (cyan ring + shrinking timer + "stand here"
+  icon, no words), `LinkBeam` (gold beam), `GoldenTrail` (runs; the prologue keeps TutorialController's trail),
+  `LegendaryFound` for yourself (`legendaryMoment`) or a party member (toast only), `PortalsOpen` portal glow.
+  Telegraph shapes add `Line` lanes (Charger, Thornhorn Charge, Shooter aim line).
 - Config: `VFX`, `Palette`, `Budgets`, `UI`.
 
 ### 6.5 AudioController — `src/client/Controllers/AudioController.luau` · client-core
 
 ```lua
-AudioController.play(soundKey: string, position: Vector3?)   -- key in AssetIds.Sounds; id 0 = silent no-op
-AudioController.playMusic(trackKey: string)                   -- "SunfallCove" | "LumenSquare" | "Boss"
-AudioController.setVolumes(music: number, sfx: number, ui: number)
+AudioController.play(soundKey, position?) ; playMusic(trackKey) ; setVolumes(music, sfx, ui)
 ```
-- 5 `SoundGroup`s (`Config/Audio.Groups`), pooled `Sound`s capped by `Budgets.Sounds`, hit/loot/coin rate caps,
-  Explore/Fight stems driven by `EntityRenderer.getAggroCount()`. Listens to `LootDropped` (rarity sound),
-  `LevelUp`, `Telegraph` (Danger), `BossStart`/`BossEnd`, `Teleport`.
+- **[v2]** `playMusic` takes `Config/Audio.Tracks` keys (`SunfallCove`, `LumenSquare`, `Glimmerwood`, `Boss`);
+  Explore/Fight stems per track (`fight` may be nil). Hub arrival → `LumenSquare`; `ZoneStart` → `Glimmerwood`;
+  `BossStart` → `Boss`; `BossEnd` → back. New one-shots: Mox skills, `LumiLine` chirp, party/forge/stash/daily/
+  revive/portal/legendary sounds. Ids are 0: silent no-ops.
 
-### 6.6 HUDController — `src/client/Controllers/HUDController.luau` · client-ui
+### 6.6 HeroAnimator — `src/client/Controllers/HeroAnimator.luau` · client-core
+
+v1 procedural animation for every `HeroRig` character; **[v2]** Mox (shorter limbs, backpack bob, throw pose on
+`onAction("attack", "cast")`), `AssetIds.Animations.Mox*` when non-zero.
+
+### 6.7 DoorController — `src/client/Controllers/DoorController.luau` · client-core
+
+v1; **[v2]** also run doors (same slab attributes) and the end `Portal`s' open/close glow.
+
+### 6.8 HUDController — `src/client/Controllers/HUDController.luau` · client-ui
 
 ```lua
-HUDController.getSlotButton(slotKey: string): GuiObject?   -- for ghost hints
-HUDController.getBagButton(): GuiObject
-HUDController.getPromptAnchor(): GuiObject                  -- top-center slot (TutorialController fills it)
-HUDController.pulse(slotKey: string)                        -- unlock glow
-HUDController.toast(text: string, icon: string?)            -- queue: 1 visible, 3 queued
-HUDController.setCombatHudVisible(on: boolean)             -- hub hides combat buttons
+HUDController.getSlotButton(slotKey): GuiObject? ; getBagButton(): GuiObject ; getPromptAnchor(): GuiObject
+HUDController.pulse(slotKey) ; toast(text, icon?) ; setCombatHudVisible(on) ; getPowerLabel(): GuiObject
+-- [v2]
+HUDController.setSparkBadge(slotKey: string, state: "none" | "picked" | "waiting")   -- ✦ / "!" on the button
+HUDController.getAdventureButton(): GuiObject?
+HUDController.showLumi(text: string, seconds: number?)       -- portrait bubble (LumiLine), skipped by moving
+HUDController.setXpIcons(party: boolean, catchUp: boolean)  -- two-heads / ×2 icons on the XP bar
+HUDController.showCountdown(seconds: number, reason: string)
 ```
-- Health bar (top-left, number on bar, low-Health edge pulse), level + XP bar, ⚡ Power (hidden until the first
-  equip, count-up), Bag button (wiggle, green ▲ badge), boss bar (name, notches at phases), the 5 touch buttons
-  (Attack 90 px, Skill/Skill/Super 64 px arc, Dodge with 2 pips) with cooldown sweeps, lock icons until unlocked,
-  calling `InputController.press/release`; PC/console show a bottom-center bar with key glyphs.
-- Listens: `ClientState.onChanged`, `Toast`, `LevelUp` (unlock toast from `Progression.UnlockLadder[].toast`),
-  `BossStart/BossPhase/BossEnd`, `Health`, `Died`.
+- **[v2]** Skill buttons follow the active hero; uses pips for `charges`; spark badges from `ClientState.sparkOffer()`
+  and `hero().sparks`; party portraits (≤ 3 allies: Health bar + down state + leader flag) top-left under your bar;
+  `AfkWarning` "Still there?" bubble; travel screen for `Teleport` with the biome image + one tip, `TravelFailed`
+  "Try again" button (re-sends the last request); hub HUD: combat buttons hidden, **Adventure!** button (runs to the
+  Map: `Humanoid:MoveTo(Hub.Stations.map.pos)`, press twice/arrival → `MapController.open()`), quest line
+  "Story: Heal Glimmerwood (n/3)".
 
-### 6.7 BagController — `src/client/Controllers/BagController.luau` · client-ui
+### 6.9 BagController — `src/client/Controllers/BagController.luau` · client-ui
 
 ```lua
-BagController.open() ; BagController.close() ; BagController.toggle() ; BagController.isOpen(): boolean
-BagController.onOpened(fn: () -> ()): () -> ()
-BagController.getEquipButton(): GuiObject?                 -- ghost hand target
+BagController.open() ; close() ; toggle() ; isOpen() ; onOpened(fn) ; getEquipButton() ; equipSelected() ; sellJunk()
+-- [v2]
+BagController.openStash()        -- hub Stash station: Bag grid + Stash grid side by side; tap moves (Intent StashMove)
+BagController.isStashOpen(): boolean
 ```
-- Simple Mode (until `ClientState.isUnlocked("sellJunk")`): only Equip and ✕. 6 gear slots around a hero
-  `ViewportFrame` (clone of `ReplicatedStorage.HeroModels.<hero>`; renders only while open), locked slots show
-  "Lv N", pooled 30-cell grid sorted with `Power.bagLess`, rarity border + shape marker, ▲/▼ badge. Compare card:
-  new vs worn, ▲ +40 green / ▼ red; Power numbers hidden until `tutorial.equipTaught`. Sends `Intent Equip/Lock/
-  Sell`; on open sends `Intent TutorialAck "bagOpened"`. Closes 1 s after the first equip.
+- **[v2]** Simple Mode ends at `sellJunk` (L9): Sell, **Sell junk** (one confirm with the Gold total; `Intent
+  SellJunk`), Lock (long-press / right-click / Y) everywhere; Legendary items show the orange power line
+  (`Legendaries.List[lp].text`) and ask to confirm before Sell (`Forge.ConfirmSellRarity`). The viewport shows the
+  active hero (`HeroModels.<Name>`). First open of the Stash → `TutorialAck "firstOpen:stash"`.
 
-### 6.8 TutorialController — `src/client/Controllers/TutorialController.luau` · client-ui
+### 6.10 TutorialController — `src/client/Controllers/TutorialController.luau` · client-ui
+
+v1 prologue beats, statue cards (**[v2]** Mox playable: "Good first pick" ribbon on both), golden prologue trail,
+re-hints, "Still there?", toasts for `EliteSpawned`, travel screen. `TutorialController.isGuiding(): boolean`.
+
+### 6.11 LootLabelController — `src/client/Controllers/LootLabelController.luau` · client-ui
+
+v1 (`pickupNearest`, `pickup`, `getNearestPosition`, `count`); **[v2]** Legendary labels: orange, star marker,
+4× beam via `VFXController.lootBeam`, minimap star via `MinimapController.addMarker`.
+
+### 6.12 SettingsController — `src/client/Controllers/SettingsController.luau` · client-ui
+
+v1 panel; **[v2]** the **Leave** button shows in any run (`ClientState.zone() ~= nil`) → `Request ReturnToHub`.
+
+### 6.13 SparkController [v2] — `src/client/Controllers/SparkController.luau` · client-ui
 
 ```lua
-TutorialController.isGuiding(): boolean
+SparkController.open(slot: string?)      -- the card view for the first waiting slot (or `slot`)
+SparkController.isOpen(): boolean
 ```
-- Listens `TutorialBeat` / `TutorialBeatDone`: one ≤ 8-word prompt at `HUDController.getPromptAnchor()` with an
-  icon, a device-specific ghost hint (`InputController.getInputKind()`: finger / left mouse, Q/E/R, Space / RT, X,
-  Y, B, A) pointing at `HUDController.getSlotButton`, `getBagButton` or `BagController.getEquipButton`, and a golden
-  ground trail to `targetX/targetZ`. Re-hint once after `Zones.Prologue.Failsafes.rehintSeconds` with a bigger
-  ghost; "Still there?" bubble after `stillThereSeconds`.
-- Hero pick: on the client `ProximityPromptService.PromptTriggered` for a statue (attribute `HeroId`) shows the
-  hero card (fantasy line, stars, "Good first pick" ribbon, big cyan Play; Vela/Mox show "Coming soon!") → Play
-  sends `Intent PickHero heroId`. After `statueGlowSeconds` idle, Brann's statue glows.
-- Toasts for `EliteSpawned` (first time: "Crown = strong enemy!" comes from the beat), `Teleport` screen
-  ("Your town is waiting!").
+- `SparkOffer` with slots → (after combat, never mid-fight: `ClientState` room cleared or hub) shows **two big cards**
+  (≥ 40% width on phones): icon (`AssetIds.Images[option.icon]` or a glyph), name, ≤ 12-word text, no numbers. Tap →
+  flip + sparkle → `Intent ChooseSpark {slot, pick}`; footer `Sparks.Footer`. The first card ever is the one guided
+  moment (`Sparks.CardPrompt`, ghost hand) → `TutorialAck "sparkCardSeen"`. L16 uses `Sparks.SpecialPrompt`.
+- Keeps `HUDController.setSparkBadge` in sync. Respec lives on the Hero screen (HeroPickerController calls
+  `Intent Respec`).
 
-### 6.9 LootLabelController — `src/client/Controllers/LootLabelController.luau` · client-ui
+### 6.14 HeroPickerController [v2] — `src/client/Controllers/HeroPickerController.luau` · client-ui
 
 ```lua
-LootLabelController.pickupNearest(): boolean    -- gamepad LB
-LootLabelController.pickup(itemId: number): boolean
-LootLabelController.getNearestPosition(): Vector3?
-LootLabelController.count(): number
+HeroPickerController.open() ; close() ; isOpen(): boolean
 ```
-- `LootDropped` → pooled `BillboardGui` label (rarity color + shape marker + name + ▲ delta / ▼), pop arc from
-  `fromX/fromZ`, tap/click → `Intent Pickup itemId`; ≤ `Budgets.LootLabels` visible, lowest Power hides first;
-  `VFXController.lootBeam` for Magic+. `LootPicked`/`LootExpired` release the label and beam.
+- Hero station screen (05 §5.2): the 4 buttons with names, ✦ per picked Spark, "! Spark" on waiting ones (opens
+  `SparkController.open(slot)`), the Special line, **Change Spark** (Respec, hub only, free), and **Switch hero**: a
+  row of hero cards (`Heroes.Playable`; Vela "Coming soon!"), the second hero shows "Starts at level 6" →
+  `Intent SwitchHero heroId`. Viewport of `HeroModels.<Name>`. First open → `TutorialAck "firstOpen:hero"`.
 
-### 6.10 SettingsController — `src/client/Controllers/SettingsController.luau` · client-ui
-
-Gear button next to the Bag → panel with one cycling button per `Protocol.SettingKeys` entry (shake, numbers,
-slow motion, Battery Saver, music/sfx/ui volume from `UI.Settings.volumeSteps`, text size from
-`UI.Settings.uiScaleSteps`). Applies locally at once (`AudioController.setVolumes`, `VFXController.setBatterySaver`,
-`Scale.setUserScale`) and saves via `ClientState.setSetting`. In `arenaReplay` it shows a **Leave** button →
-`Request ReturnToHub`.
-
-### 6.11 HeroAnimator — `src/client/Controllers/HeroAnimator.luau` · client-core
-
-Animates every `HeroRig` character: `AssetIds.Animations` tracks when ids are non-zero, otherwise a procedural
-limb swing + bob on the R6 `Motor6D.Transform`s driven by `Humanoid.MoveDirection` (skipped if an `Animate` script
-exists).
-
-### 6.12 DoorController — `src/client/Controllers/DoorController.luau` · client-core
-
-Watches `Tag.Door` slabs' `Open` attribute and tweens the slab locally between its `ClosedCFrame`/`OpenCFrame`.
-
-### 6.13 Controller extras used by peers
+### 6.15 ForgeController [v2] — `src/client/Controllers/ForgeController.luau` · client-ui
 
 ```lua
-InputController.cancel(slotKey: string)          InputController.getSkillId(slotKey: string): string?
-InputController.isCombatEnabled(): boolean       -- follows ClientState.inHub() (StateEvent Room)
-EntityRenderer.hitStop(seconds: number)          EntityRenderer.setTarget(id: number)
-EntityRenderer.getTypeId(id: number): number     EntityRenderer.getHeight(id: number): number?
-EntityRenderer.isBoss(id: number): boolean
-VFXController.damageNumberFor(key: number, position: Vector3, amount: number, kind: string)
-VFXController.isBatterySaver(): boolean          CameraController.getZoom(): string
-HUDController.getSlotButton(slotKey: string): GuiObject?   HUDController.getBagButton(): GuiObject
-HUDController.getPromptAnchor(): GuiObject       HUDController.pulse(slotKey: string)
-HUDController.toast(text: string, icon: string?) HUDController.setCombatHudVisible(on: boolean)
-HUDController.getPowerLabel(): GuiObject
-BagController.open() / close() / toggle() / isOpen(): boolean / onOpened(fn): () -> ()
-BagController.getEquipButton(): GuiObject?       BagController.equipSelected()   BagController.sellJunk()
+ForgeController.open() ; close() ; isOpen(): boolean
 ```
-- HUD Adventure button: near the Map stand (`MAP_NEAR`) it sends `Request StartZone`; from afar it walks there
-  (`Humanoid:MoveTo`) and sends the request on arrival, never while still far away.
-- Orbs: `OrbTaken` (heal > 0) flies into the hero with the pickup sound; `OrbExpired` fades out in place, silently.
+- Forge station panel: item list (worn gear first, then Bag, then Stash), compare-style card with the next level's
+  numbers (`Forge.upgradedLines` preview), one big **Upgrade** button with the Gold price
+  (`Forge.upgradeCost`, "Free!" for the first one), Sell. Disabled with "Level up to upgrade this more." at the hero's
+  level. Simple Mode first open: weakest equipped item selected, Upgrade glowing → `TutorialAck "firstOpen:forge"`.
+  Sends `Intent Upgrade / Sell`. Listens `ItemUpgraded`, `Gold`.
 
-### 6.14 `src/client/UI/` · client-ui
+### 6.16 MapController [v2] — `src/client/Controllers/MapController.luau` · client-social
 
-Any shared UI helpers (theme from `Config/Palette` + `Config/UI`: fonts FredokaOne/BuilderSans, `UICorner` 0.25,
-2 px Ink `UIStroke`, 4 px darker base, press drop 3 px). Only client-ui requires these.
+```lua
+MapController.open() ; close() ; isOpen(): boolean
+```
+- Hub (05 §5.3): `Request GetMapData` → island pins (Glimmerwood lit; Coralcrest Shores 🔒; `?` pins), tap → its 3
+  zones with ⚡ recommended + green ✓ / orange ! / 🔒, the selected zone's name and boss icon, **PLAY**
+  (`Request StartZone`) and **PLAY WITH FRIENDS** from L7 (`playWithFriends`: opens `PartyController.open()` with the
+  zone chosen). In a party only the leader can Play (others see "Waiting for the leader"). First open:
+  `Lumi.Hub.firstMap`, the lit zone glows → `TutorialAck "firstOpen:map"`.
+- Run: the same screen shows the room map (`GetMapData` run shape).
+
+### 6.17 PartyController [v2] — `src/client/Controllers/PartyController.luau` · client-social
+
+```lua
+PartyController.open() ; close() ; isOpen(): boolean
+```
+- Party panel / Board tab (05 §5.4): your party (≤ 4 portraits, leader flag, Ready ticks), **Invite friends**
+  (`SocialService:PromptGameInvite`), invite players on this server (`Request PartyInvite`), **Open parties on this
+  server** (`GetPartyBoard` / `PartyBoard`, ≤ 6 rows: host, zone, ⚡, Join → `PartyAccept`), Ready toggle
+  (`Intent PartyReady`), **Leave**, Kick (leader). Incoming `PartyInvite` → a small accept card. `Countdown` → big
+  number. First open → `TutorialAck "firstOpen:board"`.
+
+### 6.18 DailyController [v2] — `src/client/Controllers/DailyController.luau` · client-social
+
+```lua
+DailyController.open() ; close() ; isOpen(): boolean
+```
+- Board's Daily Goals tab (from L10): goals grouped as "3 new" (never a timer), progress bars, **Claim** on finished
+  ones (`Intent ClaimDaily index`), the bonus chest when `ClientState.dailyBonusReady() > 0` (`ClaimDaily 0`).
+  `DailyProgress` completion → HUD toast. First open → `TutorialAck "firstOpen:daily"`.
+
+### 6.19 HubController [v2] — `src/client/Controllers/HubController.luau` · client-social
+
+```lua
+HubController.openStation(stationId: string)   -- routes to the station's UI
+HubController.getStationMarker(stationId: string): GuiObject?
+```
+- In the hub: floating station markers (icon + name; locked = dim + 🔒 "Lv N" from the ladder; Shop = "Coming soon!"
+  placeholder), glow + golden trail + one sky beam (`VFXController.stationBeam`) for the newest unlocked station
+  (05 §3.1), Lumi speech (`LumiLine` → `HUDController.showLumi`). Station `ProximityPrompt` (client
+  `ProximityPromptService.PromptTriggered`, `StationId`) → Map → `MapController`, Hero → `HeroPickerController`,
+  Stash → `BagController.openStash`, Board → `PartyController` (+ Daily tab from L10), Forge → `ForgeController`,
+  Shop → toast "Coming soon!". Locked → toast `UI.Toasts.slotLocked` style "Unlocks at level N!".
+
+### 6.20 MinimapController [v2] — `src/client/Controllers/MinimapController.luau` · client-social
+
+```lua
+MinimapController.addMarker(id: string, x: number, z: number, kind: string, seconds: number?)
+MinimapController.removeMarker(id: string)
+```
+- North-up square (`UI.Minimap`) in runs: current/next room outlines from `ZoneStart` + `GoldenTrail`, your dot
+  (cyan), allies (party colors), enemies as small dots (`EntityRenderer.getAll`), Legendary stars, Quick Chat pings,
+  the bad-luck meter (`ClientState.badLuck()`, orange segments) under it. Hidden in the hub and prologue.
+
+### 6.21 QuickChatController [v2] — `src/client/Controllers/QuickChatController.luau` · client-social
+
+```lua
+QuickChatController.open() ; close()
+```
+- Speech-bubble button (runs and hub, when in a party) → wheel of 6 lines with icons (`Social.QuickChat.Lines`) →
+  `Intent QuickChat index`; long-press on the minimap → `Intent QuickPing {x, z}`. `QuickChat` events → bubble over
+  the speaker's head for `BubbleSeconds`, pings → `MinimapController.addMarker` + a cyan ground marker for
+  `PingSeconds`. Client-side cooldown mirrors the server's.
+
+### 6.22 `src/client/UI/` · client-ui
+
+Shared UI helpers (theme from `Config/Palette` + `Config/UI`: FredokaOne/BuilderSans, `UICorner` 0.25, 2 px Ink
+`UIStroke`, 4 px darker base, press drop 3 px). **[v2]** client-social controllers may `require` `UI/*` modules
+(read-only); only client-ui edits them. Add generic pieces there (card, list row, tab bar, confirm dialog, countdown)
+rather than copying them into controllers.
 
 ---
 
 ## 7. Key flows (who calls whom)
 
-1. **Join (new player):** DataService loads → `Profile` event → ZoneService (onProfileLoaded) spawns the hero at
-   `start`, sets ceiling 1, beat `PickHero` → TutorialController card → `Intent PickHero` → ZoneService opens
-   `doorStart`, beat `Move`.
-2. **Kill:** CombatService hit → `EntityService.applyDamage` → `onDied` → LootService (drops + Gold),
-   ProgressionService (XP), CombatService (orb chance), ZoneService (wave/beat progress); EntityService broadcasts
-   `EntityDied`.
-3. **Pickup + equip:** label tap → `Intent Pickup` → LootService → `InventoryService.addItem` → `BagAdded` →
-   ClientState → HUD badge; Bag Equip → `Intent Equip` → InventoryService → `Equipped` + `onStatsChanged` →
-   CombatService.refreshStats → ProgressionService.pushStats → `HeroStats`.
-4. **Dodge lesson:** ZoneService spawns the lesson Brute (`harmless`) → `AIService.scriptDodgeLesson` →
-   `EntityService.setTimeScale(0.2)` + `Telegraph` → client `Dodge` → CombatService.onDodge → scale 1, Brute stunned
-   → ZoneService beat done.
-5. **Boss:** arena entry → spawn `crackshell` → `AIService.startBoss` (`BossStart`) → phase 2 at 50% → death →
-   LootService (bossRare + shower) → ZoneService `ensureLevel(6)` (`LevelUp` with `super`) → portal opens.
-6. **To the hub stub:** portal → save → in-place move → hub mode → beat `HubMap` → Map stand → arena replay.
+1. **Join (new player, Prologue place or Dev):** DataService loads (migrates v1 → v2) → `Profile` → ZoneService spawns
+   at `start` → statue card (Brann or Mox) → `Intent PickHero` → prologue as v1 (first weapon by hero).
+2. **Prologue end:** portal → `tutorial.prologueDone`, `world.unlockedZones.gw1 = true` → `TravelService.toHub` →
+   Hub place (or in-place in Studio/Dev) → `HubService.arrive` → Lumi "Tap the Map to adventure!".
+3. **Returning player in the Prologue place:** profile has `prologueDone` → `TravelService.toHub` at once.
+4. **Solo zone:** Map PLAY → `Request StartZone "gw1"` → PartyService (solo) → `TravelService.toRun({p}, "gw1")` →
+   reserved Run server (or Dev slot) → `ZoneService.startRun` → rooms → arena → mini-boss dies → loot fountain,
+   `ZoneEnd`, `Unlock "zone:gw2"`, portals → Hub portal → `TravelService.toHub`.
+5. **Party zone:** leader Map → StartZone → countdown/Ready → `TravelService.toRun(members, zone, partyId)` →
+   handoff in MemoryStore → all members teleport together → Run server reads `GetJoinData().TeleportData.runId` →
+   handoff → `PartyService.adoptFromHandoff` + `ZoneService.startRun(players, handoff)` with party scaling → … →
+   Hub portal: **one** `TeleportAsync` for the whole party → same hub server.
+6. **Kill (party):** CombatService hit → `EntityService.applyDamage` → `onDied` → LootService (per player in the
+   room, own level), ProgressionService (party/catch-up XP), CombatService (orbs, Prismcatch reset), ZoneService
+   (waves), DailyService (swarmer/elite/boss counters).
+7. **Spark:** level 8 → room clear → `ProgressionService.offerSparks` → `SparkOffer` → SparkController cards →
+   `Intent ChooseSpark` → `SparksChanged` → CombatService.refreshLoadout, HUD badge.
+8. **Forge:** Forge station → ForgeController → `Intent Upgrade` → InventoryService (station + unlock + cost) →
+   `ItemUpgraded`, `Gold` → DailyService `forgeUpgrade`.
+9. **Second hero:** Hero station → `Intent SwitchHero "mox"` → `DataService.createHero(…, 6)` → `HeroSwitched` →
+   HeroRigService.applyHero, CombatService.refreshLoadout, client rebuilds buttons.
+10. **Revive:** ally at 0 Health in a party run → `ReviveRing` → a friend stands in it 2 s → `Revived`; whole party
+    down → `onPartyWiped` → room-entrance respawn, boss back to its current phase start.
+11. **Teleport failure:** `TeleportInitFailed` → 2 retries (2 s, 4 s) → `TravelFailed` "Try again"; profile stays
+    loaded.
 
 ---
 
-## 8. Studio and the one-place MVP
+## 8. Places, Studio and the Dev place [v2]
 
-- The MVP ships as **one place** (`default.project.json`); set *Max Players = 1* in Game Settings for the prologue
-  server (06 §14). Code still keys state per player.
-- Teleports are in-place moves (`ZoneService.teleportToHub`). Any future `TeleportService` call must branch on
-  `RunService:IsStudio()` and move in place there.
-- DataStores without Studio API access fall back to memory (`Save.StudioMemoryFallback`), decided once at boot.
-  Live servers never fall back (§5.1).
-- AnalyticsService calls are wrapped in `pcall`; in Studio they also `print`.
+- **Prologue place** (`prologue.project.json`, Max Players 1): WorldBuilder + ZoneService prologue script. Doors,
+  portal, lighting and slow motion stay shared world state (one player).
+- **Hub place** (`hub.project.json`, 24): HubBuilder + HubService; Party Board is per hub server; combat is off.
+- **Run place** (`run.project.json`, reserved servers, 4): GlimmerwoodBuilder + ZoneService runs in slot 1; one run
+  per server; "Next Zone" restarts the run in place.
+- **Dev place** (`default.project.json`): **everything in one place** — the prologue at X ≈ 0, Lumen Square at X =
+  400, run slots from X = 1200. Travel is always an in-place move. Up to `Places.Dev.RunSlots` runs at once. Lighting
+  and music are per player (client side) so a hub player and a run player do not fight over `Lighting`.
+- Place ids live in `Config/Places.PlaceIds`; while one is 0, travel to it falls back to the in-place move, so an
+  unpublished build still plays.
+- DataStores without Studio API access fall back to memory (decided once at boot). MemoryStore in Studio: TravelService
+  never writes it (in-place moves pass the handoff directly).
 
 ---
 
 ## 9. Testing and CI
 
-- `luau tests/run.luau` (CI uses the official Luau CLI; locally `luaurun tests/run.luau`) runs
-  `tests/specs/*` against `src/shared/Logic` and `src/shared/Config` with string requires. Logic and Config files
-  must keep **zero requires** and no Roblox globals so this keeps working.
-- `ConfigIntegrity` pins design numbers (XP table, ▲ +40 first drop, ladder levels, ≤ 8-word prompts, boss hit ≤
-  60% Health, codec flags = Protocol). The snapshot test packs the worst case (40 enemies + 12 summons, max flags) and
-  fails above 800 B per chunk.
-- CI (`.github/workflows/ci.yml`): `stylua --check src tests`, `selene src tests`, `rojo build`, a strict type
-  check (`rojo sourcemap` + `luau-lsp analyze` with the Roblox definitions), the Luau tests, and the
-  no-`Debug*`-remote check. Tool versions are pinned in `aftman.toml` (luau-lsp in the workflow env).
-  StyLua must be a build with Luau support (the aftman release is); a Lua-only build exits 0 on directories
-  without formatting anything.
+- `luau tests/run.luau` (CI: the official Luau CLI; locally `luaurun tests/run.luau`) runs `tests/specs/*` against
+  `src/shared/Logic` and `src/shared/Config` with string requires. Logic and Config keep **zero requires**.
+- Specs: v1 (`Shapes2D, AutoAim, Damage, Power, Rng, LootRoll, SnapshotCodec, CombatEventCodec, TokenBucket, Xp,
+  ConfigIntegrity`) + **[v2]** `Sparks, Legendary, PartyScaling, Forge, BadLuck, SummonBudget, RoomPlan, DailyGoals,
+  SaveMigration, ArgCheck, Unlocks, AlphaConfig, Budget`.
+- **[v2] Budget test** (`tests/specs/Budget.luau`, 06 §22): every playable hero × every Legendary (single and stacked)
+  × every Spark combination of the 4 skills → `Sparks.applyPick` → `Legendary.resolveSkill` → `CastPlan.plan`. Fails
+  above `Budgets.MaxProjectilesPerCast` (5), above `MaxSummonsPerPlayer` per cast or per hero (Gizmo included),
+  summon attacks above `SummonAttacksPerSecond`, or a cooldown reset that can fire twice inside
+  `CooldownResetLockout` (10 s). A self-check proves a bad Legendary is caught.
+- `AlphaConfig` pins: Mox/Sparks/ladder levels, word-only Spark cards, Legendary rules, 7 archetypes on rigs,
+  telegraphs ≥ 0.5 s / bosses ≥ 1 s, no boss hit > 60% of the lowest hero Health, phases add one attack each,
+  Glimmerwood layouts (≤ 70 studs, props never block trails/spots/doors), hub station walk ≤ 15 s, Daily/Party
+  numbers, Lumi word counts, music ids.
+- CI (`.github/workflows/ci.yml`): `stylua --check src tests`, `selene src tests`, **`rojo build` of all four
+  projects**, strict type check (`rojo sourcemap default.project.json` + `luau-lsp analyze`), the Luau tests, the
+  no-`Debug*`-remote check.
 
 ---
 
-## 10. File ownership
+## 10. File ownership [v2]
 
 | Owner | Files |
 |---|---|
-| foundation (tech lead) | `default.project.json`, `aftman.toml`, `selene.toml`, `stylua.toml`, `.luaurc`, `.gitignore`, `.github/workflows/ci.yml`, `src/shared/**`, `tests/**`, `docs/tech/ARCHITECTURE.md` |
-| server-data | `DataService`, `InventoryService`, `LootService`, `ProgressionService`, `AnalyticsService` |
-| server-combat | `EntityService`, `AIService`, `CombatService`, `AntiCheatService` |
-| server-world | `WorldBuilder`, `ZoneService`, `HeroRigService`, `src/server/Main.server.luau` |
-| client-core | `InputController`, `CameraController`, `EntityRenderer`, `VFXController`, `AudioController`, `src/client/Main.client.luau` |
-| client-ui | `HUDController`, `BagController`, `TutorialController`, `LootLabelController`, `src/client/UI/**` |
+| foundation (tech lead) | `aftman.toml`, `selene.toml`, `stylua.toml`, `.luaurc`, `.gitignore`, `.github/workflows/ci.yml`, `src/shared/**`, `tests/**`, `docs/tech/ARCHITECTURE.md` |
+| world-hub | `src/server/Services/HubService.luau`, `TravelService.luau`, `HubBuilder.luau`, `default.project.json`, `prologue.project.json`, `hub.project.json`, `run.project.json`, `src/server/Main.server.luau` |
+| world-zone | `src/server/Services/ZoneService.luau`, `WorldBuilder.luau`, `HeroRigService.luau`, `GlimmerwoodBuilder.luau` |
+| server-combat | `src/server/Services/CombatService.luau`, `EntityService.luau`, `AIService.luau`, `AntiCheatService.luau` |
+| server-data | `src/server/Services/DataService.luau`, `InventoryService.luau`, `LootService.luau`, `ProgressionService.luau`, `AnalyticsService.luau` |
+| server-social | `src/server/Services/PartyService.luau`, `DailyService.luau`, `ChatService.luau` |
+| client-core | `src/client/Controllers/InputController.luau`, `CameraController.luau`, `EntityRenderer.luau`, `VFXController.luau`, `AudioController.luau`, `HeroAnimator.luau`, `DoorController.luau`, `src/client/Main.client.luau` |
+| client-ui | `src/client/Controllers/HUDController.luau`, `BagController.luau`, `TutorialController.luau`, `LootLabelController.luau`, `SettingsController.luau`, `SparkController.luau`, `HeroPickerController.luau`, `ForgeController.luau`, `src/client/UI/**` |
+| client-social | `src/client/Controllers/MapController.luau`, `PartyController.luau`, `DailyController.luau`, `HubController.luau`, `MinimapController.luau`, `QuickChatController.luau` |
 
-Builders do not edit `src/shared/**`. If a shared enum, type or Config number is missing, use a local constant in
-your own file and report the gap; the tech lead folds it into the shared files afterwards.
+Builders do not edit `src/shared/**` or `tests/**`. If a shared enum, type or Config number is missing, use a local
+constant in your own file and report the gap; the tech lead folds it into the shared files afterwards. A peer API you
+need that is not listed here: call it defensively (`if Peer.fn then … end`) and report it.

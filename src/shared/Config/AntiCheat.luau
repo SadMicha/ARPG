@@ -24,7 +24,10 @@ local AntiCheat = {
 		kickAt = 500,
 	},
 
-	AfkSeconds = 120, -- movement + skill input only (06 §20.10)
+	-- AFK (04 §7.1, 06 §20.10): only movement and skill input count (not "any input").
+	AfkWarnSeconds = 90, -- "Still there?" (StateEvent AfkWarning)
+	AfkSeconds = 120, -- sent to the hub, keeping all loot
+	AfkMoveStuds = 2, -- moving at least this far since the last check counts as input
 	MaxStringLength = 32,
 }
 

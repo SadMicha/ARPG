@@ -1,10 +1,16 @@
 --!strict
--- The validation gate (ARCHITECTURE §3.2) plus movement checks and soft flags (06 §16.3, §20).
--- This is the ONLY module that listens to client->server remotes. Everything that reaches a
--- handler has passed the rate limit and the type/range/NaN checks, so handlers only check game
--- rules. Responses are soft: flags add to cheatScore and are logged; only absurd scores kick,
--- because kids on bad Wi-Fi must never be punished for lag.
+-- The validation gate (ARCHITECTURE §3.2) plus movement checks, room/station bounds, the AFK rule
+-- and soft flags (06 §16.3, §20). This is the ONLY module that listens to client->server remotes.
+-- Everything that reaches a handler has passed the rate limit and the type/range/NaN checks
+-- (Logic/ArgCheck), so handlers only check game rules. Responses are soft: flags add to
+-- cheatScore and are logged; only absurd scores kick, because kids on bad Wi-Fi must never be
+-- punished for lag.
+--
+-- Room bounds come from the RoomBounds parts every builder tags (prologue, hub, run rooms with
+-- live ids "1:r3"), indexed here as plain boxes; Config boxes are only the fallback while a
+-- builder has not built yet.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -13,21 +19,28 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Types = require(Shared.Types)
 local Protocol = require(Shared.Net.Protocol)
 local Remotes = require(Shared.Net.Remotes)
+local StateEvents = require(Shared.Net.StateEvents)
 local AntiCheat = require(Shared.Config.AntiCheat)
 local Budgets = require(Shared.Config.Budgets)
 local Combat = require(Shared.Config.Combat)
 local Zones = require(Shared.Config.Zones)
+local Hub = require(Shared.Config.Hub)
+local Save = require(Shared.Config.Save)
 local TokenBucket = require(Shared.Logic.TokenBucket)
 local Shapes2D = require(Shared.Logic.Shapes2D)
 local SnapshotCodec = require(Shared.Logic.SnapshotCodec)
+local ArgCheck = require(Shared.Logic.ArgCheck)
 local Trove = require(Shared.Util.Trove)
 
 -- Not in Config yet (reported as contract gaps).
 local TELEPORT_GRACE_SECONDS = 1.5 -- after allowTeleport, positions are trusted this long
 local FLAG_LOG_COOLDOWN = 10 -- seconds between two warn() lines for the same player
 local PERSIST_SCORE_EVERY = 30 -- seconds between cheatScore writes to the profile
-local MAX_ID = 4294967295 -- u32 item ids
+local NEAR_POINT_SLACK = 2 -- studs added to station/NPC ranges (the client prompt fires at the edge)
+local NEAR_POINT_PING_MULT = 1 -- × allowance × RTT/2: a walking hero is a little ahead of the server
 local KICK_MESSAGE = "Something went wrong with your connection. Please rejoin!"
+
+local SE = Protocol.StateEvent
 
 type Bucket = TokenBucket.Bucket
 
@@ -44,8 +57,18 @@ type PlayerState = {
 	scoreAt: number, -- os.clock() of the last decay
 	lastLogAt: number,
 	lastPersistAt: number,
+	-- AFK (04 §7.1): only movement and skill input count.
+	lastInputAt: number,
+	afkX: number, -- position the AFK movement threshold is measured from
+	afkZ: number,
+	afkHasAnchor: boolean,
+	afkWarned: boolean,
+	afkFired: boolean,
 	trove: Trove.Trove,
 }
+
+-- A RoomBounds part as a plain axis-aligned box (builders never rotate them).
+type Box = { roomId: string, cx: number, cz: number, hx: number, hz: number }
 
 local AntiCheatService = {}
 
@@ -56,6 +79,18 @@ local skillHandler: ((Player, number, number, number) -> ())? = nil
 local dodgeHandler: ((Player, number, number) -> ())? = nil
 local intentHandlers: { [number]: (Player, any) -> () } = {}
 local requestHandlers: { [number]: (Player, any) -> Types.RequestResult } = {}
+local afkListeners: { (Player) -> () } = {}
+
+local boxesByPart: { [BasePart]: Box } = {}
+local boxesByRoom: { [string]: { Box } } = {}
+local boxCount = 0
+
+local LIMITS: ArgCheck.Limits = {
+	maxString = AntiCheat.MaxStringLength,
+	maxId = Save.MaxItemId,
+	maxCoord = SnapshotCodec.MAX_COORD,
+	settingKeys = Protocol.SettingKeys :: any,
+}
 
 -- Every valid enum value, for O(1) checks.
 local knownIntent: { [number]: boolean } = {}
@@ -86,26 +121,22 @@ local function rootOf(player: Player): BasePart?
 	return nil
 end
 
-local function isInteger(n: any, lo: number, hi: number): boolean
-	return Shapes2D.isFiniteNumber(n) and n % 1 == 0 and n >= lo and n <= hi
-end
-
-local function isShortString(s: any): boolean
-	return type(s) == "string" and #s <= AntiCheat.MaxStringLength
-end
-
 local function isFiniteVector2(v: any): boolean
 	return typeof(v) == "Vector2" and Shapes2D.isFiniteNumber(v.X) and Shapes2D.isFiniteNumber(v.Y)
 end
 
--- Bounds boxes are { cx, cz, sizeX, sizeZ }.
-local function inBox(box: { number }, x: number, z: number): boolean
+-- Config boxes are { cx, cz, sizeX, sizeZ }.
+local function inConfigBox(box: { number }, x: number, z: number): boolean
 	return Shapes2D.pointInBox(x, z, box[1], box[2], box[3] / 2, box[4] / 2)
 end
 
-local function boundsFor(roomId: string): { number }?
-	if roomId == Zones.HubStub.id then
-		return Zones.HubStub.bounds
+local function inBox(b: Box, x: number, z: number): boolean
+	return Shapes2D.pointInBox(x, z, b.cx, b.cz, b.hx, b.hz)
+end
+
+local function configBoundsFor(roomId: string): { number }?
+	if roomId == Hub.id then
+		return Hub.bounds
 	end
 	if roomId == Zones.ArenaReplay.id then
 		roomId = Zones.ArenaReplay.room
@@ -114,22 +145,99 @@ local function boundsFor(roomId: string): { number }?
 	return if room then room.bounds else nil
 end
 
+local function currentRoom(player: Player): string?
+	local Zone = registry.Services.ZoneService
+	if Zone == nil or Zone.getPlayerRoom == nil then
+		return nil
+	end
+	local ok, roomId = pcall(Zone.getPlayerRoom, player)
+	return if ok and type(roomId) == "string" then roomId else nil
+end
+
 -- Movement uses the union of all rooms: room-change detection in ZoneService can lag a frame
--- behind the character, and the bounds overlap at every doorway, so the union never false-flags.
+-- behind the character, and the bounds overlap at every doorway and corridor, so the union
+-- never false-flags. Before any RoomBounds part exists, the Config boxes stand in.
 local function inAnyBounds(x: number, z: number): boolean
-	if inBox(Zones.HubStub.bounds, x, z) then
+	if boxCount > 0 then
+		for _, list in boxesByRoom do
+			for _, b in list do
+				if inBox(b, x, z) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+	if inConfigBox(Hub.bounds, x, z) then
 		return true
 	end
 	for _, room in Zones.Prologue.Rooms :: any do
-		if inBox(room.bounds, x, z) then
+		if inConfigBox(room.bounds, x, z) then
 			return true
 		end
 	end
 	return false
 end
 
-local function getState(player: Player): PlayerState?
-	return states[player]
+-- A run room id is "<slot>:<planId>" (Config/Glimmerwood.Run.liveRoomIdFormat).
+local function isRunRoom(roomId: string?): boolean
+	return roomId ~= nil and string.find(roomId, "^%d+:") ~= nil
+end
+
+local function inRun(player: Player): boolean
+	local Zone = registry.Services.ZoneService
+	if Zone and Zone.getRun then
+		local ok, run = pcall(Zone.getRun, player)
+		if ok then
+			return run ~= nil
+		end
+	end
+	return isRunRoom(currentRoom(player))
+end
+
+---------------------------------------------------------------------------------------------
+-- RoomBounds index
+
+local function indexPart(inst: Instance)
+	if not inst:IsA("BasePart") or boxesByPart[inst] then
+		return
+	end
+	local roomId = inst:GetAttribute(Protocol.Attr.RoomId)
+	if type(roomId) ~= "string" then
+		return
+	end
+	local pos, size = inst.Position, inst.Size
+	local box: Box = { roomId = roomId, cx = pos.X, cz = pos.Z, hx = size.X / 2, hz = size.Z / 2 }
+	boxesByPart[inst] = box
+	local list = boxesByRoom[roomId]
+	if list == nil then
+		list = {}
+		boxesByRoom[roomId] = list
+	end
+	table.insert(list, box)
+	boxCount += 1
+end
+
+local function unindexPart(inst: Instance)
+	if not inst:IsA("BasePart") then
+		return
+	end
+	local box = boxesByPart[inst]
+	if box == nil then
+		return
+	end
+	boxesByPart[inst] = nil
+	boxCount -= 1
+	local list = boxesByRoom[box.roomId]
+	if list then
+		local i = table.find(list, box)
+		if i then
+			table.remove(list, i)
+		end
+		if #list == 0 then
+			boxesByRoom[box.roomId] = nil
+		end
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -163,7 +271,7 @@ local function persistScore(player: Player, st: PlayerState, now: number, force:
 end
 
 local function addScore(player: Player, reason: string, amount: number)
-	local st = getState(player)
+	local st = states[player]
 	if st == nil then
 		return
 	end
@@ -193,7 +301,7 @@ end
 -- Rate limit
 
 local function takeToken(player: Player, remoteName: string): boolean
-	local st = getState(player)
+	local st = states[player]
 	if st == nil then
 		return false
 	end
@@ -206,50 +314,45 @@ local function takeToken(player: Player, remoteName: string): boolean
 end
 
 ---------------------------------------------------------------------------------------------
--- Argument validation
+-- AFK (04 §7.1, 06 §20.10)
 
-local function validIntentArg(action: number, arg: any): boolean
-	local kind = Protocol.IntentArg[action]
-	if kind == "id" then
-		return isInteger(arg, 1, MAX_ID)
-	elseif kind == "string" then
-		return isShortString(arg)
-	elseif kind == "setting" then
-		if type(arg) ~= "table" then
-			return false
-		end
-		local key = arg.key
-		if not isShortString(key) then
-			return false
-		end
-		local expected = (Protocol.SettingKeys :: any)[key]
-		if expected == nil then
-			return false
-		end
-		local value = arg.value
-		if expected == "number" then
-			return Shapes2D.isFiniteNumber(value)
-		elseif expected == "string" then
-			return isShortString(value)
-		elseif expected == "boolean" then
-			return type(value) == "boolean"
-		end
-		return false
-	elseif kind == "spark" then
-		return type(arg) == "table" and isShortString(arg.slot) and (arg.pick == "A" or arg.pick == "B")
+local function clearAfk(player: Player, st: PlayerState, now: number)
+	st.lastInputAt = now
+	st.afkFired = false
+	if st.afkWarned then
+		st.afkWarned = false
+		StateEvents.send(player, SE.AfkWarning, { secondsLeft = 0 })
 	end
-	return false
 end
 
--- Settings and sparks are rebuilt as fresh plain tables so handlers never see extra keys.
-local function cleanIntentArg(action: number, arg: any): any
-	local kind = Protocol.IntentArg[action]
-	if kind == "setting" then
-		return { key = arg.key, value = arg.value }
-	elseif kind == "spark" then
-		return { slot = arg.slot, pick = arg.pick }
+local function checkAfk(player: Player, st: PlayerState, now: number, x: number?, z: number?)
+	if not inRun(player) then
+		-- The clock only runs inside a run; hub and prologue idling is fine.
+		st.afkHasAnchor = false
+		clearAfk(player, st, now)
+		return
 	end
-	return arg
+	if x and z then
+		if not st.afkHasAnchor then
+			st.afkX, st.afkZ, st.afkHasAnchor = x, z, true
+		elseif Shapes2D.distSq(st.afkX, st.afkZ, x, z) >= AntiCheat.AfkMoveStuds * AntiCheat.AfkMoveStuds then
+			st.afkX, st.afkZ = x, z
+			clearAfk(player, st, now)
+			return
+		end
+	end
+	local idle = now - st.lastInputAt
+	if idle >= AntiCheat.AfkSeconds then
+		if not st.afkFired then
+			st.afkFired = true
+			for _, fn in table.clone(afkListeners) do
+				task.spawn(fn, player)
+			end
+		end
+	elseif idle >= AntiCheat.AfkWarnSeconds and not st.afkWarned then
+		st.afkWarned = true
+		StateEvents.send(player, SE.AfkWarning, { secondsLeft = math.ceil(AntiCheat.AfkSeconds - idle) })
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -259,7 +362,7 @@ local function onUseSkill(player: Player, slot: any, aim: any)
 	if not takeToken(player, "UseSkill") then
 		return
 	end
-	if not isInteger(slot, 1, #Protocol.SlotKey) or not isFiniteVector2(aim) then
+	if not ArgCheck.isInteger(slot, 1, #Protocol.SlotKey) or not isFiniteVector2(aim) then
 		addScore(player, "badArgs:UseSkill", AntiCheat.Score.badArgs)
 		return
 	end
@@ -282,8 +385,13 @@ local function onDodge(player: Player, dir: any)
 		addScore(player, "badArgs:Dodge", AntiCheat.Score.badArgs)
 		return
 	end
+	local dx, dz = (dir :: Vector2).X, (dir :: Vector2).Y
+	if math.abs(dx) > SnapshotCodec.MAX_COORD or math.abs(dz) > SnapshotCodec.MAX_COORD then
+		addScore(player, "badArgs:Dodge", AntiCheat.Score.badArgs)
+		return
+	end
 	-- normalize returns (0, 0) for a zero vector, which means "use the hero's facing".
-	local x, z = Shapes2D.normalize((dir :: Vector2).X, (dir :: Vector2).Y)
+	local x, z = Shapes2D.normalize(dx, dz)
 	local fn = dodgeHandler
 	if fn then
 		fn(player, x, z)
@@ -294,13 +402,22 @@ local function onIntent(player: Player, action: any, arg: any)
 	if not takeToken(player, "Intent") then
 		return
 	end
-	if not isInteger(action, 1, 255) or not knownIntent[action] or not validIntentArg(action, arg) then
+	if not ArgCheck.isInteger(action, 1, 255) or not knownIntent[action] then
+		addScore(player, "badArgs:Intent", AntiCheat.Score.badArgs)
+		return
+	end
+	local ok, clean = ArgCheck.check(Protocol.IntentArg[action], arg, LIMITS)
+	if not ok then
 		addScore(player, "badArgs:Intent", AntiCheat.Score.badArgs)
 		return
 	end
 	local fn = intentHandlers[action]
 	if fn then
-		fn(player, cleanIntentArg(action, arg))
+		-- A handler error must not kill the remote connection for everyone.
+		local okCall, err = pcall(fn, player, clean)
+		if not okCall then
+			warn("[AntiCheat] Intent handler", action, "failed:", err)
+		end
 	end
 end
 
@@ -308,12 +425,12 @@ local function onRequest(player: Player, kind: any, arg: any): Types.RequestResu
 	if not takeToken(player, "Request") then
 		return { ok = false, err = "rateLimited" }
 	end
-	if not isInteger(kind, 1, 255) or not knownRequest[kind] then
+	if not ArgCheck.isInteger(kind, 1, 255) or not knownRequest[kind] then
 		addScore(player, "badArgs:Request", AntiCheat.Score.badArgs)
 		return { ok = false, err = "badArgs" }
 	end
-	-- Request args are nil or a short string in the MVP (StartZone zone id).
-	if arg ~= nil and not isShortString(arg) then
+	local okArg, clean = ArgCheck.check(Protocol.RequestArg[kind], arg, LIMITS)
+	if not okArg then
 		addScore(player, "badArgs:Request", AntiCheat.Score.badArgs)
 		return { ok = false, err = "badArgs" }
 	end
@@ -322,7 +439,7 @@ local function onRequest(player: Player, kind: any, arg: any): Types.RequestResu
 		return { ok = false, err = "unavailable" }
 	end
 	-- A handler error must not surface as a client-side error; answer politely instead.
-	local ok, result = pcall(fn, player, arg)
+	local ok, result = pcall(fn, player, clean)
 	if not ok then
 		warn("[AntiCheat] Request handler", kind, "failed:", result)
 		return { ok = false, err = "unavailable" }
@@ -370,6 +487,7 @@ local function checkPlayer(player: Player, st: PlayerState, now: number)
 	local root = rootOf(player)
 	if root == nil then
 		st.lastGood = nil
+		checkAfk(player, st, now, nil, nil)
 		return
 	end
 	local cf = root.CFrame
@@ -379,7 +497,16 @@ local function checkPlayer(player: Player, st: PlayerState, now: number)
 	st.lastCheckAt = now
 
 	if good == nil or now < st.teleportUntil then
-		st.lastGood = cf
+		-- Skip only the speed check here: a respawn or teleport window must not let an out-of-bounds
+		-- or high-up spot become the anchor later snap-backs return to.
+		if inAnyBounds(pos.X, pos.Z) and pos.Y <= AntiCheat.MaxRootHeight then
+			st.lastGood = cf
+		else
+			st.lastGood = nil
+		end
+		-- A teleport (travel, respawn) is not the player moving: re-anchor the AFK check.
+		st.afkHasAnchor = false
+		checkAfk(player, st, now, nil, nil)
 		return
 	end
 
@@ -404,6 +531,7 @@ local function checkPlayer(player: Player, st: PlayerState, now: number)
 		return
 	end
 	st.lastGood = cf
+	checkAfk(player, st, now, pos.X, pos.Z)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -429,6 +557,12 @@ local function onPlayerAdded(player: Player)
 		scoreAt = now,
 		lastLogAt = -math.huge,
 		lastPersistAt = -math.huge,
+		lastInputAt = now,
+		afkX = 0,
+		afkZ = 0,
+		afkHasAnchor = false,
+		afkWarned = false,
+		afkFired = false,
 		trove = Trove.new(),
 	}
 	states[player] = st
@@ -464,6 +598,13 @@ function AntiCheatService.Start()
 	remotes.Dodge.OnServerEvent:Connect(onDodge)
 	remotes.Intent.OnServerEvent:Connect(onIntent)
 	remotes.Request.OnServerInvoke = onRequest
+
+	local tag = Protocol.Tag.RoomBounds
+	CollectionService:GetInstanceAddedSignal(tag):Connect(indexPart)
+	CollectionService:GetInstanceRemovedSignal(tag):Connect(unindexPart)
+	for _, inst in CollectionService:GetTagged(tag) do
+		indexPart(inst)
+	end
 
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
@@ -510,23 +651,74 @@ function AntiCheatService.onRequest(kind: number, fn: (Player, any) -> Types.Req
 	requestHandlers[kind] = fn
 end
 
--- Inside the RoomBounds of the player's current room (ZoneService), for positional checks
--- such as pickups and fountains. Without ZoneService, any room counts.
+-- Inside the RoomBounds of the player's current room (ZoneService live ids), for positional
+-- checks such as pickups, fountains, pings and revive rings. Without ZoneService, any room counts.
 function AntiCheatService.inRoomBounds(player: Player, x: number, z: number): boolean
 	if not (Shapes2D.isFiniteNumber(x) and Shapes2D.isFiniteNumber(z)) then
 		return false
 	end
-	local Zone = registry.Services.ZoneService
-	local roomId = if Zone and Zone.getPlayerRoom then Zone.getPlayerRoom(player) else nil
-	local box = if type(roomId) == "string" then boundsFor(roomId) else nil
-	if box == nil then
+	local roomId = currentRoom(player)
+	if roomId == nil then
 		return inAnyBounds(x, z)
 	end
-	return inBox(box, x, z)
+	local list = boxesByRoom[roomId]
+	if list then
+		for _, b in list do
+			if inBox(b, x, z) then
+				return true
+			end
+		end
+		return false
+	end
+	local box = configBoundsFor(roomId)
+	if box == nil then
+		-- An unknown room (builder not done yet) must not block play: fall back to the union.
+		return inAnyBounds(x, z)
+	end
+	return inConfigBox(box, x, z)
+end
+
+-- Station/NPC distance check (06 §20.2-3): the server's view of the hero's root within `range`
+-- of (x, z), with a small slack for the prompt edge and the hero's lead over the server.
+function AntiCheatService.nearPoint(player: Player, x: number, z: number, range: number): boolean
+	if not (Shapes2D.isFiniteNumber(x) and Shapes2D.isFiniteNumber(z) and Shapes2D.isFiniteNumber(range)) then
+		return false
+	end
+	local root = rootOf(player)
+	if root == nil then
+		return false
+	end
+	local st = states[player]
+	local lead = 0
+	if st then
+		lead = st.allowance * math.min(player:GetNetworkPing(), Combat.Lag.maxRewind) * NEAR_POINT_PING_MULT
+	end
+	local reach = math.max(0, range) + NEAR_POINT_SLACK + lead
+	local p = root.Position
+	return Shapes2D.distSq(p.X, p.Z, x, z) <= reach * reach
+end
+
+-- Skill input resets the AFK timer (movement is measured here).
+function AntiCheatService.noteInput(player: Player)
+	local st = states[player]
+	if st then
+		clearAfk(player, st, os.clock())
+	end
+end
+
+-- Fires once per AFK stretch (AfkSeconds without movement/skill input, in a run only).
+function AntiCheatService.onAfk(fn: (Player) -> ()): () -> ()
+	table.insert(afkListeners, fn)
+	return function()
+		local i = table.find(afkListeners, fn)
+		if i then
+			table.remove(afkListeners, i)
+		end
+	end
 end
 
 function AntiCheatService.grantBurst(player: Player, studs: number)
-	local st = getState(player)
+	local st = states[player]
 	if st == nil or not Shapes2D.isFiniteNumber(studs) or studs <= 0 then
 		return
 	end
@@ -534,7 +726,7 @@ function AntiCheatService.grantBurst(player: Player, studs: number)
 end
 
 function AntiCheatService.setMoveAllowance(player: Player, studsPerSecond: number)
-	local st = getState(player)
+	local st = states[player]
 	if st == nil or not Shapes2D.isFiniteNumber(studsPerSecond) then
 		return
 	end
@@ -542,12 +734,13 @@ function AntiCheatService.setMoveAllowance(player: Player, studsPerSecond: numbe
 end
 
 function AntiCheatService.allowTeleport(player: Player)
-	local st = getState(player)
+	local st = states[player]
 	if st == nil then
 		return
 	end
 	st.teleportUntil = os.clock() + TELEPORT_GRACE_SECONDS
 	st.lastGood = nil
+	st.afkHasAnchor = false
 end
 
 function AntiCheatService.flag(player: Player, reason: string, score: number)
@@ -557,9 +750,9 @@ function AntiCheatService.flag(player: Player, reason: string, score: number)
 	addScore(player, reason, score)
 end
 
--- Extra (not in the contract): current decayed score, for QA in Studio.
+-- Current decayed score, for QA in Studio.
 function AntiCheatService.getScore(player: Player): number
-	local st = getState(player)
+	local st = states[player]
 	if st == nil then
 		return 0
 	end

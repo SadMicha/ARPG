@@ -7,12 +7,13 @@ local Progression = {
 	XpCurve = { coef = 60, exponent = 2.2, add = 100 },
 	MaxLevel = 25, -- launch cap
 	MvpMaxLevel = 6, -- the MVP content ends at L6 (prologue boss)
+	AlphaMaxLevel = 16, -- Alpha content: Glimmerwood (biome cap 16); XP still works up to MaxLevel
 	PowerPerLevel = 10, -- Hero Power = 10 × level + item Power
 
 	-- Expected XP to reach each level (02 §4.2 table), used by tests to pin the curve.
 	ExpectedXpForLevel = { [2] = 160, [4] = 770, [6] = 2170, [8] = 4440, [10] = 7640, [25] = 65360 },
 
-	-- XP modifiers (02 §4.2); party is post-MVP.
+	-- XP modifiers (02 §4.2), shown as icons on the XP bar: party (two heads) and catch-up (×2).
 	PartyXpPerMember = 0.1,
 	PartyXpMax = 0.3,
 	PartyXpRadius = 60,
@@ -34,19 +35,44 @@ local Progression = {
 		{
 			level = 6,
 			system = { "super", "hub", "map" },
-			quiet = { "heroStation", "stash" },
+			quiet = { "heroStation", "stash", "secondHero" },
 			toast = "Your Super is ready!",
 		},
-		{ level = 7, system = { "party" }, quiet = {}, toast = "Play with friends here!" },
-		{ level = 8, system = { "sparks" }, quiet = {}, toast = "Pick one upgrade!" },
-		{ level = 9, system = { "forge" }, quiet = { "sellJunk" }, toast = "Forge unlocked! Make gear stronger." },
+		{
+			level = 7,
+			system = { "party" },
+			quiet = { "playWithFriends", "partyTile" },
+			toast = "Play with friends here!",
+		},
+		{ level = 8, system = { "sparks" }, quiet = { "spark:attack" }, toast = "Pick one upgrade!" },
+		{
+			level = 9,
+			system = { "forge" },
+			quiet = { "sellJunk", "sell" },
+			toast = "Forge unlocked! Make gear stronger.",
+		},
 		{ level = 10, system = { "dailyGoals" }, quiet = {}, toast = "Daily Goals unlocked!" },
 		{ level = 11, system = { "welcomeGifts" }, quiet = {}, toast = "A gift for you!" },
 		{ level = 12, system = { "seasonBar" }, quiet = {} },
-		{ level = 15, system = { "shop" }, quiet = {}, toast = "Shop unlocked!" },
-		{ level = 16, system = {}, quiet = { "specialSpark" }, toast = "Make your Special stronger!" },
+		-- L13+ Spark cards reuse the L8 card: not new systems (05 §3).
+		{ level = 13, system = {}, quiet = { "spark:skill1" } },
+		{ level = 15, system = { "shop" }, quiet = { "shopTile" }, toast = "Shop unlocked!" },
+		{
+			level = 16,
+			system = {},
+			quiet = { "specialSpark", "spark:special" },
+			toast = "Make your Special stronger!",
+		},
+		{ level = 19, system = {}, quiet = { "spark:skill2" } },
 		{ level = 20, system = {}, quiet = { "stashTab3" } },
+		{ level = 22, system = {}, quiet = { "spark:super" } },
 	},
+
+	-- Ladder systems that exist only as a reserved slot right now: no toast, no glow (ProgressionService
+	-- still records the level). Welcome Gifts arrive in Beta, the Season bar with Season 1.
+	NotYetLive = { welcomeGifts = true, seasonBar = true },
+	-- Unlocked but still a dim placeholder at Alpha (Hub.Stations.shop.placeholder).
+	Placeholder = { shop = true },
 
 	-- Auto-sell notice text (shown once at L5).
 	AutoSellNotice = "Weak items turn into Gold by themselves.",

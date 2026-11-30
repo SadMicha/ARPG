@@ -43,14 +43,25 @@ local Combat = {
 	},
 	LowHealth = 0.3, -- screen-edge pulse below this
 
+	-- Line impacts (Triple Drop anvils): × impact radius between impacts. Server hits and client
+	-- VFX both read this, so they can never drift apart.
+	LineImpactSpacing = 2,
+
 	-- Death and respawn (01 §9, 05 §2.3)
 	Respawn = {
 		delay = 3, -- solo: countdown, then the room entrance
 		prologueDelay = 0, -- prologue: instant, at the room entrance, full Health
-		coopRingSeconds = 15, -- post-MVP (party)
+		-- Co-op revive ring (01 §9): no button, no remote; CombatService checks ally positions.
+		coopRingSeconds = 15,
 		reviveStandSeconds = 2,
 		reviveHealth = 0.4,
+		reviveRadius = 4, -- an ally within this many studs of the downed hero counts as "in the ring"
+		reviveCheckSeconds = 0.25,
+		wipeRespawnDelay = 3, -- whole party down: everyone respawns at the room entrance
 		invulnerableSeconds = 1.5, -- grace after a respawn
+		-- A Humanoid death counts as a void fall (respawn at the door, no ring) only within this many
+		-- studs above Workspace.FallenPartsDestroyHeight; any other is a normal death (Reset button).
+		fallMarginY = 60,
 	},
 
 	-- Auto-aim (01 §4)
@@ -87,6 +98,10 @@ local Combat = {
 
 	-- Combat state for regen and music
 	InCombatWindow = 4,
+
+	-- Second hero / low-level party members are raised to the zone's base level for Health and skill
+	-- damage during a run, but earn XP and loot at their own level (04 §3.4).
+	RaiseToZoneBase = true,
 }
 
 return Combat

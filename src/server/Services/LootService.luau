@@ -1,10 +1,16 @@
 --!strict
--- Per-player instanced loot (03 §5, 06 §20.7/§20.11, docs/tech/ARCHITECTURE.md §5.3).
+-- Per-player instanced loot (03 §4-§5, 04 §3.4/§7.2, 06 §20.7/§20.11, docs/tech/ARCHITECTURE.md §5.3).
 -- Every player rolls their own drops on the server; the client only ever sees labels.
 -- Ground loot lives in a per-player table, so nobody can pick up (or even see) someone else's.
+-- In a party every player in the dead enemy's room rolls their own loot at their own level.
 -- Scripted prologue drops are flagged in the profile the moment they drop, so rejoining can
 -- never re-roll them; if the player leaves before grabbing one, it is put in their Bag instead
 -- of being lost (the tutorial depends on it).
+--
+-- [v2] Legendaries (Config/Legendaries): any rolled rarity 4 gets a power that fits the active
+-- hero; boss kills in a run roll the 10% chance with bad-luck protection (Logic/BadLuck), and the
+-- first Old Thornhorn kill guarantees the first one. Every Legendary is "the Legendary moment":
+-- LegendaryFound to the finder and their party, the meter empties, the save is marked soon.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,12 +22,16 @@ local StateEvents = require(Shared.Net.StateEvents)
 local Items = require(Shared.Config.Items)
 local Loot = require(Shared.Config.Loot)
 local Enemies = require(Shared.Config.Enemies)
+local Legendaries = require(Shared.Config.Legendaries)
+local Glimmerwood = require(Shared.Config.Glimmerwood)
 local LootRoll = require(Shared.Logic.LootRoll)
+local Legendary = require(Shared.Logic.Legendary)
+local BadLuck = require(Shared.Logic.BadLuck)
 local Rng = require(Shared.Logic.Rng)
 local Shapes2D = require(Shared.Logic.Shapes2D)
 
 type Item = Types.Item
-type Rolled = { b: number, r: number, il: number, s: { { number } } }
+type Rolled = { b: number, r: number, il: number, s: { { number } }, lp: number? }
 type PickedFn = (Player, Item) -> ()
 
 type Ground = {
@@ -39,7 +49,15 @@ type PlayerLoot = {
 	ground: { [number]: Ground },
 	count: number,
 	locks: { [number]: boolean }, -- pickup lock: an item id is granted at most once
+	lastBossKey: string?, -- Config/Enemies key of the last boss/mini-boss that died in this run
+	firstClears: { [string]: boolean }, -- zones whose first-clear bonus was given this session
 }
+
+local SE = Protocol.StateEvent
+local LEGENDARY = Protocol.Rarity.Legendary
+local RARE = Protocol.Rarity.Rare
+-- Logic/Legendary takes a structural subset; Luau needs identical element types, hence the cast.
+local LEGENDARY_LIST: any = Legendaries.List
 
 local LootService = {}
 local registry: Types.Registry
@@ -71,6 +89,13 @@ local function getProfile(player: Player): Types.Profile?
 	return if Data then Data.getProfile(player) else nil
 end
 
+local function markDirty(player: Player, reason: string)
+	local Data = services().DataService
+	if Data then
+		Data.markDirty(player, reason)
+	end
+end
+
 local function getState(player: Player): PlayerLoot?
 	local state = states[player]
 	if state == nil and getProfile(player) ~= nil then
@@ -79,6 +104,8 @@ local function getState(player: Player): PlayerLoot?
 			ground = {},
 			count = 0,
 			locks = {},
+			lastBossKey = nil,
+			firstClears = {},
 		}
 		states[player] = state
 	end
@@ -110,10 +137,22 @@ local function playerRoom(player: Player): string
 	return if Zone then Zone.getPlayerRoom(player) else "start"
 end
 
-local function zoneLevel(player: Player): number
+local function isPrologue(player: Player): boolean
+	local Zone = services().ZoneService
+	return Zone ~= nil and Zone.isPrologue(player) == true
+end
+
+local function inRun(player: Player): boolean
+	local Zone = services().ZoneService
+	return Zone ~= nil and Zone.getRun ~= nil and Zone.getRun(player) ~= nil
+end
+
+-- Kill loot uses the hero's own level clamped to the zone (04 §3.4).
+local function lootLevel(player: Player): number
 	local Zone = services().ZoneService
 	if Zone then
-		return math.max(1, Zone.getZoneLevel(player))
+		local level = if Zone.getLootLevel then Zone.getLootLevel(player) else Zone.getZoneLevel(player)
+		return math.max(1, level)
 	end
 	local Data = services().DataService
 	local hero = Data and Data.getActiveHero(player)
@@ -149,11 +188,136 @@ local function firePicked(player: Player, item: Item)
 	end
 end
 
+local function dailyReport(player: Player, key: string)
+	local Daily = services().DailyService
+	if Daily and Daily.report then
+		Daily.report(player, key, 1)
+	end
+end
+
+-- Finder + their party + their run (a run can hold players whose party changed mid-run).
+local function legendaryAudience(player: Player): { Player }
+	local out: { Player } = { player }
+	local function addAll(list: any)
+		if type(list) ~= "table" then
+			return
+		end
+		for _, p in list do
+			if typeof(p) == "Instance" and p:IsA("Player") and not table.find(out, p) then
+				table.insert(out, p)
+			end
+		end
+	end
+	local Party = services().PartyService
+	if Party and Party.getMembers then
+		addAll(Party.getMembers(player))
+	end
+	local Zone = services().ZoneService
+	if Zone and Zone.getRunPlayers then
+		addAll(Zone.getRunPlayers(player))
+	end
+	return out
+end
+
+local function sendBadLuck(player: Player, profile: Types.Profile)
+	StateEvents.send(player, SE.BadLuck, { meter = profile.world.badLuckMeter, pityAt = Loot.BadLuckPityAt })
+end
+
+-- The Legendary moment (03 §5): counted when it drops (the beam, banner and party line play
+-- then), empties the bad-luck meter, teaches "it has a special power" once.
+local function onLegendaryFound(player: Player, item: Item)
+	local profile = getProfile(player)
+	local lp = item.lp
+	local def = if lp then Legendaries.List[lp] else nil
+	if profile == nil or def == nil then
+		return
+	end
+	local world = profile.world
+	world.legendariesFound += 1
+	world.badLuckMeter = BadLuck.onLegendaryFound(world.badLuckMeter)
+	markDirty(player, "legendary")
+
+	local payload = {
+		itemId = item.id,
+		legendaryId = def.id,
+		name = def.name,
+		userId = player.UserId,
+		playerName = player.DisplayName,
+	}
+	for _, p in legendaryAudience(player) do
+		StateEvents.send(p, SE.LegendaryFound, payload)
+	end
+	sendBadLuck(player, profile)
+
+	if not profile.tutorial.legendaryTaught then
+		profile.tutorial.legendaryTaught = true
+		StateEvents.send(player, SE.TutorialFlag, { key = "legendaryTaught", value = true })
+		StateEvents.send(
+			player,
+			SE.Toast,
+			{ key = "legendaryFirst", text = Legendaries.FirstToast, icon = "Legendary" }
+		)
+	end
+
+	local Analytics = services().AnalyticsService
+	if Analytics then
+		Analytics.event(player, "legendary:" .. def.id)
+		if Analytics.milestone then
+			Analytics.milestone(player, "firstLegendary")
+		end
+	end
+end
+
+-- A Legendary roll: the power first (it decides the slot), then a normal item of that slot at
+-- r = 4. `slot` forces the slot (weakest-slot drops); nil = any power whose slot is unlocked.
+-- Returns nil when no power fits (the caller falls back to Rare).
+local function rollLegendaryGear(player: Player, state: PlayerLoot, itemLevel: number, slot: string?): Rolled?
+	local profile = getProfile(player)
+	if profile == nil then
+		return nil
+	end
+	local rng = state.rng
+	local heroId = profile.activeHero
+	local unlocked = unlockedSlots(player)
+	local lp = Legendary.pickDrop(rng, heroId, slot, LEGENDARY_LIST)
+	if lp ~= 0 and not unlocked[Legendaries.List[lp].slot] then
+		lp = 0
+	end
+	if lp == 0 and slot == nil then
+		-- The pick landed on a slot this hero cannot wear yet: retry limited to a rolled slot.
+		local rolledSlot = LootRoll.rollSlot(rng, Items.Slots, unlocked)
+		lp = if rolledSlot then Legendary.pickDrop(rng, heroId, rolledSlot, LEGENDARY_LIST) else 0
+	end
+	if lp == 0 then
+		return nil
+	end
+	local legSlot = Legendaries.List[lp].slot
+	local weaponType = if legSlot == "Weapon" then (Items.WeaponTypeByHero :: any)[heroId] else nil
+	local base = LootRoll.pickBase(rng, Items :: any, legSlot, weaponType)
+	if base == 0 then
+		return nil
+	end
+	local rolled = LootRoll.rollItem(rng, Items :: any, base, LEGENDARY, math.max(1, math.floor(itemLevel)))
+	return { b = rolled.b, r = rolled.r, il = rolled.il, s = rolled.s, lp = lp }
+end
+
 -- One gear roll for this player: smart slot (unlocked only) and weapon type (active hero).
 local function rollGear(player: Player, state: PlayerLoot, rarity: number, itemLevel: number, slot: string?): Rolled?
 	local profile = getProfile(player)
 	if profile == nil then
 		return nil
+	end
+	local r = rarity
+	if r >= LEGENDARY then
+		-- The prologue promises a Rare, not a Legendary (03 §4.2): the first one is Thornhorn's.
+		local allowed = Loot.LegendariesEnabled and Loot.LegendaryFromAnySource and not isPrologue(player)
+		if allowed then
+			local legendary = rollLegendaryGear(player, state, itemLevel, slot)
+			if legendary then
+				return legendary
+			end
+		end
+		r = RARE
 	end
 	local rng = state.rng
 	local pickedSlot = slot or LootRoll.rollSlot(rng, Items.Slots, unlockedSlots(player))
@@ -165,14 +329,11 @@ local function rollGear(player: Player, state: PlayerLoot, rarity: number, itemL
 	if base == 0 then
 		return nil
 	end
-	local r = rarity
-	if r >= Protocol.Rarity.Legendary and not Loot.LegendariesEnabled then
-		r = Protocol.Rarity.Rare
-	end
-	return LootRoll.rollItem(rng, Items :: any, base, r, math.max(1, math.floor(itemLevel)))
+	local rolled = LootRoll.rollItem(rng, Items :: any, base, r, math.max(1, math.floor(itemLevel)))
+	return { b = rolled.b, r = rolled.r, il = rolled.il, s = rolled.s, lp = nil }
 end
 
--- Expires the oldest non-scripted drop when the server-side cap is hit.
+-- Expires the oldest non-scripted, non-Legendary drop when the server-side cap is hit.
 local function enforceCap(player: Player, state: PlayerLoot)
 	if state.count < Loot.MaxGroundPerPlayer then
 		return
@@ -180,13 +341,13 @@ local function enforceCap(player: Player, state: PlayerLoot)
 	local oldestId: number? = nil
 	local oldestAt = math.huge
 	for id, g in state.ground do
-		if g.scripted == nil and g.expiresAt < oldestAt then
+		if g.scripted == nil and g.item.r < LEGENDARY and g.expiresAt < oldestAt then
 			oldestId, oldestAt = id, g.expiresAt
 		end
 	end
 	if oldestId then
 		untrack(state, oldestId)
-		sendRemoved(player, Protocol.StateEvent.LootExpired, oldestId)
+		sendRemoved(player, SE.LootExpired, oldestId)
 	end
 end
 
@@ -218,7 +379,7 @@ local function track(
 	if Inventory then
 		isUp, delta = Inventory.isUpgrade(player, item)
 	end
-	StateEvents.send(player, Protocol.StateEvent.LootDropped, {
+	StateEvents.send(player, SE.LootDropped, {
 		itemId = item.id,
 		item = item,
 		x = x,
@@ -237,7 +398,9 @@ local function makeItem(player: Player, rolled: Rolled): Item?
 	if id == 0 then
 		return nil
 	end
-	return { id = id, b = rolled.b, r = rolled.r, il = rolled.il, s = rolled.s }
+	local lp = rolled.lp
+	local valid = lp ~= nil and rolled.r == LEGENDARY and Legendaries.List[lp] ~= nil
+	return { id = id, b = rolled.b, r = rolled.r, il = rolled.il, s = rolled.s, lp = if valid then lp else nil }
 end
 
 -- Landing point within Loot.ScatterRadius of the kill, kept inside the player's room.
@@ -265,7 +428,11 @@ local function dropTracked(
 		return 0
 	end
 	local lx, lz = scatter(player, state, x, z)
-	return track(player, state, item, lx, lz, x, z, scripted)
+	local id = track(player, state, item, lx, lz, x, z, scripted)
+	if item.lp ~= nil then
+		onLegendaryFound(player, item)
+	end
+	return id
 end
 
 -- Grants a tracked ground item. The lock makes a double grant impossible even if a tap and the
@@ -287,10 +454,40 @@ local function grant(player: Player, state: PlayerLoot, itemId: number, g: Groun
 		state.locks[itemId] = nil
 		return false
 	end
-	sendRemoved(player, Protocol.StateEvent.LootPicked, itemId)
+	sendRemoved(player, SE.LootPicked, itemId)
 	state.locks[itemId] = nil
 	firePicked(player, g.item)
 	return true
+end
+
+local function dropGold(
+	player: Player,
+	state: PlayerLoot,
+	pileKey: string?,
+	chance: number,
+	level: number,
+	x: number,
+	z: number
+)
+	if pileKey == nil or not state.rng:chance(chance) then
+		return
+	end
+	local pile = (Loot.Gold :: any)[pileKey]
+	local Inventory = services().InventoryService
+	if pile and Inventory then
+		Inventory.addGold(player, LootRoll.goldAmount(state.rng, pile, level, Loot.GoldJitter), "drop", x, z)
+	end
+end
+
+-- The boss whose loot this is: the one that just died in this player's run, else the zone's boss.
+local function bossKeyFor(player: Player, state: PlayerLoot): string?
+	if state.lastBossKey then
+		return state.lastBossKey
+	end
+	local Zone = services().ZoneService
+	local run = Zone and Zone.getRun and Zone.getRun(player)
+	local zone = if run then (Glimmerwood.Zones :: any)[run.plan.zoneId] else nil
+	return if zone then zone.boss else nil
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -313,6 +510,12 @@ function LootService.Start()
 		end)
 	end
 	if s.DataService then
+		s.DataService.onProfileLoaded(function(player: Player, profile: Types.Profile)
+			-- The meter under the minimap is visible from the first boss on (03 §5).
+			if next(profile.world.bossesBeaten) ~= nil then
+				sendBadLuck(player, profile)
+			end
+		end)
 		s.DataService.onProfileReleasing(function(player: Player, _profile: Types.Profile)
 			LootService._salvage(player)
 			states[player] = nil
@@ -348,30 +551,128 @@ end
 function LootService.dropFromSource(player: Player, sourceKey: string, level: number, x: number, z: number)
 	local state = getState(player)
 	local source = (Loot.Sources :: any)[sourceKey]
-	if state == nil or source == nil then
+	if state == nil or source == nil or not Shapes2D.isFiniteNumber(x) or not Shapes2D.isFiniteNumber(z) then
 		return
 	end
-	if sourceKey == "normal" then
-		local Zone = services().ZoneService
-		if Zone and Zone.isPrologue(player) then
-			source = PROLOGUE_NORMAL
-		end
+	if sourceKey == "normal" and isPrologue(player) then
+		source = PROLOGUE_NORMAL
 	end
-	local rng = state.rng
-	local count = LootRoll.rollSource(rng, source, Loot.RarityWeights, rarityScratch)
+	local count = LootRoll.rollSource(state.rng, source, Loot.RarityWeights, rarityScratch)
 	for i = 1, count do
 		local rolled = rollGear(player, state, rarityScratch[i], level, nil)
 		if rolled then
 			dropTracked(player, state, rolled, x, z, nil)
 		end
 	end
-	if source.gold and rng:chance(source.goldChance) then
-		local pile = (Loot.Gold :: any)[source.gold]
-		local Inventory = services().InventoryService
-		if pile and Inventory then
-			Inventory.addGold(player, LootRoll.goldAmount(rng, pile, level, Loot.GoldJitter), "drop", x, z)
+	dropGold(player, state, source.gold, source.goldChance, level, x, z)
+end
+
+-- Room chest, Treasure room, Lantern Guard reward and the end-of-zone loot fountain (one per
+-- player). Boss sources (Loot.BossSources) roll the Legendary chance with bad-luck protection.
+function LootService.dropChest(player: Player, sourceKey: string, level: number, x: number, z: number)
+	local state = getState(player)
+	local profile = getProfile(player)
+	local source = (Loot.Sources :: any)[sourceKey]
+	if state == nil or profile == nil or source == nil then
+		return
+	end
+	if not Shapes2D.isFiniteNumber(x) or not Shapes2D.isFiniteNumber(z) or not Shapes2D.isFiniteNumber(level) then
+		return
+	end
+	local rng = state.rng
+	local count = LootRoll.rollSource(rng, source, Loot.RarityWeights, rarityScratch)
+	local isBoss = (Loot.BossSources :: any)[sourceKey] == true and Loot.LegendariesEnabled and not isPrologue(player)
+	if isBoss then
+		local world = profile.world
+		local bossKey = bossKeyFor(player, state) or ""
+		local guaranteed = BadLuck.firstGuaranteed(bossKey, Loot.FirstLegendaryBoss, world.legendariesFound)
+		local hit, meter =
+			BadLuck.rollBoss(rng, Loot.BossLegendaryChance, world.badLuckMeter, Loot.BadLuckPityAt, guaranteed)
+		world.badLuckMeter = meter
+		if hit then
+			-- The Legendary replaces the last boss item, so the boss still drops its usual count.
+			if count == 0 then
+				count = 1
+			end
+			rarityScratch[count] = LEGENDARY
+		end
+		markDirty(player, "bossKill")
+	end
+	-- Copy: rolling Legendary gear re-enters unlockedSlots, not rarityScratch, but a callback
+	-- (LegendaryFound -> PartyService) must never see a half-used scratch table.
+	local rarities = table.clone(rarityScratch)
+	for i = 1, count do
+		local rolled = rollGear(player, state, rarities[i], level, nil)
+		if rolled then
+			dropTracked(player, state, rolled, x, z, nil)
 		end
 	end
+	dropGold(player, state, source.gold, source.goldChance, level, x, z)
+	if isBoss then
+		-- After the drops: a Legendary above already emptied the meter.
+		sendBadLuck(player, profile)
+	end
+	if sourceKey ~= "chest" then
+		state.lastBossKey = nil -- this boss's fountain is done
+	end
+	dailyReport(player, Protocol.DailyKey.ChestOpened)
+end
+
+-- First clear of a zone: +1 guaranteed Rare + a bonus pile (04 §5), once per zone per profile.
+function LootService.dropFirstClear(player: Player, zoneId: string, level: number, x: number, z: number)
+	local state = getState(player)
+	local profile = getProfile(player)
+	if state == nil or profile == nil or type(zoneId) ~= "string" then
+		return
+	end
+	if profile.world.zonesCleared[zoneId] or state.firstClears[zoneId] then
+		return
+	end
+	state.firstClears[zoneId] = true
+	local cfg = Glimmerwood.FirstClear
+	local rolled = rollGear(player, state, cfg.rarity, level, nil)
+	if rolled then
+		dropTracked(player, state, rolled, x, z, nil)
+	end
+	dropGold(player, state, cfg.gold, 1, level, x, z)
+	markDirty(player, "firstClear")
+end
+
+-- Straight into the inventory (Daily rewards): random unlocked slot, active hero's weapon type.
+function LootService.grantItem(player: Player, rarity: number, level: number, reason: string): Item?
+	local state = getState(player)
+	local Inventory = services().InventoryService
+	if
+		state == nil
+		or Inventory == nil
+		or not Shapes2D.isFiniteNumber(rarity)
+		or not Shapes2D.isFiniteNumber(level)
+	then
+		return nil
+	end
+	local r = math.clamp(math.floor(rarity), 1, LEGENDARY)
+	local rolled = rollGear(player, state, r, level, nil)
+	local item = if rolled then makeItem(player, rolled) else nil
+	if item == nil then
+		return nil
+	end
+	Inventory.addItem(player, item, nil, nil)
+	if item.lp ~= nil then
+		onLegendaryFound(player, item)
+	end
+	markDirty(player, "grant:" .. tostring(reason))
+	return item
+end
+
+-- A Legendary item (r = 4 + lp) for this player, NOT dropped or granted yet; the caller does that
+-- (dropping it through dropItem / granting it counts it as found). nil when no power fits.
+function LootService.rollLegendary(player: Player, level: number, slot: string?): Item?
+	local state = getState(player)
+	if state == nil or not Shapes2D.isFiniteNumber(level) then
+		return nil
+	end
+	local rolled = rollLegendaryGear(player, state, level, slot)
+	return if rolled then makeItem(player, rolled) else nil
 end
 
 function LootService.dropScripted(player: Player, key: string, x: number, z: number): boolean
@@ -387,8 +688,7 @@ function LootService.dropScripted(player: Player, key: string, x: number, z: num
 	end
 	-- Flag first: whatever happens next, this drop is never rolled again (06 §20.11).
 	granted[key] = true
-	local Data = services().DataService
-	Data.markDirty(player, "scripted:" .. key)
+	markDirty(player, "scripted:" .. key)
 
 	local rng = state.rng
 	if def.stats then
@@ -396,7 +696,12 @@ function LootService.dropScripted(player: Player, key: string, x: number, z: num
 		for _, line in def.stats do
 			table.insert(s, { line[1], line[2] })
 		end
-		dropTracked(player, state, { b = def.base, r = def.rarity, il = def.itemLevel, s = s }, x, z, key)
+		-- The first weapon matches the hero picked at the statue (Mox gets a wrench).
+		local base = def.base
+		if type(def.baseByHero) == "table" and def.baseByHero[profile.activeHero] then
+			base = def.baseByHero[profile.activeHero]
+		end
+		dropTracked(player, state, { b = base, r = def.rarity, il = def.itemLevel, s = s }, x, z, key)
 	elseif def.minItems then
 		-- The boss shower: several rolled items that behave like normal drops once on the ground.
 		local count = rng:int(def.minItems, def.maxItems)
@@ -466,8 +771,8 @@ function LootService.leaveRoom(player: Player, roomId: string)
 			grant(player, state, id, g)
 		else
 			untrack(state, id)
-			sendRemoved(player, Protocol.StateEvent.LootExpired, id)
-			if g.item.r >= Protocol.Rarity.Rare and Inventory then
+			sendRemoved(player, SE.LootExpired, id)
+			if g.item.r >= RARE and Inventory then
 				Inventory.addToStash(player, g.item, stashed > 0)
 				stashed += 1
 			end
@@ -489,36 +794,49 @@ end
 -- Internals (called by this module's own connections)
 
 function LootService._onEnemyDied(record: Types.EnemyRecord, killer: Player?)
+	if record.ownerUserId ~= nil then
+		return -- a summon broke
+	end
 	local def = (Enemies :: any)[record.key]
 	if type(def) ~= "table" then
 		return
 	end
 	local sourceKey: string = if record.elite then Enemies.Elite.drop else def.drop
+	local isBossKind = record.boss or record.miniBoss == true or def.miniBoss == true
 
-	-- Solo MVP: the player in the enemy's room. Replays may use a room id the bounds do not know,
-	-- so fall back to whoever landed the hits.
-	local recipients = 0
+	-- Everyone in the enemy's room rolls their own drop (04 §7.2). Replays may use a room id the
+	-- bounds do not know, so fall back to whoever landed the hits.
+	local recipients: { Player } = {}
 	for _, player in Players:GetPlayers() do
 		if getState(player) and playerRoom(player) == record.roomId then
-			recipients += 1
-			LootService._dropFor(player, record, sourceKey)
+			table.insert(recipients, player)
 		end
 	end
-	if recipients == 0 then
+	if #recipients == 0 then
 		local fallback = killer or Players:GetPlayerByUserId(record.lastHitUserId)
 		if fallback and getState(fallback) then
-			LootService._dropFor(fallback, record, sourceKey)
+			table.insert(recipients, fallback)
+		end
+	end
+	for _, player in recipients do
+		local state = states[player]
+		if isBossKind and state and inRun(player) then
+			-- Run bosses drop through ZoneService's loot fountain (dropChest per player); remember
+			-- which boss it was for the first-Legendary guarantee.
+			state.lastBossKey = record.key
+		else
+			LootService._dropFor(player, record, sourceKey)
 		end
 	end
 end
 
 function LootService._dropFor(player: Player, record: Types.EnemyRecord, sourceKey: string)
 	local x, z = record.x, record.z
-	LootService.dropFromSource(player, sourceKey, zoneLevel(player), x, z)
+	LootService.dropFromSource(player, sourceKey, lootLevel(player), x, z)
 	if record.scriptedDrop then
 		LootService.dropScripted(player, record.scriptedDrop, x, z)
 	end
-	if record.boss then
+	if record.boss and isPrologue(player) then
 		-- Both are once-per-profile; repeating them here is safe even if ZoneService also set
 		-- scriptedDrop = "bossRare" on the boss.
 		LootService.dropScripted(player, Loot.Scripted.bossRare.key, x, z)
@@ -544,9 +862,15 @@ function LootService._tick()
 				table.insert(pickScratch, id)
 			end
 		end
+		local Inventory = services().InventoryService
 		for _, id in expireScratch do
-			if untrack(state, id) then
-				sendRemoved(player, Protocol.StateEvent.LootExpired, id)
+			local g = untrack(state, id)
+			if g then
+				sendRemoved(player, SE.LootExpired, id)
+				-- A Legendary is never lost to the timer: it waits in the Stash (03 §6 spirit).
+				if g.item.r >= LEGENDARY and Inventory then
+					Inventory.addToStash(player, g.item, false)
+				end
 			end
 		end
 		for _, id in pickScratch do
@@ -558,18 +882,27 @@ function LootService._tick()
 	end
 end
 
--- Profile is about to be saved for the last time: scripted drops still on the ground go to the
--- Bag so the prologue can continue after a rejoin.
+-- The profile is about to be saved for the last time on this server (leaving, or a teleport
+-- hand-off): scripted drops go to the Bag so the prologue can continue after a rejoin, and Rare+
+-- left on the ground goes to the Stash like leaving a room does.
 function LootService._salvage(player: Player)
 	local state = states[player]
 	local Inventory = services().InventoryService
 	if state == nil or Inventory == nil then
 		return
 	end
+	local stashed = 0
 	for id, g in state.ground do
-		if g.scripted and not state.locks[id] then
+		if state.locks[id] then
+			continue
+		end
+		if g.scripted then
 			state.locks[id] = true
 			Inventory.addItem(player, g.item, nil, nil)
+		elseif g.item.r >= RARE then
+			state.locks[id] = true
+			Inventory.addToStash(player, g.item, stashed > 0)
+			stashed += 1
 		end
 	end
 end

@@ -4,8 +4,8 @@
 --   * A gear button next to the Bag opens a small panel. Each row is one big button that cycles
 --     through its choices (kid-friendly: no sliders). A change applies locally at once and is
 --     sent as Intent SetSetting through ClientState.setSetting; the server validates and saves.
---   * In the arena replay a "Leave" button invokes Request ReturnToHub (the only other way out
---     is beating the boss).
+--   * [v2] In any Glimmerwood run (ClientState.zone() ~= nil) a "Leave" button invokes Request
+--     ReturnToHub: you keep all loot and XP, the run goes on for the others (04 §7.1).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -15,7 +15,6 @@ local Protocol = require(Shared.Net.Protocol)
 local Remotes = require(Shared.Net.Remotes)
 local ClientState = require(Shared.Net.ClientState)
 local UI = require(Shared.Config.UI)
-local Zones = require(Shared.Config.Zones)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
@@ -199,24 +198,34 @@ local function buildLeave(canvas: Frame)
 	)
 	leaveToy.label.TextColor3 = Theme.TextOnParchment
 	leaveToy.button.Visible = false
-	trove:Connect(leaveToy.button.Activated, function()
+	local function leave()
 		if leaving then
 			return
 		end
 		leaving = true
+		local HUD = controller("HUDController")
+		if HUD and HUD.setTravelRetry then
+			HUD.setTravelRetry(leave) -- TravelFailed "Try again" re-sends this
+		end
 		task.spawn(function()
 			local ok, result = pcall(function()
 				return Remotes.wait().Request:InvokeServer(Protocol.RequestKind.ReturnToHub, nil)
 			end)
 			leaving = false
 			if not ok or type(result) ~= "table" or not result.ok then
-				local HUD = controller("HUDController")
+				local err = if ok and type(result) == "table" then result.err else nil
 				if HUD and HUD.toast then
-					HUD.toast(UI.Toasts.teleportFail)
+					HUD.toast((UI.Errors :: any)[err] or UI.Toasts.teleportFail)
 				end
 			end
 		end)
-	end)
+	end
+	trove:Connect(leaveToy.button.Activated, leave)
+end
+
+-- The Leave button belongs to runs only (never the hub or the prologue).
+local function refreshLeave()
+	leaveToy.button.Visible = ClientState.zone() ~= nil and not ClientState.inHub()
 end
 
 local function syncFromProfile()
@@ -238,14 +247,14 @@ function SettingsController.Start()
 	trove:Add(ClientState.onChanged(function(what: string)
 		if what == "profile" then
 			syncFromProfile()
-		elseif what == "room" then
-			leaveToy.button.Visible = ClientState.room() == Zones.ArenaReplay.id
+		elseif what == "room" or what == "zone" then
+			refreshLeave()
 		end
 	end))
 	if ClientState.get() then
 		syncFromProfile()
 	end
-	leaveToy.button.Visible = ClientState.room() == Zones.ArenaReplay.id
+	refreshLeave()
 end
 
 function SettingsController.Destroy()

@@ -3,15 +3,22 @@
 -- can WaitForChild, requires every service into the registry, then runs Init on all of them and
 -- Start on all of them, in a fixed order. A service that fails is reported and skipped: in Studio
 -- one broken module must not take the whole server down with it.
+--
+-- Places (§1.2, §8): the same tree boots in the Dev, Prologue, Hub and Run places. Every service is
+-- loaded in every place so peers can always call its API; each one asks Shared.Util.PlaceKind
+-- whether its area is hosted here and builds/starts nothing when it is not. That keeps the place
+-- decision in one helper instead of a second list here that could drift.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Types = require(Shared.Types)
 local Remotes = require(Shared.Net.Remotes)
+local PlaceKind = require(Shared.Util.PlaceKind)
 
--- Boot order from the contract: data before combat before world, so every Start can rely on the
--- peers it calls having finished Init (and usually Start) already.
+-- Boot order from the contract (§1.3, v2): data before combat before world, so every Start can
+-- rely on the peers it calls having finished Init (and usually Start) already. Builders come before
+-- the services that drive them; TravelService is last because it routes arrivals to all the others.
 local ORDER = {
 	"AntiCheatService",
 	"DataService",
@@ -23,8 +30,15 @@ local ORDER = {
 	"AIService",
 	"CombatService",
 	"WorldBuilder",
+	"HubBuilder",
+	"GlimmerwoodBuilder",
 	"HeroRigService",
+	"PartyService",
+	"DailyService",
+	"ChatService",
 	"ZoneService",
+	"HubService",
+	"TravelService",
 }
 
 Remotes.create()
@@ -98,4 +112,12 @@ local count = 0
 for _ in registry.Services do
 	count += 1
 end
-print(string.format("[Boot] server ready: %d/%d services in %.2f s", count, #names, os.clock() - started))
+print(
+	string.format(
+		"[Boot] %s server ready: %d/%d services in %.2f s",
+		PlaceKind.get(),
+		count,
+		#names,
+		os.clock() - started
+	)
+)

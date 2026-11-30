@@ -1,5 +1,6 @@
 --!strict
--- Drop tables (03 §2, §5) and the scripted prologue drops (05 §2, 06 §20.11). Zero requires.
+-- Drop tables (03 §2, §5), Legendary rules and the scripted prologue drops (05 §2, 06 §20.11).
+-- Zero requires.
 
 local Loot = {
 	-- Gear rarity shares in normal zones: Common / Magic / Rare / Legendary.
@@ -42,8 +43,15 @@ local Loot = {
 	PrologueNormalItemChance = 0.12,
 
 	BossLegendaryChance = 0.10,
-	BadLuckPityAt = 8, -- empty boss kills before a guaranteed Legendary
-	LegendariesEnabled = false, -- MVP: no Legendary powers yet; a rolled Legendary becomes Rare
+	BadLuckPityAt = 8, -- empty boss kills before a guaranteed Legendary (world.badLuckMeter)
+	LegendariesEnabled = true, -- Alpha: Config/Legendaries powers are live
+	-- Which kills count as "boss kills" for the meter and the 10% roll. Mini-bosses do not.
+	BossSources = { boss = true },
+	-- The first Old Thornhorn kill guarantees a Legendary while world.legendariesFound == 0.
+	FirstLegendaryBoss = "thornhorn",
+	-- A normal-roll Legendary (0.5% weight) outside a boss: still gets a power from the pool.
+	LegendaryFromAnySource = true,
+	LegendarySaveSoon = true, -- DataService.markDirty("legendary") on every Legendary
 
 	-- Gold piles: base + perLevel × zone level, ± Jitter.
 	Gold = {
@@ -67,7 +75,8 @@ local Loot = {
 		-- The 3rd crab of room 1: blue weapon whose label shows ▲ +40 against the starter.
 		firstWeapon = {
 			key = "firstWeapon",
-			base = 2, -- Sunsteel Hammer
+			base = 2, -- Sunsteel Hammer (Brann); other heroes use baseByHero
+			baseByHero = { brann = 2, mox = 16 }, -- Glowbolt Wrench for Mox
 			rarity = 2,
 			itemLevel = 1,
 			stats = { { 1, 36 }, { 4, 6 } }, -- 36 Damage + 6% Cooldown = 60 Power (starter = 20)

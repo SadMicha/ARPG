@@ -25,12 +25,13 @@ local Lighting = {
 	Presets = {
 		SunfallCove = { ClockTime = 16.8, TintHex = "#FFF1DD", Bloom = 0.5, ShadowHex = "#7A6A9E", FogHex = "#FFE7C2" },
 		LumenSquare = { ClockTime = 17.4, TintHex = "#FFF0DA", Bloom = 0.6, ShadowHex = "#6B6292", FogHex = "#FFE9C9" },
+		Glimmerwood = { ClockTime = 16.4, TintHex = "#F2FFF0", Bloom = 0.7, ShadowHex = "#3E5C6E", FogHex = "#CFEBD2" },
 	},
 	TweenSeconds = 1,
 
 	-- StreamingEnabled values (06 §18). Workspace properties are set in default.project.json;
 	-- WorldBuilder uses these for ModelStreamingMode decisions and RequestStreamAroundAsync.
-	Streaming = { MinRadius = 64, TargetRadius = 160, PrefetchSeconds = 1 },
+	Streaming = { MinRadius = 64, TargetRadius = 160, HubTargetRadius = 192, PrefetchSeconds = 1 },
 }
 
 return Lighting

@@ -18,6 +18,10 @@ local KEYBOARD: { [string]: string } = {
 	tap = "Click",
 	equip = "Click",
 	pickup = "Click",
+	map = "M",
+	hero = "H",
+	interact = "E", -- ProximityPrompt default key (stations, Lumi)
+	lock = "Right-click",
 }
 
 local GAMEPAD: { [string]: string } = {
@@ -31,6 +35,10 @@ local GAMEPAD: { [string]: string } = {
 	tap = "A",
 	equip = "A",
 	pickup = "LB",
+	map = "D-pad →",
+	hero = "D-pad ←",
+	interact = "X",
+	lock = "Y",
 }
 
 -- Emoji stand-ins until icon sheets exist (AssetIds.Images are all 0).
@@ -53,6 +61,17 @@ local ActionIcon: { [string]: string } = {
 	heart = "♥",
 	boss = "💀",
 	info = "💬",
+	spark = "✦",
+	flag = "🚩", -- party leader (crowns are only for Elites)
+	ring = "◎", -- a fallen ally waits in a revive ring
+	map = "🗺️",
+	hero = "🧑",
+	forge = "🔥",
+	stash = "📦",
+	board = "📋",
+	shop = "🛍️",
+	daily = "📅",
+	lumi = "✨",
 }
 Glyphs.ActionIcon = ActionIcon
 
@@ -65,6 +84,35 @@ local SlotIcon: { [string]: string } = {
 	Charm = "💎",
 }
 Glyphs.SlotIcon = SlotIcon
+
+-- Per-hero skill icons (emoji stand-ins until AssetIds.Images exist). Dodge is the same for all.
+local HeroSkillIcon: { [string]: { [string]: string } } = {
+	brann = { attack = "🔨", skill1 = "💥", skill2 = "⚒️", super = "🌀" },
+	mox = { attack = "🔧", skill1 = "📡", skill2 = "🧲", super = "🤖" },
+}
+
+function Glyphs.skillIcon(heroId: string, slot: string): string
+	local set = HeroSkillIcon[heroId]
+	local icon = set and set[slot]
+	return icon or ActionIcon[slot] or "?"
+end
+
+-- Bonus room kinds (Protocol.BonusKind values).
+Glyphs.BonusIcon = {
+	treasure = "💰",
+	crystalSmash = "💎",
+	lanternGuard = "🏮",
+} :: { [string]: string }
+
+-- Station icons for markers, prompts and the hero screen (Protocol.StationId keys).
+Glyphs.StationIcon = {
+	map = ActionIcon.map,
+	hero = ActionIcon.hero,
+	stash = ActionIcon.stash,
+	board = ActionIcon.board,
+	forge = ActionIcon.forge,
+	shop = ActionIcon.shop,
+} :: { [string]: string }
 
 -- Text for the key/button that triggers `action` on this device ("Touch" has none: use a finger).
 function Glyphs.keyFor(action: string, inputKind: string): string?

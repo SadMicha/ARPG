@@ -3,9 +3,14 @@
 -- is active (TutorialBeat / TutorialBeatDone); this controller only shows it: one ≤ 8-word prompt
 -- with an icon in the HUD prompt slot, a device-specific ghost hint (finger / key / pad button)
 -- pointing at the right control, a golden ground trail to the beat's target, one bigger re-hint
--- after 8 s, a "Still there?" bubble after 60 s idle, the hero card at the statues, unlock toasts
--- and the teleport screen. Nothing here can complete a beat by itself except the Intents the
--- player triggers (PickHero, and the Bag's "bagOpened" ack).
+-- after 8 s, a "Still there?" bubble after 60 s idle, the hero card at the statues and unlock
+-- toasts. Nothing here can complete a beat by itself except the Intents the player triggers
+-- (PickHero, and the Bag's "bagOpened" ack).
+--
+-- [v2] Unlock guide (05 §3.1 step 2): after the prologue, the newest unlocked system that was
+-- never opened gets one ≤ 8-word prompt worded for the device (UI/UnlockHints), a golden trail and
+-- a glow on its hub station, and the ghost hint on the right control. It ends for good with that
+-- system's Simple Mode first open (tutorial.firstOpens). The travel screen moved to the HUD.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -25,8 +30,8 @@ local ClientState = require(Shared.Net.ClientState)
 local Zones = require(Shared.Config.Zones)
 local Progression = require(Shared.Config.Progression)
 local Heroes = require(Shared.Config.Heroes)
-local Palette = require(Shared.Config.Palette)
-local Color = require(Shared.Util.Color)
+local Hub = require(Shared.Config.Hub)
+local UI = require(Shared.Config.UI)
 local Trove = require(Shared.Util.Trove)
 local Pool = require(Shared.Util.Pool)
 
@@ -36,6 +41,7 @@ local Widgets = require(UIFolder.Widgets)
 local Scale = require(UIFolder.Scale)
 local Glyphs = require(UIFolder.Glyphs)
 local HeroCard = require(UIFolder.HeroCard)
+local UnlockHints = require(UIFolder.UnlockHints)
 
 -- Local feel constants (not in Config; reported as contract gaps).
 local TRAIL_SPACING = 3 -- studs between golden chevrons
@@ -47,7 +53,19 @@ local GHOST_BIG = 1.5 -- re-hint scale
 local SKILL_LOOP_SECONDS = 2.5 -- hero card skill preview cadence
 local DONE_FLASH_SECONDS = 0.6
 local TOAST_DEFER_MAX = 10 -- seconds an unlock toast may wait for combat to end (05 §1.6)
-local TELEPORT_HOLD = 1.5
+local GUIDE_GHOST_RANGE = 40 -- studs: the station ghost only shows when the station is this close
+local GUIDE_ARRIVED = 9 -- studs: at the station the trail stops (the prompt stays until it is opened)
+local SKILL_HINT_SECONDS = 8 -- a skill unlock outside the prologue is pointed at for this long
+-- Menus that cover the world: while one is open the guide hides its ghost and trail.
+local MENUS = {
+	"BagController",
+	"MapController",
+	"ForgeController",
+	"HeroPickerController",
+	"SparkController",
+	"PartyController",
+	"DailyController",
+}
 
 local Beat = Protocol.TutorialBeat
 local Failsafes = Zones.Prologue.Failsafes
@@ -71,9 +89,6 @@ local promptChip: Frame
 local promptIcon: TextLabel
 local promptText: TextLabel
 local heroCard: HeroCard.View
-local teleportScreen: Frame
-local teleportText: TextLabel
-local teleportCrystal: Frame
 local trailFolder: Folder
 local trailPool: Pool.Pool<Part>
 local trailParts: { Part } = {}
@@ -91,6 +106,14 @@ local lastInputAt = 0
 local trailAccumulator = 0
 local eliteSeen = false
 local promptToken = 0 -- bumps on every new prompt so a late "✓" fade never hides it
+
+-- Unlock guide (only while no prologue beat is active)
+local guide: UnlockHints.Hint? = nil
+local guideStartedAt = 0
+local guideRehinted = false
+local guideGlow: Highlight? = nil
+local skillHint: UnlockHints.Hint? = nil -- a skill unlocked outside the prologue (rare: L6 second hero)
+local skillHintUntil = 0
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -153,11 +176,25 @@ local function iconForBeat(b: number, ghostKind: string?): string
 	return if ghostKind then (Glyphs.ActionIcon :: any)[ghostKind] or Glyphs.ActionIcon.info else Glyphs.ActionIcon.info
 end
 
+-- A ladder step is "live" unless every system it adds is a reserved slot (Progression.NotYetLive):
+-- Welcome Gifts and the Season bar get no toast and no glow yet (ARCHITECTURE §5.4).
+local function stepIsLive(step: any): boolean
+	if #step.system == 0 then
+		return true
+	end
+	for _, id in step.system do
+		if not (Progression.NotYetLive :: any)[id] then
+			return true
+		end
+	end
+	return false
+end
+
 -- Ladder toast for an unlock id, if that step has one.
 local function toastFor(id: string): string?
 	for _, step in Progression.UnlockLadder do
 		if table.find(step.system, id) or table.find(step.quiet, id) then
-			return (step :: any).toast
+			return if stepIsLive(step) then (step :: any).toast else nil
 		end
 	end
 	return nil
@@ -226,23 +263,6 @@ local function buildPrompt(anchor: GuiObject)
 	promptText.TextXAlignment = Enum.TextXAlignment.Left
 end
 
-local function buildTeleport()
-	teleportScreen =
-		Widgets.frame(canvas, "Teleport", UDim2.fromScale(1, 1), nil, Color.fromHex(Palette.LumenSquare.Dominant))
-	teleportScreen.ZIndex = 40
-	teleportScreen.Visible = false
-	teleportCrystal =
-		Widgets.frame(teleportScreen, "Crystal", UDim2.fromOffset(70, 70), UDim2.fromScale(0.5, 0.4), Theme.Cyan)
-	teleportCrystal.AnchorPoint = Vector2.new(0.5, 0.5)
-	teleportCrystal.Rotation = 45
-	teleportCrystal.ZIndex = 41
-	Widgets.corner(teleportCrystal, 0.15)
-	Widgets.stroke(teleportCrystal, 4)
-	teleportText =
-		Widgets.label(teleportScreen, "Text", "", 40, UDim2.new(1, -40, 0, 60), UDim2.new(0, 20, 0.55, 0), true)
-	teleportText.ZIndex = 41
-end
-
 local function newTrailPart(): Part
 	local p = Instance.new("Part")
 	p.Name = "Trail"
@@ -259,6 +279,74 @@ local function newTrailPart(): Part
 end
 
 ---------------------------------------------------------------------------------------------
+-- What is being guided right now: a prologue beat wins, then a skill hint, then the unlock guide
+
+local function menuOpen(): boolean
+	for _, name in MENUS do
+		local c = controller(name)
+		if c and c.isOpen and c.isOpen() then
+			return true
+		end
+	end
+	return false
+end
+
+local function activeHint(): UnlockHints.Hint?
+	if beat ~= 0 then
+		return nil
+	end
+	if skillHint and os.clock() < skillHintUntil then
+		return skillHint
+	end
+	return guide
+end
+
+local function currentGhost(): string?
+	if beat ~= 0 then
+		return beatGhost
+	end
+	local hint = activeHint()
+	if hint == nil or menuOpen() then
+		return nil
+	end
+	return hint.ghost
+end
+
+local function ghostStartedAt(): number
+	return if beat ~= 0 then beatStartedAt else guideStartedAt
+end
+
+-- The hub station the guide leads to (Config/Hub positions, so it works before streaming).
+local function guidePoint(): (number?, number?)
+	local hint = activeHint()
+	local station = hint and hint.station
+	local def = station and (Hub.Stations :: any)[station]
+	if def == nil or not ClientState.inHub() then
+		return nil, nil
+	end
+	return def.pos[1], def.pos[2]
+end
+
+local function trailTarget(): (number?, number?)
+	if beat ~= 0 then
+		return targetX, targetZ
+	end
+	if menuOpen() then
+		return nil, nil
+	end
+	local gx, gz = guidePoint()
+	local root = heroRoot()
+	if gx == nil or gz == nil or root == nil then
+		return nil, nil
+	end
+	local dx, dz = (gx :: number) - root.Position.X, (gz :: number) - root.Position.Z
+	if dx * dx + dz * dz <= GUIDE_ARRIVED * GUIDE_ARRIVED then
+		return nil, nil
+	end
+	return gx, gz
+end
+
+---------------------------------------------------------------------------------------------
 -- Golden trail (pooled parts, refreshed at TRAIL_HZ)
 
 local function clearTrail()
@@ -270,11 +358,12 @@ end
 
 local function updateTrail()
 	local root = heroRoot()
-	if targetX == nil or targetZ == nil or root == nil then
+	local goalX, goalZ = trailTarget()
+	if goalX == nil or goalZ == nil or root == nil then
 		clearTrail()
 		return
 	end
-	local tx, tz = targetX :: number, targetZ :: number
+	local tx, tz = goalX :: number, goalZ :: number
 	local px, pz = root.Position.X, root.Position.Z
 	local dx, dz = tx - px, tz - pz
 	local dist = math.sqrt(dx * dx + dz * dz)
@@ -306,13 +395,27 @@ end
 
 -- What the ghost points at for the active beat: a GuiObject, a world point, or a fixed spot.
 local function ghostTarget(): (GuiObject?, Vector3?)
-	local kind = beatGhost
+	local kind = currentGhost()
 	if kind == nil then
 		return nil, nil
 	end
 	local HUD = controller("HUDController")
 	local Bag = controller("BagController")
-	if kind == "bag" then
+	if kind == "adventure" then
+		local button = HUD and HUD.getAdventureButton and HUD.getAdventureButton()
+		return button, nil
+	elseif kind == "station" then
+		local gx, gz = guidePoint()
+		local root = heroRoot()
+		if gx == nil or gz == nil or root == nil then
+			return nil, nil
+		end
+		local dx, dz = (gx :: number) - root.Position.X, (gz :: number) - root.Position.Z
+		if dx * dx + dz * dz > GUIDE_GHOST_RANGE * GUIDE_GHOST_RANGE then
+			return nil, nil -- far away: the trail leads, the ghost waits at the station
+		end
+		return nil, Vector3.new(gx :: number, 4, gz :: number)
+	elseif kind == "bag" then
 		if Bag and Bag.isOpen and Bag.isOpen() then
 			return nil, nil
 		end
@@ -350,6 +453,11 @@ local function ghostGlyph(kind: string, device: string): string?
 	if device == "Touch" then
 		return nil
 	end
+	if kind == "adventure" then
+		return Glyphs.keyFor("map", device)
+	elseif kind == "station" then
+		return Glyphs.keyFor("interact", device)
+	end
 	if kind == "tap" then
 		if beat == Beat.Grab then
 			return Glyphs.keyFor("pickup", device)
@@ -361,7 +469,7 @@ local function ghostGlyph(kind: string, device: string): string?
 end
 
 local function refreshGhostLook()
-	local kind = beatGhost
+	local kind = currentGhost()
 	if kind == nil then
 		return
 	end
@@ -380,18 +488,19 @@ local function refreshGhostLook()
 end
 
 local function updateGhost(now: number)
-	local kind = beatGhost
+	local kind = currentGhost()
 	if kind == nil then
 		ghost.Visible = false
 		moveRing.Visible = false
 		return
 	end
-	local bob = math.abs(math.sin((now - beatStartedAt) * 4)) * GHOST_BOB_PX
+	local started = ghostStartedAt()
+	local bob = math.abs(math.sin((now - started) * 4)) * GHOST_BOB_PX
 	if kind == "move" then
 		local touch = inputKind() == "Touch"
 		moveRing.Visible = touch
 		-- Thumb circles inside the joystick ring; keys sit bottom-left on PC/pad.
-		local a = (now - beatStartedAt) * 2
+		local a = (now - started) * 2
 		local center = moveRing.Position
 		ghost.Position = center + UDim2.fromOffset(math.cos(a) * 28, math.sin(a) * 28 - 30)
 		ghost.Visible = true
@@ -510,6 +619,7 @@ local function endBeat(success: boolean)
 	rehinted = false
 	clearTrail()
 	setStatueGlow(false)
+	guideStartedAt = os.clock()
 end
 
 local function showPrompt(text: string, icon: string)
@@ -578,24 +688,182 @@ local function stepFailsafes(now: number)
 	end
 end
 
+---------------------------------------------------------------------------------------------
+-- Unlock guide (05 §3.1 step 2)
+
+local function findStationModel(stationId: string): Instance?
+	for _, inst in CollectionService:GetTagged(Protocol.Tag.Station) do
+		if inst:GetAttribute(Protocol.Attr.StationId) == stationId then
+			local model = inst:FindFirstAncestorOfClass("Model")
+			return model or inst
+		end
+	end
+	return nil
+end
+
+local function setGuideGlow(stationId: string?)
+	if guideGlow then
+		guideGlow:Destroy()
+		guideGlow = nil
+	end
+	if stationId == nil or not ClientState.inHub() then
+		return
+	end
+	local model = findStationModel(stationId)
+	if model == nil then
+		return -- not streamed in yet; refreshGuide runs again on the next change
+	end
+	local h = Instance.new("Highlight")
+	h.Name = "UnlockGlow"
+	h.Adornee = model
+	h.FillColor = Theme.Gold
+	h.OutlineColor = Theme.White
+	h.FillTransparency = 0.75
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.Parent = clientFx()
+	TweenService:Create(h, TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+		FillTransparency = 0.35,
+	}):Play()
+	guideGlow = h
+end
+
+local function hintDone(hint: UnlockHints.Hint): boolean
+	return hint.firstOpen ~= nil and ClientState.firstOpenDone(hint.firstOpen :: string)
+end
+
+-- The newest unlocked system that was never opened, in the hub after the prologue.
+local function pickGuide(): UnlockHints.Hint?
+	if not prologueDone() or not ClientState.inHub() then
+		return nil
+	end
+	for i = #UnlockHints.List, 1, -1 do
+		local hint = UnlockHints.List[i]
+		if
+			hint.station
+			and not (Progression.NotYetLive :: any)[hint.id]
+			and ClientState.isUnlocked(hint.id)
+			and not hintDone(hint)
+		then
+			return hint
+		end
+	end
+	return nil
+end
+
+local function showHintPrompt()
+	local hint = activeHint()
+	if hint == nil then
+		return
+	end
+	showPrompt(UnlockHints.text(hint, inputKind()), hint.icon)
+	refreshGhostLook()
+end
+
+local function refreshGuide()
+	local nextGuide = pickGuide()
+	if nextGuide == guide then
+		-- Same guide; the station may have streamed in since the last try.
+		if guide and guideGlow == nil then
+			setGuideGlow(guide.station)
+		end
+		return
+	end
+	local finished = guide ~= nil and hintDone(guide :: UnlockHints.Hint)
+	guide = nextGuide
+	guideStartedAt = os.clock()
+	guideRehinted = false
+	ghostScale.Scale = 1
+	setGuideGlow(if nextGuide then nextGuide.station else nil)
+	if beat ~= 0 then
+		return -- the beat owns the prompt slot; the guide shows when it ends
+	end
+	if nextGuide then
+		if finished then
+			hidePrompt(true)
+			task.delay(DONE_FLASH_SECONDS, function()
+				if beat == 0 and guide == nextGuide then
+					showHintPrompt()
+				end
+			end)
+		else
+			showHintPrompt()
+		end
+	else
+		if not (skillHint and os.clock() < skillHintUntil) then
+			hidePrompt(finished)
+		end
+		ghost.Visible = false
+		clearTrail()
+	end
+end
+
+-- A skill that unlocks outside the prologue (the beats cover L2-L6 there).
+local function startSkillHint(id: string)
+	local hint = UnlockHints.get(id)
+	if hint == nil or not prologueDone() then
+		return
+	end
+	skillHint = hint
+	skillHintUntil = os.clock() + SKILL_HINT_SECONDS
+	guideStartedAt = os.clock()
+	if beat == 0 then
+		showHintPrompt()
+	end
+	task.delay(SKILL_HINT_SECONDS, function()
+		if skillHint == hint and os.clock() >= skillHintUntil then
+			skillHint = nil
+			if beat == 0 then
+				if guide then
+					showHintPrompt()
+				else
+					hidePrompt(false)
+				end
+			end
+		end
+	end)
+end
+
+local function stepGuide(now: number)
+	if activeHint() == nil then
+		return
+	end
+	updateGhost(now)
+	-- The prompt hides behind menus and comes back after them.
+	local covered = menuOpen()
+	if covered and promptChip.Visible then
+		promptChip.Visible = false
+	elseif not covered and not promptChip.Visible then
+		showHintPrompt()
+	end
+	if not guideRehinted and now - guideStartedAt >= Failsafes.rehintSeconds then
+		guideRehinted = true
+		ghostScale.Scale = GHOST_BIG
+		if promptChip.Visible then
+			Widgets.pop(promptChip, 0.25)
+		end
+	end
+end
+
 local function onRender(dt: number)
 	local now = os.clock()
+	local guiding = beat ~= 0 or activeHint() ~= nil
 	if beat ~= 0 then
 		updateGhost(now)
 		stepFailsafes(now)
+	elseif guiding then
+		stepGuide(now)
+	end
+	if guiding then
 		trailAccumulator += dt
 		if trailAccumulator >= 1 / TRAIL_HZ then
 			trailAccumulator = 0
 			updateTrail()
 		end
 	end
-	if teleportScreen.Visible then
-		teleportCrystal.Rotation = (teleportCrystal.Rotation + dt * 180) % 360
-	end
 end
 
 ---------------------------------------------------------------------------------------------
--- Hero card, toasts, teleport
+-- Hero card, toasts
 
 local function statuePos(heroId: string): (number?, number?)
 	local p = (Zones.Prologue.Rooms.start.statues :: any)[heroId]
@@ -657,28 +925,14 @@ local function showUnlockToast(text: string)
 	end)
 end
 
-local function playTeleport(text: string, target: string)
-	teleportText.Text = text
-	local biome = if target == "hub" then Palette.LumenSquare else Palette.SunfallCove
-	teleportScreen.BackgroundColor3 = Color.fromHex(biome.Dominant)
-	teleportScreen.BackgroundTransparency = 1
-	teleportText.TextTransparency = 1
-	teleportScreen.Visible = true
-	Widgets.tween(teleportScreen, 0.25, { BackgroundTransparency = 0 })
-	Widgets.tween(teleportText, 0.25, { TextTransparency = 0 })
-	task.delay(0.25 + TELEPORT_HOLD, function()
-		Widgets.tween(teleportScreen, 0.4, { BackgroundTransparency = 1 })
-		Widgets.tween(teleportText, 0.4, { TextTransparency = 1 })
-		task.wait(0.4)
-		teleportScreen.Visible = false
-	end)
-end
-
 ---------------------------------------------------------------------------------------------
 -- Public API
 
 function TutorialController.isGuiding(): boolean
-	return beat ~= 0 and (beatPrompt ~= nil or beatGhost ~= nil)
+	if beat ~= 0 then
+		return beatPrompt ~= nil or beatGhost ~= nil
+	end
+	return activeHint() ~= nil
 end
 
 ---------------------------------------------------------------------------------------------
@@ -694,20 +948,51 @@ local function listen()
 		end
 	end))
 	trove:Add(StateEvents.on(E.LevelUp, function(ev)
-		local level = tonumber(ev.level) or 0
-		for _, step in Progression.UnlockLadder do
-			local toast = (step :: any).toast
-			if step.level == level and type(toast) == "string" then
-				showUnlockToast(toast)
+		-- Only what the server says is new: a second hero reaching L9 must not re-announce the
+		-- account-wide Forge (ProgressionService leaves already-open systems out of unlocks).
+		if type(ev.unlocks) == "table" then
+			local shown: { [string]: boolean } = {}
+			for _, id in ev.unlocks do
+				local toast = if type(id) == "string" then toastFor(id) else nil
+				if toast and not shown[toast] then
+					shown[toast] = true
+					showUnlockToast(toast)
+				end
 			end
 		end
+		if type(ev.unlocks) == "table" then
+			for _, id in ev.unlocks do
+				if type(id) == "string" and (id == "skill1" or id == "skill2" or id == "super") then
+					startSkillHint(id)
+				end
+			end
+		end
+		refreshGuide()
 	end))
 	trove:Add(StateEvents.on(E.Unlock, function(ev)
-		local text = if type(ev.id) == "string" then toastFor(ev.id) else nil
+		if type(ev.id) ~= "string" then
+			return
+		end
+		if string.sub(ev.id, 1, 5) == "zone:" then
+			showUnlockToast(UI.Toasts.zoneUnlocked)
+			return
+		end
+		local text = toastFor(ev.id)
 		if text then
 			showUnlockToast(text)
 		end
 	end))
+	trove:Add(ClientState.onChanged(function(what: string)
+		if what == "room" or what == "tutorial" or what == "profile" or what == "level" then
+			refreshGuide()
+		end
+	end))
+	-- Stations stream in after arrival: retry the glow once one appears.
+	trove:Connect(CollectionService:GetInstanceAddedSignal(Protocol.Tag.Station), function()
+		if guide and guideGlow == nil then
+			setGuideGlow(guide.station)
+		end
+	end)
 	trove:Add(StateEvents.on(E.EliteSpawned, function(ev)
 		if beat == Beat.Elite then
 			return -- the beat prompt already says it
@@ -723,9 +1008,8 @@ local function listen()
 			HUD.toast(string.format("Elite: %s!", ev.modifier), "crown")
 		end
 	end))
-	trove:Add(StateEvents.on(E.Teleport, function(ev)
-		local text = if type(ev.text) == "string" then ev.text else Zones.TeleportText
-		playTeleport(text, if type(ev.target) == "string" then ev.target else "hub")
+	trove:Add(StateEvents.on(E.Teleport, function()
+		-- The HUD shows the travel screen; the statue card must not stay up behind it.
 		heroCard.hide()
 	end))
 
@@ -762,6 +1046,9 @@ local function listen()
 	if Input and Input.onInputKindChanged then
 		trove:Add(Input.onInputKindChanged(function()
 			refreshGhostLook()
+			if beat == 0 and activeHint() and promptChip.Visible then
+				showHintPrompt() -- the wording names the device's key
+			end
 		end))
 	end
 	trove:Connect(RunService.RenderStepped, onRender)
@@ -775,7 +1062,17 @@ function TutorialController.Init(reg: Types.Registry)
 	trove:Add(gui)
 	buildGhost()
 	buildBubble()
-	buildTeleport()
+	if RunService:IsStudio() then
+		-- 05 §1: prompts are ≤ UI.Prompt.maxWords on every device; catch copy edits early.
+		for _, hint in UnlockHints.List do
+			for _, device in { "Touch", "KeyboardMouse", "Gamepad" } do
+				local text = UnlockHints.text(hint, device)
+				if UnlockHints.words(text) > UI.Prompt.maxWords then
+					warn("[Tutorial] unlock prompt too long:", hint.id, device, text)
+				end
+			end
+		end
+	end
 	heroCard = HeroCard.build(canvas)
 
 	trailFolder = Instance.new("Folder")
@@ -789,6 +1086,7 @@ function TutorialController.Init(reg: Types.Registry)
 		clearTrail()
 		trailPool:Destroy()
 		setStatueGlow(false)
+		setGuideGlow(nil)
 	end)
 end
 

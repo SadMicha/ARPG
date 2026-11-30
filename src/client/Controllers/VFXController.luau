@@ -4,11 +4,23 @@
 -- level-up flair. Everything is built from pooled flat Neon parts (no external assets yet) and
 -- animated by one Heartbeat loop, so a busy fight allocates almost nothing after warm-up.
 -- Telegraphs are never dropped; everything else respects the particle budget (06 §7.3).
+--
+-- [v2]
+-- - Mox skill shapes in the cyan family with his teal accent (06 §7.1): Bolt Wrench toss flash,
+--   Turret Pop drop-in, Magnet Mine pull ring, Mega Gizmo growth + stomps on your Gizmo. Brann's
+--   Sparks show too (Triple Drop line, pull rings from Thundernap Hammer).
+-- - Summon pops (SummonSpawned), the co-op revive ring (cyan ring + shrinking timer + a "stand
+--   here" icon, no words), the Lantern Keeper's gold link beam, the run's golden trail, end-portal
+--   glow, Spark and Forge feedback, station sky beams, the Legendary sky beam + Legendary moment.
+-- - Dev place: the per-player lighting preset (Player attribute "LightingPreset", set by
+--   WorldBuilder.applyLightingFor) is applied here, next to the Battery Saver lighting switches.
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -26,7 +38,12 @@ local Palette = require(Shared.Config.Palette)
 local Budgets = require(Shared.Config.Budgets)
 local UI = require(Shared.Config.UI)
 local Skills = require(Shared.Config.Skills)
+local Summons = require(Shared.Config.Summons)
 local Heroes = require(Shared.Config.Heroes)
+local Combat = require(Shared.Config.Combat)
+local Enemies = require(Shared.Config.Enemies)
+local Hub = require(Shared.Config.Hub)
+local LightingConfig = require(Shared.Config.Lighting)
 local Color = require(Shared.Util.Color)
 local Pool = require(Shared.Util.Pool)
 local Trove = require(Shared.Util.Trove)
@@ -54,6 +71,18 @@ local FPS_SAMPLE_SECONDS = VFX.BatterySaver.sampleSeconds -- auto-detect window 
 local FPS_LOW = VFX.BatterySaver.fpsLow
 local DODGE_TRAIL_DEDUPE = 0.5 -- a Dodged event right after a local dodge needs no second trail
 local MAX_TELEGRAPHS = 64
+-- [v2]
+local LINE_IMPACT_SPACING = Combat.LineImpactSpacing
+local MAX_TRAIL_DOTS = 80
+local TRAIL_DOT_RADIUS = 0.45
+local REVIVE_TIMEOUT = 1.5 -- seconds without a ReviveRing update: the ring is gone
+local REVIVE_ICON_TEXT = "▼" -- the "stand here" marker (an icon, never a word)
+local LINK_BEAM_WIDTH = 0.35
+local LINK_BEAM_TIMEOUT = 1 -- seconds an end entity may be missing before the beam drops
+local SKY_BEAM_HEIGHT = 200 -- "to the screen top" (VFX.LootBeamHeight[4])
+local LEGENDARY_BANNER_SECONDS = 2.4
+local SUMMON_POP_DELAY = 0.15 -- SummonSpawned can beat the first snapshot; look a moment later
+local LIGHTING_ATTRIBUTE = Protocol.PlayerAttr.LightingPreset -- WorldBuilder.applyLightingFor
 
 local Kind = Protocol.CombatEventKind
 local CFlag = Protocol.CombatFlag
@@ -72,6 +101,12 @@ local MINT = Color.fromHex(Palette.MintGreen)
 local INK = Color.fromHex(Palette.Ink)
 local MAGENTA = Color.fromHex(Palette.WeakSpotMagenta)
 local ENEMY_BODY = Color.fromHex(Palette.SunfallCove.EnemyBody)
+local AMBER = Color.fromHex(Palette.Rarity[Protocol.Rarity.Legendary])
+local SKY = Color.fromHex(Palette.LegendarySkyBeam)
+local TRAIL_GOLD = Color.fromHex(Palette.GoldenTrail)
+local LANTERN_GOLD = Color.fromHex(Palette.Glimmerwood.Accent)
+local EMBER = Color.fromHex(Palette.Ember)
+local RARE_GOLD = Color.fromHex(Palette.Gold)
 
 local folder: Folder
 local numberAnchor: Part
@@ -405,15 +440,17 @@ local function ringBurst(
 	r0: number,
 	r1: number,
 	color: Color3,
-	life: number
+	life: number,
+	base: number? -- starting transparency (ally VFX); nil = 0
 )
 	if not canSpend(category, SMALL_RING_SEGMENTS) then
 		return
 	end
+	local from = base or 0
 	local fx = newEffect(category, life, function(e, t)
 		local r = r0 + (r1 - r0) * (1 - (1 - t) * (1 - t))
 		placeRing(e.pieces, 1, SMALL_RING_SEGMENTS, x, z, y, r, EDGE_WIDTH)
-		setTransparency(e.pieces, t)
+		setTransparency(e.pieces, from + (1 - from) * t)
 	end)
 	addPieces(fx, flatPool, SMALL_RING_SEGMENTS)
 	colorAll(fx.pieces, 1, #fx.pieces, color, 0)
@@ -499,12 +536,27 @@ end
 ---------------------------------------------------------------------------------------------
 -- Own skills (cyan/white, full opacity)
 
-local function skillFor(slotKey: string): any
+local function activeHeroId(): string
 	local profile = ClientState.get()
-	local heroId = if profile then profile.activeHero else Heroes.Starting
-	local hero = (Heroes :: any)[heroId] or (Heroes :: any)[Heroes.Starting]
+	return if profile then profile.activeHero else Heroes.Starting
+end
+
+-- The resolved skill (Sparks + Legendaries) from InputController, so a Big Crater looks big.
+local function skillFor(slotKey: string): any
+	local Input = controller("InputController")
+	local resolved = if Input and Input.getResolvedSkill then Input.getResolvedSkill(slotKey) else nil
+	if resolved then
+		return resolved
+	end
+	local hero = (Heroes :: any)[activeHeroId()] or (Heroes :: any)[Heroes.Starting]
 	local id = hero and hero.skills and hero.skills[slotKey]
 	return if id then (Skills :: any)[id] else nil
+end
+
+-- One small accent inside the cyan family per hero (06 §7.1): Brann warm white, Mox teal.
+local function accent(): Color3
+	local hex = (Palette.HeroAccent :: any)[activeHeroId()]
+	return if type(hex) == "string" then Color.fromHex(hex) else WHITE
 end
 
 local function playArc(skill: any, x: number, z: number, dirX: number, dirZ: number)
@@ -531,7 +583,7 @@ local function impact(skill: any, x: number, z: number)
 	local r = skill.radius or 5
 	discFlash("own", x, z, Y_OWN, r * 0.3, r, WHITE, 0.2, IMPACT_LIFE)
 	ringBurst("own", x, z, Y_OWN + 0.01, r * 0.8, r * 1.25, CYAN, IMPACT_LIFE)
-	shardBurst("own", Vector3.new(x, 0.6, z), 8, 0.6, 10, CYAN, WHITE, 0.45)
+	shardBurst("own", Vector3.new(x, 0.6, z), 8, 0.6, 10, CYAN, accent(), 0.45)
 	if skill.shake then
 		shake(skill.shake)
 	end
@@ -542,14 +594,35 @@ local function playCircle(skill: any, x: number, z: number)
 	local r = skill.radius or 5
 	local delay = skill.delay or 0.4
 	local anvil = skill.id == "AnvilDrop"
-	local count = SMALL_RING_SEGMENTS + (if anvil then 2 else 0)
+	-- Pulls (Magnet Mine, Thundernap Hammer): a second ring sweeps in from the pull radius.
+	local pullR = tonumber(skill.pullRadius) or 0
+	local pull = pullR > 0 and (tonumber(skill.pullStuds) or 0) > 0
+	local mine = skill.id == "MagnetMine"
+	local first = SMALL_RING_SEGMENTS + (if anvil then 2 else 0)
+	local count = first + (if pull then SMALL_RING_SEGMENTS else 0) + (if mine then 1 else 0)
 	if not canSpend("own", count) then
 		impact(skill, x, z)
 		return
 	end
+	local tint = accent()
 	local fx = newEffect("own", delay, function(e, t)
 		placeRing(e.pieces, 1, SMALL_RING_SEGMENTS, x, z, Y_OWN, r, EDGE_WIDTH)
 		colorAll(e.pieces, 1, SMALL_RING_SEGMENTS, CYAN, 0.15)
+		if pull then
+			-- Two sweeps per wind-up read as "pulling in", ending on the blast radius.
+			local k = (t * 2) % 1
+			local pr = pullR + (r - pullR) * k * k
+			placeRing(e.pieces, first + 1, SMALL_RING_SEGMENTS, x, z, Y_OWN + 0.01, pr, EDGE_WIDTH)
+			colorAll(e.pieces, first + 1, first + SMALL_RING_SEGMENTS, tint, 0.2 + 0.6 * k)
+		end
+		if mine then
+			local core = e.pieces[count]
+			local blink = if math.floor(t * delay * 8) % 2 == 0 then 0 else 0.6
+			core.Size = Vector3.new(1.2, 1.2, 1.2)
+			core.CFrame = CFrame.new(x, 0.6, z)
+			core.Color = tint
+			core.Transparency = blink
+		end
 		if anvil then
 			-- A chunky anvil falls in with ease-in so it lands with weight.
 			local h = 22 * (1 - t * t)
@@ -560,7 +633,11 @@ local function playCircle(skill: any, x: number, z: number)
 			top.CFrame = CFrame.new(x, h + 1.95, z)
 		end
 	end)
-	addPieces(fx, flatPool, count)
+	addPieces(fx, flatPool, count - (if mine then 1 else 0))
+	if mine then
+		addPieces(fx, ballPool, 1)
+		sound("MagnetMinePull", Vector3.new(x, 1, z))
+	end
 	if anvil then
 		local body, top = fx.pieces[SMALL_RING_SEGMENTS + 1], fx.pieces[SMALL_RING_SEGMENTS + 2]
 		body.Material = Enum.Material.SmoothPlastic
@@ -570,8 +647,88 @@ local function playCircle(skill: any, x: number, z: number)
 	end
 	fx.onDone = function()
 		impact(skill, x, z)
+		if mine then
+			sound("MagnetMineBoom", Vector3.new(x, 1, z))
+		end
 	end
 	start(fx)
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Mox skill shapes
+
+local function heroRootPos(): Vector3?
+	local root = heroRoot()
+	return if root then root.Position else nil
+end
+
+-- Bolt Wrench: the wrench itself flies from the server's Projectiles; here only the toss.
+local function playToss(x: number, z: number, dirX: number, dirZ: number)
+	local hx, hz = x + dirX * 1.5, z + dirZ * 1.5
+	ringBurst("own", hx, hz, Y_OWN, 0.3, 1.6, accent(), 0.18)
+	shardBurst("own", Vector3.new(hx, 2.2, hz), 4, 0.3, 8, CYAN, accent(), 0.25)
+end
+
+-- Turret Pop (and any placed summon): a teal column drops in, the ring lands with it.
+local function playSummonDrop(skill: any, x: number, z: number)
+	local def = skill.summon and (Summons :: any)[skill.summon]
+	local r = if def then def.radius * 1.6 else 2
+	if not canSpend("own", 1) then
+		return
+	end
+	local tint = accent()
+	local column = newEffect("own", 0.25, function(e, t)
+		local part = e.pieces[1]
+		local h = 8 * (1 - t)
+		part.Size = Vector3.new(h + 0.1, r, r)
+		part.CFrame = CFrame.new(x, h / 2 + 0.1, z) * CFrame.Angles(0, 0, math.pi / 2)
+		part.Transparency = 0.35 + 0.5 * t
+	end)
+	addPieces(column, discPool, 1)
+	column.pieces[1].Color = tint
+	column.onDone = function()
+		ringBurst("own", x, z, Y_OWN, r * 0.4, r * 1.4, CYAN, 0.3)
+		shardBurst("own", Vector3.new(x, 0.5, z), 6, 0.35, 7, CYAN, tint, 0.35)
+	end
+	start(column)
+end
+
+-- Mega Gizmo: a growth burst on your Gizmo, then one ring per stomp while the buff lasts.
+local function playMega(skill: any)
+	local Renderer = controller("EntityRenderer")
+	local gizmoId = if Renderer and Renderer.findSummon then Renderer.findSummon(localPlayer.UserId, "gizmo") else 0
+	local function gizmoPos(): Vector3?
+		if gizmoId ~= 0 and Renderer and Renderer.getPosition then
+			return Renderer.getPosition(gizmoId)
+		end
+		return heroRootPos()
+	end
+	local start0 = gizmoPos()
+	if start0 == nil then
+		return
+	end
+	local tint = accent()
+	ringBurst("own", start0.X, start0.Z, Y_OWN, 1, 6, tint, 0.4)
+	shardBurst("own", start0 + Vector3.new(0, 1.5, 0), 10, 0.5, 9, CYAN, tint, 0.5)
+	local r = skill.radius or 7
+	local period = math.max(skill.tickInterval or 1, 0.2)
+	local life = skill.duration or 8
+	if not canSpend("own", SMALL_RING_SEGMENTS) then
+		return
+	end
+	local fx = newEffect("own", life, function(e, t)
+		local p = gizmoPos()
+		if p == nil then
+			setTransparency(e.pieces, 1)
+			return
+		end
+		local k = (t * life % period) / period
+		placeRing(e.pieces, 1, SMALL_RING_SEGMENTS, p.X, p.Z, Y_OWN, r * (0.4 + 0.6 * k), EDGE_WIDTH * 1.4)
+		colorAll(e.pieces, 1, SMALL_RING_SEGMENTS, if k < 0.5 then CYAN else tint, 0.1 + 0.9 * k)
+	end)
+	addPieces(fx, flatPool, SMALL_RING_SEGMENTS)
+	start(fx)
+	shake("small")
 end
 
 local function playAura(skill: any)
@@ -1011,6 +1168,10 @@ local function updateOrbsAndBeams(now: number)
 					local a = spin + i * (math.pi / 2)
 					local h = 1 + ((now - beam.born) * 1.5 + i * 0.7) % 4
 					part.CFrame = CFrame.new(beam.x + math.cos(a) * 1.1, h, beam.z + math.sin(a) * 1.1)
+				elseif beam.pools[i] == wedgePool then
+					-- Two wedges back to back make a spinning diamond star.
+					local bob = 5 + math.sin((now - beam.born) * 2) * 0.4
+					part.CFrame = CFrame.new(beam.x, bob, beam.z) * CFrame.Angles(0, spin, (i % 2) * math.pi)
 				end
 			end
 		end
@@ -1019,6 +1180,11 @@ end
 
 ---------------------------------------------------------------------------------------------
 -- Main loop
+
+-- [v2] Defined further down with the features they animate.
+local updateReviveRings: (now: number) -> ()
+local updateLinkBeams: (now: number) -> ()
+local updateTrail: (now: number) -> ()
 
 local function onHeartbeat(dt: number)
 	local now = os.clock()
@@ -1041,6 +1207,9 @@ local function onHeartbeat(dt: number)
 	end
 	updateNumbers(now)
 	updateOrbsAndBeams(now)
+	updateReviveRings(now)
+	updateLinkBeams(now)
+	updateTrail(now)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1099,7 +1268,23 @@ function VFXController.playSkill(slotKey: string, x: number, z: number, dirX: nu
 	if skill.shape == "arc" then
 		playArc(skill, x, z, dirX, dirZ)
 	elseif skill.shape == "circle" then
-		playCircle(skill, x, z)
+		local impacts = math.max(1, math.floor(tonumber(skill.count) or 1))
+		if impacts > 1 and skill.pattern == "line" then
+			-- Triple Drop: the same spacing CombatService uses, centred on the aim point.
+			local spacing = (skill.radius or 5) * LINE_IMPACT_SPACING
+			for i = 1, impacts do
+				local offset = (i - (impacts + 1) / 2) * spacing
+				playCircle(skill, x + dirX * offset, z + dirZ * offset)
+			end
+		else
+			playCircle(skill, x, z)
+		end
+	elseif skill.shape == "projectile" then
+		playToss(x, z, dirX, dirZ)
+	elseif skill.shape == "summon" then
+		playSummonDrop(skill, x, z)
+	elseif skill.shape == "buff" then
+		playMega(skill)
 	elseif skill.shape == "aura" then
 		playAura(skill)
 	elseif skill.shape == "line" then
@@ -1152,14 +1337,15 @@ function VFXController.damageNumberFor(key: number, position: Vector3, amount: n
 	table.insert(activeNumbers, entry)
 end
 
-function VFXController.deathBurst(position: Vector3, scale: number)
+-- [v2] body (optional): the dead entity's body color for half the shards (biome skins).
+function VFXController.deathBurst(position: Vector3, scale: number, body: Color3?)
 	local s = math.max(scale, 0.5)
 	local min, max = VFX.DeathBurst.shardsMin, VFX.DeathBurst.shardsMax
 	local count = math.clamp(min + (max - min) * (s - 1) / 4, min, max)
 	if batterySaver then
 		count *= VFX.BatterySaver.particleMult
 	end
-	shardBurst("death", position, count, 0.5 + 0.25 * s, 6 + s, MAGENTA, ENEMY_BODY, VFX.DeathBurst.seconds)
+	shardBurst("death", position, count, 0.5 + 0.25 * s, 6 + s, MAGENTA, body or ENEMY_BODY, VFX.DeathBurst.seconds)
 	ringBurst("death", position.X, position.Z, Y_OWN, s * 0.5, s * 1.8, WHITE, VFX.DeathBurst.seconds * 0.6)
 end
 
@@ -1193,9 +1379,28 @@ function VFXController.lootBeam(itemId: number, position: Vector3, rarity: numbe
 		table.insert(beam.pieces, spark)
 		table.insert(beam.pools, ballPool)
 	end
+	if legendary then
+		-- Amber sky beam around the pale core, and a star that spins over the drop (06 §7.4).
+		local outer = take(discPool)
+		outer.Size = Vector3.new(height, BEAM_WIDTH * 5, BEAM_WIDTH * 5)
+		outer.CFrame = CFrame.new(position.X, height / 2, position.Z) * CFrame.Angles(0, 0, math.pi / 2)
+		outer.Color = AMBER
+		outer.Transparency = 0.65
+		table.insert(beam.pieces, outer)
+		table.insert(beam.pools, discPool)
+		for k = 0, 1 do
+			local star = take(wedgePool)
+			star.Size = Vector3.new(0.2, 1.4, 1.4)
+			star.Color = AMBER
+			star.Transparency = 0
+			star.CFrame = CFrame.new(position.X, 5, position.Z) * CFrame.Angles(0, 0, k * math.pi)
+			table.insert(beam.pieces, star)
+			table.insert(beam.pools, wedgePool)
+		end
+	end
 	beams[itemId] = beam
 	if legendary then
-		local amber = Color.fromHex(Palette.Rarity[Protocol.Rarity.Legendary])
+		local amber = AMBER
 		ringBurst("loot", position.X, position.Z, Y_OWN, 1, 8, amber, 0.6)
 		shardBurst("loot", position + Vector3.new(0, 1, 0), 6, 0.4, 6, amber, WHITE, 0.6)
 		local Renderer = controller("EntityRenderer")
@@ -1256,6 +1461,502 @@ function VFXController.isBatterySaver(): boolean
 end
 
 ---------------------------------------------------------------------------------------------
+-- [v2] Projectile hits (EntityRenderer flies the bolts; this is the spark where one lands)
+
+function VFXController.projectileHit(position: Vector3, enemy: boolean)
+	if enemy then
+		discFlash("telegraph", position.X, position.Z, Y_TELE_FILL, 0.5, 2, EMBER, 0.3, 0.15)
+	else
+		shardBurst("own", position, 3, 0.3, 6, CYAN, WHITE, 0.2)
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Revive rings (01 §9): cyan ring, a timer ring shrinking toward the centre, a fill that grows
+-- while an ally stands in it, and a bobbing "stand here" marker. No words on screen.
+
+type ReviveRing = {
+	userId: number,
+	x: number,
+	z: number,
+	secondsLeft: number,
+	progress: number,
+	updatedAt: number,
+	fx: Effect,
+	attach: Attachment,
+	gui: BillboardGui,
+}
+local reviveRings: { [number]: ReviveRing } = {}
+local REVIVE_TOTAL = Combat.Respawn.coopRingSeconds
+
+local function removeReviveRing(userId: number)
+	local ring = reviveRings[userId]
+	if ring == nil then
+		return
+	end
+	reviveRings[userId] = nil
+	local idx = table.find(effects, ring.fx)
+	if idx then
+		table.remove(effects, idx)
+	end
+	freeEffect(ring.fx)
+	ring.gui:Destroy()
+	ring.attach:Destroy()
+end
+
+local function newReviveGui(attach: Attachment, mine: boolean): BillboardGui
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.fromOffset(56, 56)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.Adornee = attach
+	gui.Enabled = not mine -- you cannot stand in your own ring: the marker is for allies
+	local label = Instance.new("TextLabel")
+	label.Name = "Icon"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.FredokaOne
+	label.TextScaled = true
+	label.Text = REVIVE_ICON_TEXT
+	label.TextColor3 = CYAN
+	label.TextStrokeColor3 = INK
+	label.TextStrokeTransparency = 0
+	label.Parent = gui
+	gui.Parent = numberAnchor
+	return gui
+end
+
+local function onReviveRing(ev: { [string]: any })
+	local userId, x, z = tonumber(ev.userId), tonumber(ev.x), tonumber(ev.z)
+	if userId == nil or x == nil or z == nil then
+		return
+	end
+	local secondsLeft = tonumber(ev.secondsLeft) or 0
+	if secondsLeft <= 0 then
+		removeReviveRing(userId)
+		return
+	end
+	local ring = reviveRings[userId]
+	if ring == nil then
+		local attach = Instance.new("Attachment")
+		attach.Parent = numberAnchor
+		local r = Combat.Respawn.reviveRadius
+		local newRing: ReviveRing
+		local fx = newEffect("ui", math.huge, function(_e, _t, dt)
+			local rr = newRing
+			if rr == nil then
+				return
+			end
+			rr.secondsLeft = math.max(0, rr.secondsLeft - dt)
+			local e = rr.fx
+			placeRing(e.pieces, 1, RING_SEGMENTS, rr.x, rr.z, Y_OWN, r, EDGE_WIDTH)
+			local timer = math.clamp(rr.secondsLeft / REVIVE_TOTAL, 0, 1)
+			placeRing(e.pieces, RING_SEGMENTS + 1, SMALL_RING_SEGMENTS, rr.x, rr.z, Y_OWN + 0.01, r * timer, EDGE_WIDTH)
+			local fill = e.pieces[RING_SEGMENTS + SMALL_RING_SEGMENTS + 1]
+			placeDisc(fill, rr.x, rr.z, Y_OWN - 0.01, math.max(r * rr.progress, 0.05))
+			fill.Transparency = if rr.progress > 0 then 0.45 else 1
+			rr.attach.WorldPosition = Vector3.new(rr.x, 4 + math.sin(os.clock() * 4) * 0.4, rr.z)
+		end)
+		addPieces(fx, flatPool, RING_SEGMENTS + SMALL_RING_SEGMENTS)
+		addPieces(fx, discPool, 1)
+		colorAll(fx.pieces, 1, RING_SEGMENTS, CYAN, 0)
+		colorAll(fx.pieces, RING_SEGMENTS + 1, RING_SEGMENTS + SMALL_RING_SEGMENTS, WHITE, 0.2)
+		fx.pieces[#fx.pieces].Color = CYAN
+		newRing = {
+			userId = userId,
+			x = x,
+			z = z,
+			secondsLeft = secondsLeft,
+			progress = 0,
+			updatedAt = os.clock(),
+			fx = fx,
+			attach = attach,
+			gui = newReviveGui(attach, userId == localPlayer.UserId),
+		}
+		ring = newRing
+		reviveRings[userId] = newRing
+		start(fx)
+	end
+	assert(ring ~= nil, "unreachable")
+	ring.x, ring.z = x, z
+	ring.secondsLeft = secondsLeft
+	ring.progress = math.clamp(tonumber(ev.progress) or 0, 0, 1)
+	ring.updatedAt = os.clock()
+end
+
+function updateReviveRings(now: number)
+	for userId, ring in reviveRings do
+		if now - ring.updatedAt > REVIVE_TIMEOUT then
+			removeReviveRing(userId)
+		end
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Lantern Keeper link beams (StateEvent LinkBeam): a gold bar between the two entities.
+
+type LinkBeam = { toId: number, part: BasePart, missingSince: number }
+local linkBeams: { [number]: LinkBeam } = {}
+
+local function removeLinkBeam(fromId: number)
+	local beam = linkBeams[fromId]
+	if beam then
+		linkBeams[fromId] = nil
+		give(flatPool, beam.part)
+	end
+end
+
+local function onLinkBeam(ev: { [string]: any })
+	local fromId, toId = tonumber(ev.fromId), tonumber(ev.toId)
+	if fromId == nil then
+		return
+	end
+	removeLinkBeam(fromId)
+	if ev.on ~= true or toId == nil then
+		return
+	end
+	local part = take(flatPool)
+	part.Color = LANTERN_GOLD
+	part.Transparency = 0.15
+	linkBeams[fromId] = { toId = toId, part = part, missingSince = 0 }
+end
+
+function updateLinkBeams(now: number)
+	if next(linkBeams) == nil then
+		return
+	end
+	local Renderer = controller("EntityRenderer")
+	for fromId, beam in linkBeams do
+		local a = Renderer and Renderer.getPosition(fromId)
+		local b = Renderer and Renderer.getPosition(beam.toId)
+		if a == nil or b == nil then
+			if beam.missingSince == 0 then
+				beam.missingSince = now
+			elseif now - beam.missingSince > LINK_BEAM_TIMEOUT then
+				removeLinkBeam(fromId)
+			end
+			beam.part.Transparency = 1
+		else
+			beam.missingSince = 0
+			local mid = (a + b) / 2
+			local len = (b - a).Magnitude
+			beam.part.Size = Vector3.new(LINK_BEAM_WIDTH, LINK_BEAM_WIDTH, math.max(len, 0.05))
+			if len > 1e-3 then
+				beam.part.CFrame = CFrame.lookAt(mid, b)
+			end
+			beam.part.Transparency = 0.15 + math.sin(now * 8) * 0.1
+		end
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Golden trail (runs): soft gold dots to the next door, a slow wave runs along them.
+
+local trailDots: { BasePart } = {}
+
+function VFXController.clearTrail()
+	for _, dot in trailDots do
+		give(discPool, dot)
+	end
+	table.clear(trailDots)
+end
+
+-- points = flat { x1, z1, x2, z2, ... } in world studs (StateEvent GoldenTrail).
+function VFXController.showTrail(points: { number })
+	VFXController.clearTrail()
+	local n = math.min(#points // 2, MAX_TRAIL_DOTS)
+	for i = 1, n do
+		local x, z = points[i * 2 - 1], points[i * 2]
+		if Shapes2D.isFiniteNumber(x) and Shapes2D.isFiniteNumber(z) then
+			local dot = take(discPool)
+			placeDisc(dot, x, z, Y_OWN, TRAIL_DOT_RADIUS)
+			dot.Color = TRAIL_GOLD
+			dot.Transparency = 0.3
+			table.insert(trailDots, dot)
+		end
+	end
+end
+
+function updateTrail(now: number)
+	for i, dot in trailDots do
+		dot.Transparency = 0.2 + 0.4 * (0.5 + 0.5 * math.sin(now * 3 - i * 0.45))
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Sky beams: a station unlock (05 §3.1) and the end portals opening
+
+local function skyBeam(x: number, z: number, color: Color3, seconds: number, width: number)
+	local fx = newEffect("ui", seconds, function(e, t)
+		local part = e.pieces[1]
+		local life = e.life
+		local fadeIn = math.min(1, t * life / 0.3)
+		local fadeOut = if t * life > life - 0.6 then (t * life - (life - 0.6)) / 0.6 else 0
+		local pulse = 0.5 + 0.5 * math.sin(t * life * 4)
+		part.Size = Vector3.new(SKY_BEAM_HEIGHT, width * (0.9 + 0.1 * pulse), width * (0.9 + 0.1 * pulse))
+		part.CFrame = CFrame.new(x, SKY_BEAM_HEIGHT / 2, z) * CFrame.Angles(0, 0, math.pi / 2)
+		part.Transparency = 1 - (0.7 * fadeIn) + 0.7 * fadeOut
+	end)
+	addPieces(fx, discPool, 1)
+	fx.pieces[1].Color = color
+	start(fx)
+	ringBurst("ui", x, z, Y_OWN, 1, width * 3, color, 0.8)
+end
+
+function VFXController.stationBeam(position: Vector3, seconds: number)
+	skyBeam(position.X, position.Z, TRAIL_GOLD, math.max(seconds, 0.5), 2.2)
+end
+
+local function onPortalsOpen(ev: { [string]: any })
+	local hx, hz = tonumber(ev.hubX), tonumber(ev.hubZ)
+	if hx and hz then
+		skyBeam(hx, hz, CYAN, 1.6, 3)
+	end
+	local nx, nz = tonumber(ev.nextX), tonumber(ev.nextZ)
+	if nx and nz and type(ev.nextZoneId) == "string" then
+		skyBeam(nx, nz, LANTERN_GOLD, 1.6, 3)
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] The Legendary moment (06 §7.4, 03 §5): 0.3 s local freeze, orange edge glow, a banner.
+
+local momentGui: ScreenGui? = nil
+local momentEdges: { Frame } = {}
+local momentTitle: TextLabel? = nil
+local momentName: TextLabel? = nil
+local momentToken = 0
+
+local function edgeFrame(parent: Instance, anchor: Vector2, pos: UDim2, size: UDim2, rotation: number): Frame
+	local f = Instance.new("Frame")
+	f.AnchorPoint = anchor
+	f.Position = pos
+	f.Size = size
+	f.BackgroundColor3 = AMBER
+	f.BorderSizePixel = 0
+	f.BackgroundTransparency = 1
+	local grad = Instance.new("UIGradient")
+	grad.Rotation = rotation
+	grad.Transparency = NumberSequence.new(0, 1)
+	grad.Parent = f
+	f.Parent = parent
+	return f
+end
+
+local function ensureMomentGui(): ScreenGui?
+	if momentGui and momentGui.Parent then
+		return momentGui
+	end
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui == nil then
+		return nil
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "LegendaryMoment"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 50
+	gui.Enabled = false
+	table.clear(momentEdges)
+	table.insert(momentEdges, edgeFrame(gui, Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.18), 90))
+	table.insert(momentEdges, edgeFrame(gui, Vector2.new(0, 1), UDim2.fromScale(0, 1), UDim2.fromScale(1, 0.18), -90))
+	table.insert(momentEdges, edgeFrame(gui, Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(0.12, 1), 0))
+	table.insert(momentEdges, edgeFrame(gui, Vector2.new(1, 0), UDim2.fromScale(1, 0), UDim2.fromScale(0.12, 1), 180))
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.AnchorPoint = Vector2.new(0.5, 0.5)
+	title.Position = UDim2.fromScale(0.5, 0.3)
+	title.Size = UDim2.fromScale(0.8, 0.1)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.FredokaOne
+	title.TextScaled = true
+	title.Text = "Legendary!"
+	title.TextColor3 = AMBER
+	title.TextStrokeColor3 = INK
+	title.TextStrokeTransparency = 0
+	title.Parent = gui
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Name = "ItemName"
+	nameLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	nameLabel.Position = UDim2.fromScale(0.5, 0.38)
+	nameLabel.Size = UDim2.fromScale(0.7, 0.06)
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.Font = Enum.Font.FredokaOne
+	nameLabel.TextScaled = true
+	nameLabel.TextColor3 = SKY
+	nameLabel.TextStrokeColor3 = INK
+	nameLabel.TextStrokeTransparency = 0
+	nameLabel.Parent = gui
+	gui.Parent = playerGui
+	trove:Add(gui)
+	momentGui, momentTitle, momentName = gui, title, nameLabel
+	return gui
+end
+
+function VFXController.legendaryMoment(name: string)
+	local Renderer = controller("EntityRenderer")
+	if Renderer and Renderer.hitStop then
+		Renderer.hitStop(VFX.LegendarySlowMo)
+	end
+	local p = heroRootPos()
+	if p then
+		ringBurst("ui", p.X, p.Z, p.Y - 2.5, 1, 9, AMBER, 0.7)
+		shardBurst("ui", p + Vector3.new(0, 1, 0), 10, 0.45, 8, AMBER, SKY, 0.8)
+	end
+	local gui = ensureMomentGui()
+	local title, nameLabel = momentTitle, momentName
+	if gui == nil or title == nil or nameLabel == nil then
+		return
+	end
+	momentToken += 1
+	local token = momentToken
+	nameLabel.Text = name
+	gui.Enabled = true
+	local inInfo = TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	local outInfo = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	title.TextTransparency, title.TextStrokeTransparency = 1, 1
+	nameLabel.TextTransparency, nameLabel.TextStrokeTransparency = 1, 1
+	title.Size = UDim2.fromScale(0.4, 0.05)
+	TweenService
+		:Create(title, inInfo, { Size = UDim2.fromScale(0.8, 0.1), TextTransparency = 0, TextStrokeTransparency = 0 })
+		:Play()
+	TweenService:Create(nameLabel, inInfo, { TextTransparency = 0, TextStrokeTransparency = 0 }):Play()
+	for _, edge in momentEdges do
+		edge.BackgroundTransparency = 1
+		TweenService:Create(edge, TweenInfo.new(0.15), { BackgroundTransparency = 0.25 }):Play()
+	end
+	task.delay(LEGENDARY_BANNER_SECONDS, function()
+		if token ~= momentToken or gui.Parent == nil then
+			return
+		end
+		TweenService:Create(title, outInfo, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+		TweenService:Create(nameLabel, outInfo, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+		for _, edge in momentEdges do
+			TweenService:Create(edge, outInfo, { BackgroundTransparency = 1 }):Play()
+		end
+		task.delay(outInfo.Time, function()
+			if token == momentToken then
+				gui.Enabled = false
+			end
+		end)
+	end)
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Summon pops, Spark and Forge feedback
+
+local function onSummonSpawned(ev: { [string]: any })
+	local id, owner, kind = tonumber(ev.id), tonumber(ev.ownerUserId), ev.kind
+	if id == nil or owner == nil or type(kind) ~= "string" then
+		return
+	end
+	local mine = owner == localPlayer.UserId
+	task.delay(SUMMON_POP_DELAY, function()
+		local Renderer = controller("EntityRenderer")
+		local pos = Renderer and Renderer.getPosition(id)
+		if pos == nil then
+			return
+		end
+		local def = (Summons :: any)[kind]
+		local r = if def then def.radius else 1.5
+		local category = if mine then "own" else "ally"
+		local base = if mine then 0 else 1 - VFX.AllyOpacity
+		local tint = Color.fromHex(Palette.HeroAccent.mox)
+		if kind == "anvilWall" then
+			tint = Color.fromHex(Palette.HeroAccent.brann)
+			if mine then
+				shake("small")
+			end
+		end
+		ringBurst(category, pos.X, pos.Z, Y_OWN, r * 0.5, r * 2.6, tint, 0.35, base)
+		if mine then
+			shardBurst(category, pos, if kind == "gizmo" then 10 else 5, 0.35, 7, CYAN, tint, 0.4)
+		end
+	end)
+end
+
+local function onSparksChanged(ev: { [string]: any })
+	if ev.heroId ~= activeHeroId() then
+		return
+	end
+	local p = heroRootPos()
+	if p == nil then
+		return
+	end
+	local floorY = p.Y - 2.8
+	for k = 0, 2 do
+		local fx = newEffect("ui", 0.8, function(e, t)
+			local tt = math.clamp(t * 1.2 - k * 0.12, 0, 1)
+			placeRing(e.pieces, 1, SMALL_RING_SEGMENTS, p.X, p.Z, floorY + tt * 5, 1.5 + tt * 1.5, EDGE_WIDTH)
+			setTransparency(e.pieces, if tt <= 0 then 1 else tt)
+		end)
+		addPieces(fx, flatPool, SMALL_RING_SEGMENTS)
+		colorAll(fx.pieces, 1, #fx.pieces, if k == 1 then WHITE else accent(), 1)
+		start(fx)
+	end
+	shardBurst("ui", p, 8, 0.35, 6, CYAN, WHITE, 0.6)
+end
+
+local function forgePosition(): Vector3
+	for _, anchor in CollectionService:GetTagged(Protocol.Tag.Station) do
+		if anchor:IsA("BasePart") and anchor:GetAttribute(Protocol.Attr.StationId) == Protocol.StationId.Forge then
+			return anchor.Position
+		end
+	end
+	local pos = Hub.Stations.forge.pos
+	return Vector3.new(pos[1], 2, pos[2])
+end
+
+local function onItemUpgraded()
+	local f = forgePosition()
+	shardBurst("ui", f + Vector3.new(0, 1.5, 0), 12, 0.35, 9, EMBER, RARE_GOLD, 0.7)
+	ringBurst("ui", f.X, f.Z, Y_OWN, 1, 6, RARE_GOLD, 0.5)
+	local p = heroRootPos()
+	if p then
+		ringBurst("ui", p.X, p.Z, p.Y - 2.7, 0.8, 3.5, RARE_GOLD, 0.5)
+	end
+	shake("small")
+end
+
+---------------------------------------------------------------------------------------------
+-- [v2] Dev place: per-player lighting preset (mirrors WorldBuilder.applyLightingPreset)
+
+function VFXController.applyLightingPreset(name: string)
+	local preset = (LightingConfig.Presets :: any)[name]
+	if preset == nil then
+		return
+	end
+	local base = LightingConfig.Baseline
+	local shadow = Color.fromHex(preset.ShadowHex)
+	local fog = Color.fromHex(preset.FogHex)
+	local info = TweenInfo.new(LightingConfig.TweenSeconds, Enum.EasingStyle.Sine)
+	TweenService:Create(Lighting, info, {
+		ClockTime = preset.ClockTime,
+		Ambient = Color3.new(0, 0, 0):Lerp(shadow, base.AmbientStrength),
+		OutdoorAmbient = Color3.new(0, 0, 0):Lerp(shadow, base.OutdoorAmbientStrength),
+	}):Play()
+	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+	if atmo then
+		TweenService:Create(atmo, info, { Color = fog, Decay = fog:Lerp(shadow, 0.45) }):Play()
+	end
+	local bloom = Lighting:FindFirstChildOfClass("BloomEffect")
+	if bloom then
+		TweenService:Create(bloom, info, { Intensity = preset.Bloom }):Play()
+	end
+	local cc = Lighting:FindFirstChildOfClass("ColorCorrectionEffect")
+	if cc then
+		TweenService:Create(cc, info, { TintColor = Color.fromHex(preset.TintHex) }):Play()
+	end
+end
+
+local function syncLightingAttribute()
+	local name = localPlayer:GetAttribute(LIGHTING_ATTRIBUTE)
+	if type(name) == "string" then
+		VFXController.applyLightingPreset(name)
+	end
+end
+
+---------------------------------------------------------------------------------------------
 -- Event handlers
 
 local decodedEvents: { CombatEventCodec.Event } = {}
@@ -1271,11 +1972,28 @@ local function numbersAllowed(flags: number): boolean
 	return true
 end
 
+-- Material layer per enemy (06 §12): crystal "tink", wood "thock", goo "splat".
+local HIT_SOUND: { [string]: string } = {
+	crab = "HitCrystal",
+	brute = "HitWood",
+	crackshell = "HitCrystal",
+	acornBeetle = "HitWood",
+	stumpGolem = "HitWood",
+	seedSpitter = "HitGoo",
+	bristleBoar = "HitWood",
+	popPod = "HitGoo",
+	lanternKeeper = "HitCrystal",
+	logNest = "HitWood",
+	bristleback = "HitWood",
+	puffcapMother = "HitGoo",
+	thornhorn = "HitWood",
+}
+
 local function hitSoundFor(id: number): string
 	local Renderer = controller("EntityRenderer")
 	local typeId = if Renderer and Renderer.getTypeId then Renderer.getTypeId(id) else 0
-	-- Crystal Crab and Old Crackshell are crystal; the Bristle Boar is a dull "thock".
-	return if typeId == 2 then "HitWood" else "HitCrystal"
+	local key = Enemies.TypeIdToKey[typeId]
+	return (key and HIT_SOUND[key]) or "HitCrystal"
 end
 
 local function onCombatEvents(packet: any)
@@ -1492,8 +2210,8 @@ function VFXController.Start()
 			shardBurst("ui", root.Position, 10, 0.6, 8, CYAN, WHITE, 0.7)
 		end
 	end))
-	trove:Add(StateEvents.on(E.Teleport, function()
-		-- Telegraphs and orbs belong to the area we just left.
+	local function clearArea()
+		-- Telegraphs, orbs, rings, beams and the trail belong to the area we just left.
 		for tid in telegraphs do
 			endTelegraph(tid, false)
 		end
@@ -1501,7 +2219,72 @@ function VFXController.Start()
 			orbs[id] = nil
 			give(ballPool, orb.part)
 		end
+		for userId in reviveRings do
+			removeReviveRing(userId)
+		end
+		for fromId in linkBeams do
+			removeLinkBeam(fromId)
+		end
+		VFXController.clearTrail()
+	end
+	trove:Add(StateEvents.on(E.Teleport, function()
+		timeScale = 1 -- per-room on the server: a slowed room we leave may never send its reset
+		clearArea()
 	end))
+
+	-- [v2]
+	trove:Add(StateEvents.on(E.ReviveRing, onReviveRing))
+	trove:Add(StateEvents.on(E.Revived, function(ev)
+		local userId = tonumber(ev.userId)
+		if userId then
+			local ring = reviveRings[userId]
+			if ring then
+				ringBurst("ui", ring.x, ring.z, Y_OWN, 1, Combat.Respawn.reviveRadius * 1.8, MINT, 0.5)
+			end
+			removeReviveRing(userId)
+		end
+	end))
+	trove:Add(StateEvents.on(E.Respawned, function()
+		removeReviveRing(localPlayer.UserId)
+	end))
+	trove:Add(StateEvents.on(E.LinkBeam, onLinkBeam))
+	trove:Add(StateEvents.on(E.GoldenTrail, function(ev)
+		-- Runs only: the prologue keeps TutorialController's own trail (ARCHITECTURE §6.4).
+		local points = ev.points
+		if type(points) ~= "table" or #points < 2 or ClientState.zone() == nil then
+			VFXController.clearTrail()
+		else
+			VFXController.showTrail(points)
+		end
+	end))
+	trove:Add(StateEvents.on(E.ZoneEnd, function()
+		VFXController.clearTrail()
+	end))
+	trove:Add(StateEvents.on(E.PortalsOpen, onPortalsOpen))
+	trove:Add(StateEvents.on(E.LegendaryFound, function(ev)
+		-- Yours: the full moment. A party member's: HUDController shows the toast (§3.4).
+		if ev.userId == localPlayer.UserId then
+			VFXController.legendaryMoment(if type(ev.name) == "string" then ev.name else "")
+		end
+	end))
+	trove:Add(StateEvents.on(E.SummonSpawned, onSummonSpawned))
+	trove:Add(StateEvents.on(E.SparksChanged, onSparksChanged))
+	trove:Add(StateEvents.on(E.ItemUpgraded, onItemUpgraded))
+	trove:Add(StateEvents.on(E.Dizzy, function(ev)
+		local Renderer = controller("EntityRenderer")
+		local pos = Renderer and type(ev.id) == "number" and Renderer.getPosition(ev.id)
+		if pos then
+			-- Crystal chips fly off the rock he crashed into.
+			shardBurst("ui", pos, 10, 0.5, 9, Color.fromHex(Palette.PrismCrystal), WHITE, 0.6)
+		end
+	end))
+	trove:Add(ClientState.onChanged(function(what: string)
+		if what == "room" and ClientState.inHub() then
+			clearArea()
+		end
+	end))
+	trove:Connect(localPlayer:GetAttributeChangedSignal(LIGHTING_ATTRIBUTE), syncLightingAttribute)
+	syncLightingAttribute()
 
 	trove:Add(ClientState.onChanged(function(what)
 		if what == "profile" then
@@ -1522,6 +2305,13 @@ function VFXController.Start()
 		for id in beams do
 			VFXController.clearLootBeam(id)
 		end
+		for userId in reviveRings do
+			removeReviveRing(userId)
+		end
+		for fromId in linkBeams do
+			removeLinkBeam(fromId)
+		end
+		VFXController.clearTrail()
 		applyLightingSaver(false)
 		flatPool:Destroy()
 		wedgePool:Destroy()

@@ -64,8 +64,10 @@ return function(t)
 			)
 		end)
 
-		it("gives Brann four valid skills on the right slots", function()
-			local brann = Heroes.brann
+		it("gives every playable hero four valid skills on the right slots", function()
+			for _, heroId in Heroes.Playable do
+			local brann = (Heroes :: any)[heroId]
+			expect(brann.playable).toBe(true)
 			for _, slotKey in Protocol.SlotKey do
 				local id = (brann.skills :: any)[slotKey]
 				local def = (Skills :: any)[id]
@@ -77,6 +79,7 @@ return function(t)
 				else
 					expect(def.interval ~= nil).toBe(true)
 				end
+			end
 			end
 		end)
 
@@ -114,15 +117,24 @@ return function(t)
 			end
 		end)
 
-		it("makes the first drop show ▲ +40 against Brann's starter weapon", function()
-			local starter = Heroes.brann.starterGear.Weapon
+		it("makes the first drop show ▲ +40 against every hero's starter weapon", function()
 			local first = Loot.Scripted.firstWeapon
-			expect(Items.Bases[starter.b].weaponType).toBe(Heroes.brann.weaponType)
-			expect(Items.Bases[first.base].weaponType).toBe(Heroes.brann.weaponType)
-			local worn = Power.itemPower(starter, Items.PowerWeights, Items.LegendaryPowerBonus)
-			local new =
-				Power.itemPower({ r = first.rarity, s = first.stats }, Items.PowerWeights, Items.LegendaryPowerBonus)
-			expect(new - worn).toBe(40)
+			for _, heroId in Heroes.Playable do
+				local hero = (Heroes :: any)[heroId]
+				local starter = hero.starterGear.Weapon
+				local base = (first.baseByHero :: any)[heroId]
+				expect(Items.Bases[starter.b].weaponType).toBe(hero.weaponType)
+				expect(Items.Bases[base].weaponType).toBe(hero.weaponType)
+				expect(Items.WeaponTypeByHero[heroId]).toBe(hero.weaponType)
+				local worn = Power.itemPower(starter, Items.PowerWeights, Items.LegendaryPowerBonus)
+				local new = Power.itemPower(
+					{ r = first.rarity, s = first.stats } :: any,
+					Items.PowerWeights,
+					Items.LegendaryPowerBonus
+				)
+				expect(new - worn).toBe(40)
+			end
+			expect(first.base).toBe(first.baseByHero.brann)
 			expect(#first.stats).toBe(Items.LinesByRarity[first.rarity])
 		end)
 
@@ -277,10 +289,18 @@ return function(t)
 			expect(Protocol.SettingKeys.uiScale).toBe("number")
 		end)
 
-		it("shares one auto-aim reach and keeps the one-place MVP", function()
+		it("shares one auto-aim reach and keeps the place rules", function()
 			expect(Combat.AutoAim.defaultReach > 0 and Combat.AutoAim.defaultReach <= 1).toBe(true)
-			expect(Places.HubPlaceId).toBe(0)
+			expect(Places.HubPlaceId).toBe(Places.PlaceIds.Hub)
 			expect(Places.PrologueMaxPlayers).toBe(1)
+			expect(Places.MaxPlayers.Prologue).toBe(1)
+			expect(Places.MaxPlayers.Hub).toBe(24)
+			expect(Places.MaxPlayers.Run).toBe(4)
+			expect(Places.Teleport.retries).toBe(2)
+			expect(#Places.Teleport.backoff).toBe(Places.Teleport.retries)
+			for _, kind in Places.Kinds do
+				expect((Places.Hosts :: any)[kind] ~= nil).toBe(true)
+			end
 			-- A release write may retry for a whole lease; a load must give up before the lease does.
 			expect(Save.StoreWaitSeconds).toBeLessThan(Save.LockLeaseSeconds)
 			expect(Save.ShutdownBudgetSeconds).toBeLessThan(30)

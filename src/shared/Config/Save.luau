@@ -5,7 +5,7 @@
 local Save = {
 	StoreName = "PlayerData_v1",
 	KeyPrefix = "P_", -- key = "P_" .. userId
-	SchemaVersion = 1,
+	SchemaVersion = 2, -- Logic/SaveMigration has one step per version (v1 -> v2 = the Alpha fields)
 
 	-- Session lock: the profile records { jobId, leaseUntil }; another server may steal it only
 	-- after the lease expires. The owner renews it while the player is in the server.
@@ -31,6 +31,9 @@ local Save = {
 	SchedulerTickSeconds = 1, -- seconds between "save soon" checks
 	StoreWaitSeconds = 30, -- a load waits this long for GetDataStore to succeed before kicking
 	MaxItemId = 4294967295, -- u32 (Types.Item.id)
+	MaxGold = 1e12, -- far above any honest total; stops a bug from producing inf/NaN Gold
+	-- Saves the game asks for "soon" (06 §19.1): room clear, boss kill, Legendary, Upgrade.
+	SaveSoonReasons = { "roomClear", "bossKill", "legendary", "upgrade", "spark", "stash", "daily", "hero" },
 
 	-- Studio without API access: keep profiles in memory so play-testing still works.
 	StudioMemoryFallback = true,

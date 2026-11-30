@@ -1,7 +1,8 @@
 --!strict
--- Skill definitions (01 §2, §4, §5; 02 §7.1). Shape names match Logic/Shapes2D:
+-- Skill definitions (01 §2, §4, §5; 02 §7.1, §7.3). Shape names match Logic/Shapes2D:
 -- "arc" (melee arc), "circle" (ground circle at the aim point), "aura" (around the hero),
--- "line" (dash line), "projectile". Damage per hit =
+-- "line" (dash line), "projectile", plus "summon" (places a Config/Summons record at the aim point)
+-- and "buff" (changes the hero's own summon for `duration`, Mega Gizmo). Damage per hit =
 --   (hero baseDamage + item Damage) × coef × (1 + 0.03 × (level − 1)) × (2 if crit).
 -- Fields are documented in Types.SkillDef. Zero requires.
 
@@ -34,6 +35,7 @@ local Skills = {
 		delay = 0.45, -- airtime; damage lands on touchdown
 		travel = 14, -- AntiCheat burst allowance for the hero's own movement
 		stun = 1.0,
+		tags = { "movement" },
 		knockback = 0,
 		rootTime = 0.3,
 		shake = "small",
@@ -71,6 +73,80 @@ local Skills = {
 		moveSpeedMult = 1.0, -- move freely while spinning
 		hitStop = 0.04,
 		shake = "small",
+	},
+
+	-- Mox, the Glowsmith (02 §7.3) ------------------------------------------------------------
+
+	BoltWrench = {
+		id = "BoltWrench",
+		name = "Bolt Wrench",
+		slot = "attack",
+		shape = "projectile",
+		description = "Throw a wrench that bounces between enemies.",
+		coef = 0.8, -- per hit; every bounce hits once
+		cooldown = 0,
+		interval = 0.6,
+		castRange = 22, -- first target / straight-line reach
+		width = 1, -- line half width of the first flight
+		projectiles = 1,
+		projectileSpeed = 60,
+		bounces = 2, -- "bounces between 3 enemies" = first hit + 2 bounces
+		bounceRange = 10,
+		knockback = 0,
+		rootTime = 0,
+		tags = { "projectile" },
+	},
+
+	TurretPop = {
+		id = "TurretPop",
+		name = "Turret Pop",
+		slot = "skill1",
+		shape = "summon",
+		description = "Drop a turret that shoots nearby enemies.",
+		coef = 0, -- the turret deals the damage (Summons.turret.coef)
+		cooldown = 5,
+		castRange = 10,
+		summon = "turret",
+		maxActive = 2, -- the oldest turret goes when a third is placed
+		rootTime = 0.2,
+		tags = { "summon" },
+	},
+
+	MagnetMine = {
+		id = "MagnetMine",
+		name = "Magnet Mine",
+		slot = "skill2",
+		shape = "circle",
+		description = "A mine pulls enemies in, then explodes.",
+		coef = 2.4,
+		cooldown = 8,
+		castRange = 14,
+		radius = 6, -- explosion
+		pullRadius = 9,
+		pullStuds = 4, -- enemies only; never players (01 §3)
+		delay = 1.0, -- pull, then boom
+		knockback = 0,
+		rootTime = 0.2,
+		shake = "small",
+		tags = { "pull" },
+	},
+
+	MegaGizmo = {
+		id = "MegaGizmo",
+		name = "Mega Gizmo",
+		slot = "super",
+		shape = "buff",
+		description = "Gizmo grows giant and stomps everything nearby.",
+		coef = 1.2, -- per stomp
+		cooldown = 25,
+		duration = 8,
+		radius = 7, -- stomp around Gizmo
+		tickInterval = 1.0, -- one stomp per second
+		knockback = 1,
+		rootTime = 0,
+		hitStop = 0.04,
+		shake = "small",
+		tags = { "summon" },
 	},
 
 	-- Dodge is shared by every hero (01 §5).

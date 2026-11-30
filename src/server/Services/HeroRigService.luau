@@ -1,17 +1,24 @@
 --!strict
--- Placeholder custom hero (DECISIONS A1, docs/tech/ARCHITECTURE.md §5.12). Brann is built from Parts
--- as an R6-compatible rig (standard limb names + Motor6Ds), so the Humanoid, default movement and
--- any R6 animation work unchanged. Chunky proportions per 06 §3.2: about 3 heads tall, the widest
--- silhouette of the cast, a big stone-and-brass hammer on his back.
+-- Placeholder custom heroes (DECISIONS A1, docs/tech/ARCHITECTURE.md §5.13). Each hero is built from
+-- Parts as an R6-compatible rig (standard limb names + Motor6Ds), so the Humanoid, default movement
+-- and any R6 animation work unchanged. Proportions per 06 §3.2 / §7.1:
+--   Brann: about 3 heads tall, the widest silhouette of the cast, a big stone hammer on his back.
+--   Mox [v2]: the smallest hero, big head with teal goggles, a backpack workshop (gears, chimney,
+--             antenna) and a glowing teal wrench in hand (Palette.HeroAccent.mox).
 --
--- The rig goes to StarterPlayer.StarterCharacter (every player spawns as it) and a copy to
--- ReplicatedStorage.HeroModels.Brann (the Bag viewport clones it). On each character we add the
--- display-name plate, the Heroes collision group, the zone jump rule and the worn weapon's look.
+-- Brann goes to StarterPlayer.StarterCharacter (every player spawns as him); templates of both go
+-- to ReplicatedStorage.HeroModels.<Name> (Bag, Hero station and Show-off viewports clone them).
+-- [v2] The character follows the active hero: CharacterAdded swaps a wrong rig for the right one
+-- in place, and ProgressionService.onHeroSwitched rebuilds the character at the same spot. A
+-- swapped-in character carries the RigSwap attribute so ZoneService does not treat it as a respawn.
+-- On each character we add the display-name plate, the Heroes collision group, the zone jump rule
+-- and the worn weapon's look.
 
 local Players = game:GetService("Players")
 local PhysicsService = game:GetService("PhysicsService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterPlayer = game:GetService("StarterPlayer")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Types = require(Shared.Types)
@@ -39,7 +46,16 @@ local COLLISION_GROUP = "Heroes"
 local HUB_JUMP_HEIGHT = 7.2 -- Roblox default; the hub allows jumping, zones do not (01 §3)
 local NAMEPLATE_OFFSET = 2.4
 local NAMEPLATE_MAX_DISTANCE = 120
-local RIG_ATTRIBUTE = "HeroRig" -- marks characters built from our template
+local RIG_ATTRIBUTE = "HeroRig" -- marks characters built from our template (value = hero id)
+local RIG_SWAP_ATTRIBUTE = "RigSwap" -- this character replaced one at the same spot (not a respawn)
+local WEAPON_BASE_ATTRIBUTE = "WeaponBaseHex" -- the weapon head's color before rarity tint
+
+-- Mox colors not in Config/Palette yet (reported as a contract gap).
+local HEX_JUMPSUIT = "#E08A4A"
+local HEX_APRON = "#B9825A"
+local HEX_HAIR = "#7A3E2A"
+local HEX_PACK = "#8A5A3C"
+local HEX_METAL = "#A9B4C2"
 
 local HeroRigService = {}
 
@@ -47,6 +63,7 @@ local registry: Types.Registry
 local templates: { [string]: Model } = {}
 local jumpEnabled: { [Player]: boolean } = {}
 local troves: { [Player]: Trove.Trove } = {}
+local swapping: { [Player]: boolean } = {}
 
 local function hex(h: string): Color3
 	return Color.fromHex(h)
@@ -252,6 +269,7 @@ local function buildBrann(): Model
 	local handle = deco(torso, "HammerHandle", Vector3.new(0.45, 4.2, 0.45), back, hex(HEX_WOOD))
 	local headPart = deco(torso, "HammerHead", Vector3.new(2.2, 1.4, 1.4), back * CFrame.new(0, 2.3, 0), hex(HEX_STONE))
 	headPart:SetAttribute("WeaponHead", true)
+	headPart:SetAttribute(WEAPON_BASE_ATTRIBUTE, HEX_STONE)
 	for _, s in { -1, 1 } do
 		deco(torso, "HammerBand", Vector3.new(0.3, 1.5, 1.5), back * CFrame.new(s * 0.6, 2.3, 0), hex(HEX_BRASS))
 	end
@@ -272,6 +290,210 @@ local function buildBrann(): Model
 	model.PrimaryPart = root
 	return model
 end
+
+-- Mox (02 §2, 06 §7.1): small tinkerer. Same 2-stud legs and 2-stud root as Brann so the R6
+-- Humanoid stands at the normal height; the visible torso is shorter and narrower, the head bigger,
+-- which reads "smallest hero" from the 55° camera without changing physics.
+local M_ROOT = Vector3.new(2.2, 2, 1.2)
+local M_TORSO = Vector3.new(2.2, 1.6, 1.3)
+local M_HEAD = Vector3.new(2, 1.9, 1.9)
+local M_ARM = Vector3.new(0.9, 1.6, 0.9)
+local M_LEG = Vector3.new(1, 2, 1)
+
+local function buildMox(): Model
+	local model = Instance.new("Model")
+	model.Name = "Mox"
+	model:SetAttribute(RIG_ATTRIBUTE, "mox")
+	local accent = Palette.HeroAccent.mox
+
+	local rootCF = CFrame.new(0, M_LEG.Y + M_ROOT.Y / 2, 0)
+	local torsoCF = CFrame.new(0, M_LEG.Y + M_TORSO.Y / 2, 0)
+	local root = limb(model, "HumanoidRootPart", M_ROOT, rootCF, hex(HEX_JUMPSUIT), false)
+	root.Transparency = 1
+	local torso = limb(model, "Torso", M_TORSO, torsoCF, hex(HEX_JUMPSUIT), true)
+	local headCF = torsoCF * CFrame.new(0, M_TORSO.Y / 2 + M_HEAD.Y / 2, 0)
+	local head = limb(model, "Head", M_HEAD, headCF, hex(HEX_SKIN), true)
+	local armX = M_TORSO.X / 2 + M_ARM.X / 2
+	local armY = M_TORSO.Y / 2 - M_ARM.Y / 2 -- shoulders level with the torso top
+	local rightArm = limb(model, "Right Arm", M_ARM, torsoCF * CFrame.new(armX, armY, 0), hex(HEX_JUMPSUIT), false)
+	local leftArm = limb(model, "Left Arm", M_ARM, torsoCF * CFrame.new(-armX, armY, 0), hex(HEX_JUMPSUIT), false)
+	local legX = M_TORSO.X / 2 - M_LEG.X / 2 - 0.05
+	local legY = -M_TORSO.Y / 2 - M_LEG.Y / 2
+	local rightLeg = limb(model, "Right Leg", M_LEG, torsoCF * CFrame.new(legX, legY, 0), hex(HEX_PANTS), false)
+	local leftLeg = limb(model, "Left Leg", M_LEG, torsoCF * CFrame.new(-legX, legY, 0), hex(HEX_PANTS), false)
+
+	local drop = torsoCF.Y - rootCF.Y -- the visible torso sits a little below the root's centre
+	motor("RootJoint", root, torso, CFrame.new(0, drop, 0) * ROOT_ROT, ROOT_ROT)
+	motor("Neck", torso, head, CFrame.new(0, M_TORSO.Y / 2, 0) * ROOT_ROT, CFrame.new(0, -M_HEAD.Y / 2, 0) * ROOT_ROT)
+	local shoulderY = M_TORSO.Y / 2 - 0.3
+	motor(
+		"Right Shoulder",
+		torso,
+		rightArm,
+		CFrame.new(M_TORSO.X / 2, shoulderY, 0) * RIGHT_ROT,
+		CFrame.new(-M_ARM.X / 2, shoulderY - armY, 0) * RIGHT_ROT
+	)
+	motor(
+		"Left Shoulder",
+		torso,
+		leftArm,
+		CFrame.new(-M_TORSO.X / 2, shoulderY, 0) * LEFT_ROT,
+		CFrame.new(M_ARM.X / 2, shoulderY - armY, 0) * LEFT_ROT
+	)
+	motor(
+		"Right Hip",
+		torso,
+		rightLeg,
+		CFrame.new(legX, -M_TORSO.Y / 2, 0) * RIGHT_ROT,
+		CFrame.new(0, M_LEG.Y / 2, 0) * RIGHT_ROT
+	)
+	motor(
+		"Left Hip",
+		torso,
+		leftLeg,
+		CFrame.new(-legX, -M_TORSO.Y / 2, 0) * LEFT_ROT,
+		CFrame.new(0, M_LEG.Y / 2, 0) * LEFT_ROT
+	)
+
+	-- Face: big eyes under teal goggles pushed up on the forehead (her signature shape).
+	local front = -M_HEAD.Z / 2 - 0.05
+	for _, s in { -1, 1 } do
+		deco(head, "Eye", Vector3.new(0.4, 0.5, 0.1), headCF * CFrame.new(s * 0.45, -0.1, front), hex(HEX_EYES))
+		local lens = deco(
+			head,
+			"GoggleLens",
+			Vector3.new(0.2, 0.75, 0.75),
+			headCF * CFrame.new(s * 0.5, 0.55, front - 0.1) * CFrame.Angles(0, math.pi / 2, 0),
+			hex(accent),
+			Enum.PartType.Cylinder
+		)
+		lens.Material = Enum.Material.Neon
+		lens.CastShadow = false
+	end
+	deco(
+		head,
+		"GoggleStrap",
+		Vector3.new(M_HEAD.X + 0.1, 0.35, M_HEAD.Z + 0.1),
+		headCF * CFrame.new(0, 0.55, 0),
+		hex(HEX_PANTS)
+	)
+	deco(
+		head,
+		"Hair",
+		Vector3.new(M_HEAD.X + 0.1, 0.5, M_HEAD.Z + 0.1),
+		headCF * CFrame.new(0, M_HEAD.Y / 2 + 0.1, 0.05),
+		hex(HEX_HAIR)
+	)
+	-- One bold triangle (06 §3.1): a spiky tuft sticking up at the back.
+	wedgeDeco(
+		head,
+		"HairTuft",
+		Vector3.new(0.6, 0.9, 1.1),
+		headCF * CFrame.new(0.3, M_HEAD.Y / 2 + 0.7, 0.4),
+		hex(HEX_HAIR)
+	)
+
+	-- Apron with a tool belt.
+	deco(
+		torso,
+		"Apron",
+		Vector3.new(M_TORSO.X - 0.4, M_TORSO.Y - 0.2, 0.2),
+		torsoCF * CFrame.new(0, -0.1, -M_TORSO.Z / 2 - 0.1),
+		hex(HEX_APRON)
+	)
+	deco(
+		torso,
+		"Belt",
+		Vector3.new(M_TORSO.X + 0.1, 0.35, M_TORSO.Z + 0.1),
+		torsoCF * CFrame.new(0, -0.55, 0),
+		hex(HEX_BRASS)
+	)
+	for i = -1, 1 do
+		deco(
+			torso,
+			"BeltPouch",
+			Vector3.new(0.4, 0.45, 0.3),
+			torsoCF * CFrame.new(i * 0.7, -0.75, -M_TORSO.Z / 2 - 0.25),
+			hex(HEX_PACK)
+		)
+	end
+
+	-- The backpack workshop: crate, two gears, a chimney and an antenna with a teal bulb.
+	local packCF = torsoCF * CFrame.new(0, 0.2, M_TORSO.Z / 2 + 0.6)
+	deco(torso, "Backpack", Vector3.new(1.9, 1.9, 1.1), packCF, hex(HEX_PACK))
+	deco(torso, "PackBand", Vector3.new(2, 0.3, 1.2), packCF * CFrame.new(0, 0.5, 0), hex(HEX_BRASS))
+	for _, g in { { -0.55, -0.3, 0.75 }, { 0.5, 0.35, 0.55 } } do
+		deco(
+			torso,
+			"Gear",
+			Vector3.new(0.25, g[3], g[3]),
+			packCF * CFrame.new(g[1], g[2], 0.6) * CFrame.Angles(0, math.pi / 2, 0),
+			hex(HEX_METAL),
+			Enum.PartType.Cylinder
+		)
+	end
+	deco(torso, "Chimney", Vector3.new(0.45, 0.9, 0.45), packCF * CFrame.new(0.6, 1.35, 0.1), hex(HEX_METAL))
+	deco(torso, "Antenna", Vector3.new(0.15, 1.3, 0.15), packCF * CFrame.new(-0.6, 1.55, 0.1), hex(HEX_METAL))
+	local bulb = deco(
+		torso,
+		"AntennaBulb",
+		Vector3.new(0.4, 0.4, 0.4),
+		packCF * CFrame.new(-0.6, 2.25, 0.1),
+		hex(accent),
+		Enum.PartType.Ball
+	)
+	bulb.Material = Enum.Material.Neon
+	bulb.CastShadow = false
+
+	-- Gloves and boots.
+	for _, arm in { rightArm, leftArm } do
+		deco(
+			arm,
+			"Glove",
+			Vector3.new(M_ARM.X + 0.15, 0.5, M_ARM.Z + 0.15),
+			arm.CFrame * CFrame.new(0, -M_ARM.Y / 2 + 0.25, 0),
+			hex(HEX_APRON)
+		)
+	end
+	for _, leg in { rightLeg, leftLeg } do
+		deco(
+			leg,
+			"Boot",
+			Vector3.new(M_LEG.X + 0.15, 0.6, M_LEG.Z + 0.35),
+			leg.CFrame * CFrame.new(0, -M_LEG.Y / 2 + 0.3, -0.1),
+			hex(HEX_BOOTS)
+		)
+	end
+
+	-- The glowing teal wrench, held in the right hand and pointing forward.
+	local hand = rightArm.CFrame * CFrame.new(0, -M_ARM.Y / 2 - 0.1, -0.2)
+	local grip = hand * CFrame.Angles(math.rad(-80), 0, 0) * CFrame.new(0, 0.8, 0)
+	local handle = deco(rightArm, "WrenchHandle", Vector3.new(0.3, 1.8, 0.3), grip, hex(HEX_METAL))
+	handle:SetAttribute("WeaponHandle", true)
+	local jaw = deco(rightArm, "WrenchHead", Vector3.new(0.9, 0.6, 0.35), grip * CFrame.new(0, 1.1, 0), hex(HEX_METAL))
+	jaw:SetAttribute("WeaponHead", true)
+	jaw:SetAttribute(WEAPON_BASE_ATTRIBUTE, HEX_METAL)
+	local glow = deco(rightArm, "WrenchGlow", Vector3.new(0.35, 0.35, 0.4), grip * CFrame.new(0, 1.15, 0), hex(accent))
+	glow.Material = Enum.Material.Neon
+	glow.CastShadow = false
+
+	local humanoid = Instance.new("Humanoid")
+	humanoid.RigType = Enum.HumanoidRigType.R6
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	humanoid.BreakJointsOnDeath = false
+	humanoid.UseJumpPower = false
+	humanoid.JumpHeight = if Combat.JumpInZones then HUB_JUMP_HEIGHT else 0
+	humanoid.WalkSpeed = Combat.MoveSpeed
+	local animator = Instance.new("Animator")
+	animator.Parent = humanoid
+	humanoid.Parent = model
+
+	model.PrimaryPart = root
+	return model
+end
+
+local BUILDERS: { [string]: () -> Model } = { brann = buildBrann, mox = buildMox }
 
 local function setCollisionGroup(model: Instance)
 	for _, d in model:GetDescendants() do
@@ -336,12 +558,73 @@ local function weaponItem(player: Player): Types.Item?
 	return if hero and hero.gear then hero.gear.Weapon else nil
 end
 
+-- The hero the character should look like: the save's active hero once it is loaded (until then
+-- the StarterCharacter, Brann, stands in).
+local function wantedHero(player: Player): string?
+	local Data = registry.Services.DataService
+	local profile = if Data then Data.getProfile(player) else nil
+	if profile == nil then
+		return nil
+	end
+	local id = profile.activeHero
+	return if templates[id] then id else Heroes.Starting
+end
+
+-- Replaces the player's character with a fresh copy of `heroId`'s rig at the same spot. Setting
+-- Player.Character fires CharacterAdded again, which dresses the new rig (nameplate, jump, weapon).
+local function swapRig(player: Player, heroId: string)
+	local template: Model? = templates[heroId]
+	local old = player.Character
+	if template == nil or old == nil or swapping[player] then
+		return
+	end
+	swapping[player] = true
+	local pivot = old:GetPivot()
+	local oldHum = old:FindFirstChildOfClass("Humanoid")
+	local walkSpeed = if oldHum then oldHum.WalkSpeed else Combat.MoveSpeed
+
+	local rig = template:Clone()
+	rig.Name = player.Name
+	rig:SetAttribute(RIG_SWAP_ATTRIBUTE, true)
+	rig:PivotTo(pivot)
+	local hum = rig:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = walkSpeed -- CombatService owns move speed; keep what it set
+	end
+	local AntiCheat = registry.Services.AntiCheatService
+	if AntiCheat and AntiCheat.allowTeleport then
+		AntiCheat.allowTeleport(player)
+	end
+	rig.Parent = Workspace
+	player.Character = rig
+	old:Destroy()
+	local root = rig.PrimaryPart
+	if root then
+		-- Characters are client-simulated; make sure the new one is too (no-op if already).
+		pcall(function()
+			root:SetNetworkOwner(player)
+		end)
+	end
+	swapping[player] = false
+end
+
 local function onCharacterAdded(player: Player, character: Model)
-	if character:GetAttribute(RIG_ATTRIBUTE) == nil then
+	local rigId = character:GetAttribute(RIG_ATTRIBUTE)
+	if rigId == nil then
 		-- Not our rig (spawned before StarterCharacter existed): respawn as the hero.
 		task.defer(function()
 			if player.Parent == Players and player.Character == character then
 				player:LoadCharacter()
+			end
+		end)
+		return
+	end
+	local want = wantedHero(player)
+	if want and want ~= rigId then
+		-- Every (re)spawn starts as the StarterCharacter: become the active hero right here.
+		task.defer(function()
+			if player.Parent == Players and player.Character == character then
+				swapRig(player, want)
 			end
 		end)
 		return
@@ -392,6 +675,7 @@ local function onPlayerRemoving(player: Player)
 	end
 	troves[player] = nil
 	jumpEnabled[player] = nil
+	swapping[player] = nil
 end
 
 ---------------------------------------------------------------------------------------------
@@ -411,10 +695,6 @@ function HeroRigService.Init(reg: Types.Registry)
 		warn("[HeroRigService] collision group setup failed:", err)
 	end
 
-	local brann = buildBrann()
-	setCollisionGroup(brann)
-	templates.brann = brann
-
 	local folder = ReplicatedStorage:FindFirstChild("HeroModels")
 	if folder == nil then
 		folder = Instance.new("Folder")
@@ -422,14 +702,20 @@ function HeroRigService.Init(reg: Types.Registry)
 		folder.Name = "HeroModels"
 		folder.Parent = ReplicatedStorage
 	end
-	local oldTemplate = folder:FindFirstChild(brann.Name)
-	if oldTemplate then
-		oldTemplate:Destroy()
+	-- One template per playable hero, named like the hero (HeroModels.Brann, HeroModels.Mox).
+	for heroId, build in BUILDERS do
+		local rig = build()
+		setCollisionGroup(rig)
+		templates[heroId] = rig
+		local oldTemplate = folder:FindFirstChild(rig.Name)
+		if oldTemplate then
+			oldTemplate:Destroy()
+		end
+		rig.Parent = folder
 	end
-	brann.Parent = folder
 
-	-- Every player spawns as the starting hero (only Brann is playable in the MVP).
-	local starting = templates[Heroes.Starting] or brann
+	-- Every player spawns as the starting hero; CharacterAdded swaps to the active hero.
+	local starting = templates[Heroes.Starting] or templates.brann
 	local oldStarter = StarterPlayer:FindFirstChild("StarterCharacter")
 	if oldStarter then
 		oldStarter:Destroy()
@@ -459,11 +745,24 @@ function HeroRigService.Start()
 			end
 		end)
 	end
-	-- The save may arrive after the first character: refresh the weapon look then.
+	-- The save may arrive after the first character: become the active hero, refresh the weapon.
 	local Data = registry.Services.DataService
 	if Data and Data.onProfileLoaded then
-		Data.onProfileLoaded(function(player: Player, _profile: Types.Profile)
-			HeroRigService.setWeaponLook(player, weaponItem(player))
+		Data.onProfileLoaded(function(player: Player, profile: Types.Profile)
+			local character = player.Character
+			local rigId = if character then character:GetAttribute(RIG_ATTRIBUTE) else nil
+			if rigId ~= nil and rigId ~= profile.activeHero and templates[profile.activeHero] then
+				-- Callbacks must not yield (§1.2); the swap itself does not, but defer past the loader.
+				task.defer(HeroRigService.applyHero, player, profile.activeHero)
+			else
+				HeroRigService.setWeaponLook(player, weaponItem(player))
+			end
+		end)
+	end
+	local Progress = registry.Services.ProgressionService
+	if Progress and Progress.onHeroSwitched then
+		Progress.onHeroSwitched(function(player: Player, heroId: string)
+			task.defer(HeroRigService.applyHero, player, heroId)
 		end)
 	end
 end
@@ -481,19 +780,21 @@ function HeroRigService.setWeaponLook(player: Player, item: Types.Item?)
 	if character == nil then
 		return
 	end
-	local color = hex(HEX_STONE)
-	if item then
-		local base = Items.Bases[item.b]
-		if item.r >= 2 then
-			local rarityHex = Palette.Rarity[item.r] or Palette.Rarity[1]
-			-- Keep it a material, not a light: rarity tint over the stone, no Neon.
-			color = hex(HEX_STONE):Lerp(hex(rarityHex), 0.75)
-		elseif base and base.look == "mallet" then
-			color = hex(HEX_MALLET)
-		end
-	end
 	for _, d in character:GetDescendants() do
 		if d:IsA("BasePart") and d:GetAttribute("WeaponHead") then
+			local baseHex = d:GetAttribute(WEAPON_BASE_ATTRIBUTE)
+			local plain = hex(if type(baseHex) == "string" then baseHex else HEX_STONE)
+			local color = plain
+			if item then
+				local base = Items.Bases[item.b]
+				if item.r >= 2 then
+					local rarityHex = Palette.Rarity[item.r] or Palette.Rarity[1]
+					-- Keep it a material, not a light: rarity tint over the head, no Neon.
+					color = plain:Lerp(hex(rarityHex), 0.75)
+				elseif base and base.look == "mallet" then
+					color = hex(HEX_MALLET)
+				end
+			end
 			d.Color = color
 		end
 	end
@@ -503,5 +804,21 @@ function HeroRigService.setJumpEnabled(player: Player, on: boolean)
 	jumpEnabled[player] = on
 	applyJump(player)
 end
+
+-- [v2] Rebuild the character as `heroId`, keeping its position (Hero station switch, late load).
+function HeroRigService.applyHero(player: Player, heroId: string)
+	local template: Model? = templates[heroId]
+	if player.Parent ~= Players or template == nil then
+		return
+	end
+	local character = player.Character
+	if character == nil or character:GetAttribute(RIG_ATTRIBUTE) == heroId then
+		return -- no character yet (CharacterAdded will pick the right rig) or already that hero
+	end
+	swapRig(player, heroId)
+end
+
+-- Attribute name ZoneService checks on CharacterAdded (a swapped rig is not a respawn).
+HeroRigService.RigSwapAttribute = RIG_SWAP_ATTRIBUTE
 
 return HeroRigService

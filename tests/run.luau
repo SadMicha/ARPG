@@ -67,6 +67,84 @@ local SPECS: { { any } } = {
 		end,
 	},
 	{
+		"Sparks",
+		function()
+			return require("./specs/Sparks")
+		end,
+	},
+	{
+		"Legendary",
+		function()
+			return require("./specs/Legendary")
+		end,
+	},
+	{
+		"PartyScaling",
+		function()
+			return require("./specs/PartyScaling")
+		end,
+	},
+	{
+		"Forge",
+		function()
+			return require("./specs/Forge")
+		end,
+	},
+	{
+		"BadLuck",
+		function()
+			return require("./specs/BadLuck")
+		end,
+	},
+	{
+		"SummonBudget",
+		function()
+			return require("./specs/SummonBudget")
+		end,
+	},
+	{
+		"RoomPlan",
+		function()
+			return require("./specs/RoomPlan")
+		end,
+	},
+	{
+		"DailyGoals",
+		function()
+			return require("./specs/DailyGoals")
+		end,
+	},
+	{
+		"SaveMigration",
+		function()
+			return require("./specs/SaveMigration")
+		end,
+	},
+	{
+		"ArgCheck",
+		function()
+			return require("./specs/ArgCheck")
+		end,
+	},
+	{
+		"Unlocks",
+		function()
+			return require("./specs/Unlocks")
+		end,
+	},
+	{
+		"AlphaConfig",
+		function()
+			return require("./specs/AlphaConfig")
+		end,
+	},
+	{
+		"Budget",
+		function()
+			return require("./specs/Budget")
+		end,
+	},
+	{
 		"ConfigIntegrity",
 		function()
 			return require("./specs/ConfigIntegrity")

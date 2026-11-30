@@ -4,6 +4,9 @@
 -- Tap/click sends Intent Pickup; far labels make the hero walk over (the server's walk-over pickup
 -- does the rest). At most Budgets.LootLabels are visible; the lowest Power hides first.
 --
+-- [v2] Legendary labels: the power's name in Legend Amber, the ★ marker, a thicker outline, the
+-- 4× beam (VFXController.lootBeam with rarity 4) and a star on the minimap until it is picked up.
+--
 -- Labels live in PlayerGui (BillboardGuis are only clickable there) and are adorned to invisible
 -- anchor parts in Workspace.ClientFx.
 
@@ -216,6 +219,10 @@ local function removePopping(label: Label)
 	end
 end
 
+local function markerId(itemId: number): string
+	return "loot:" .. tostring(itemId)
+end
+
 local function release(itemId: number)
 	local label = active[itemId]
 	if label == nil then
@@ -228,6 +235,12 @@ local function release(itemId: number)
 	if VFX and VFX.clearLootBeam then
 		VFX.clearLootBeam(itemId)
 	end
+	if label.rarity >= Protocol.Rarity.Legendary then
+		local Minimap = controller("MinimapController")
+		if Minimap and Minimap.removeMarker then
+			Minimap.removeMarker(markerId(itemId))
+		end
+	end
 	labelPool:Release(label)
 	applyCap()
 end
@@ -238,6 +251,13 @@ local function landed(label: Label)
 		local VFX = controller("VFXController")
 		if VFX and VFX.lootBeam then
 			VFX.lootBeam(label.itemId, Vector3.new(label.x, 0, label.z), label.rarity)
+		end
+	end
+	if label.rarity >= Protocol.Rarity.Legendary then
+		-- A Legendary must never be missed: a minimap star until it is picked up (03 §5).
+		local Minimap = controller("MinimapController")
+		if Minimap and Minimap.addMarker then
+			Minimap.addMarker(markerId(label.itemId), label.x, label.z, "legendary", Items.GroundLootLifetime)
 		end
 	end
 end
@@ -311,11 +331,14 @@ local function onDropped(ev: any)
 
 	local color = Theme.rarityColor(label.rarity)
 	label.stroke.Color = color
-	label.stroke.Thickness = if label.rarity >= Protocol.Rarity.Rare then 3 else 2
+	label.stroke.Thickness = if label.rarity >= Protocol.Rarity.Legendary
+		then 4
+		elseif label.rarity >= Protocol.Rarity.Rare then 3
+		else 2
 	label.marker.Text = Theme.RarityMarkerText[label.rarity] or ""
 	label.marker.TextColor3 = color
-	local base = Items.Bases[tonumber(item.b) or 0]
-	label.name.Text = if base then base.name else "Item"
+	-- ItemInfo.name gives a Legendary its power's name ("Thundernap Hammer").
+	label.name.Text = if Items.Bases[tonumber(item.b) or 0] then ItemInfo.name(item :: Item) else "Item"
 	label.name.TextColor3 = color
 	local delta = tonumber(ev.delta) or 0
 	if ev.isUpgrade and delta > 0 then

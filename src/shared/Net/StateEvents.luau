@@ -103,7 +103,8 @@ local function ensureListening()
 		for _, ev in batch do
 			local list = handlers[ev.k]
 			if list then
-				for _, fn in list do
+				-- A copy: a handler that unsubscribes itself would shift the live list and skip the next.
+				for _, fn in table.clone(list) do
 					-- One broken handler must not swallow the rest of the batch.
 					xpcall(fn, function(err: unknown)
 						warn("[StateEvents] handler error for kind", ev.k, err)

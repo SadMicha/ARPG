@@ -322,6 +322,41 @@ function Widgets.tween(target: Instance, seconds: number, props: { [string]: any
 	return t
 end
 
+-- Turns off a label's Ink outline (dark text on parchment reads better without it).
+function Widgets.noStroke(l: TextLabel)
+	local st = l:FindFirstChildOfClass("UIStroke")
+	if st then
+		st.Enabled = false
+	end
+end
+
+-- Pulsing cyan outline that says "press this" (Simple Mode, 05 §3.1 step 3). Returns a stop fn
+-- that restores the original outline; calling it twice is harmless.
+function Widgets.glow(target: GuiObject, color: Color3?): () -> ()
+	local ring = Instance.new("UIStroke")
+	ring.Name = "Glow"
+	ring.Color = color or Theme.Cyan
+	ring.Thickness = 5
+	ring.Transparency = 0
+	ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	ring.Parent = target
+	local tween = TweenService:Create(
+		ring,
+		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Thickness = 9, Transparency = 0.6 }
+	)
+	tween:Play()
+	local stopped = false
+	return function()
+		if stopped then
+			return
+		end
+		stopped = true
+		tween:Cancel()
+		ring:Destroy()
+	end
+end
+
 -- Key/button glyph chip ("Q", "Space", "RT") in the toy style.
 function Widgets.keyChip(parent: Instance?, name: string, text: string, textPx: number): (Frame, TextLabel)
 	local width = math.max(textPx + 12, #text * textPx * 0.6 + 16)

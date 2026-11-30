@@ -4,11 +4,25 @@
 -- controller only turns presses into UseSkill/Dodge intents with an aim point, predicts cooldowns
 -- and dodge charges for the HUD, and plays the local half of movement skills (the hero's character
 -- is client-owned, so the client rolls/leaps it and the server grants the AntiCheat burst).
+--
+-- [v2]
+-- - Skills come from the ACTIVE hero, resolved exactly like the server's loadout (Sparks.applyPick
+--   -> Legendary.resolveSkill), rebuilt on HeroSwitched, SparksChanged and gear changes. This copy
+--   is only for prediction (aim, cooldown, uses); the server re-checks every cast.
+-- - "Uses" (Double Leap, Two Mines): the cooldown starts at the first use of a full set and gives
+--   every use back when it ends, the same rule CombatService applies.
+-- - Mox: Bolt Wrench auto-aims the first target like Attack; Turret Pop and Magnet Mine aim like
+--   circle skills (a ground point); Mega Gizmo has no aim (sends the hero's own position).
+-- - Input modes: "run" (zones: combat bindings) and "hub" (Lumen Square: no combat; E / ButtonX
+--   are left to the station ProximityPrompts, M opens the Map, H the Hero screen). The mode
+--   follows StateEvent Room; "hub" = combat off.
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -20,6 +34,8 @@ local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local AutoAim = require(Shared.Logic.AutoAim)
 local Damage = require(Shared.Logic.Damage)
+local Legendary = require(Shared.Logic.Legendary)
+local Sparks = require(Shared.Logic.Sparks)
 local Power = require(Shared.Logic.Power)
 local Shapes2D = require(Shared.Logic.Shapes2D)
 local TokenBucket = require(Shared.Logic.TokenBucket)
@@ -27,6 +43,8 @@ local Skills = require(Shared.Config.Skills)
 local Combat = require(Shared.Config.Combat)
 local Heroes = require(Shared.Config.Heroes)
 local Budgets = require(Shared.Config.Budgets)
+local SparksConfig = require(Shared.Config.Sparks)
+local Legendaries = require(Shared.Config.Legendaries)
 local Trove = require(Shared.Util.Trove)
 
 -- Local constants (input feel, not design numbers; listed as gaps).
@@ -37,6 +55,11 @@ local BODY_RADIUS = 1.5 -- keep this far from walls when rolling/leaping into th
 local TARGET_REFRESH = 0.1 -- seconds between auto-aim chevron updates
 local LOCAL_COOLDOWN_SLACK = 0.05 -- fire this early; the server allows Combat.CooldownGrace
 local ACTION_PRIORITY = Enum.ContextActionPriority.High.Value
+local PROMPT_REACH_SLACK = 1 -- studs beyond MaxActivationDistance still counted as "at" a prompt
+
+-- Actions bound only in runs/prologue; the hub leaves these keys to ProximityPrompts.
+local COMBAT_ACTIONS = { "ShardfallAttack", "ShardfallSkill1", "ShardfallSkill2", "ShardfallSuper", "ShardfallDodge" }
+local HUB_ACTIONS = { "ShardfallMap", "ShardfallHero" }
 
 local SLOT_KEYS = { "attack", "skill1", "skill2", "super" }
 local STAT_COUNT = Protocol.Stat.MoveSpeed -- Protocol.Stat indices run 1..5
@@ -51,6 +74,11 @@ local remotes: Remotes.RemoteSet
 local inputKind = "KeyboardMouse"
 local kindListeners: { (string) -> () } = {}
 local actionListeners: { (string, string) -> () } = {}
+local modeListeners: { (string) -> () } = {}
+local mode = "run" -- "run" | "hub"
+local boundActions: { [string]: boolean } = {}
+local actionHandlers: { [string]: { fn: (string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult, keys: { any } } } =
+	{}
 
 local enabled = true
 local combatEnabled = true
@@ -59,6 +87,8 @@ local alive = true
 -- Cooldown prediction (server is the truth; SkillRejected corrects us).
 local readyAt: { [string]: number } = {}
 local totalCooldown: { [string]: number } = {}
+local usesLeft: { [string]: number } = {} -- skills with `charges` > 1 (nil = full)
+local loadout: { [string]: { [string]: any } } = {} -- slotKey -> resolved skill def (read-only)
 local cooldownMult = 1
 local intervalMult = 1
 local statTotals: { number } = {}
@@ -135,10 +165,62 @@ local function heroDef(): any
 	return (Heroes :: any)[id] or (Heroes :: any)[Heroes.Starting]
 end
 
-local function skillFor(slotKey: string): any
+local function baseSkillFor(slotKey: string): any
 	local hero = heroDef()
 	local id = hero and hero.skills and hero.skills[slotKey]
 	return if id then (Skills :: any)[id] else nil
+end
+
+-- The resolved def (Sparks + Legendaries); falls back to the Config def before the profile loads.
+local function skillFor(slotKey: string): any
+	return loadout[slotKey] or baseSkillFor(slotKey)
+end
+
+local function maxUses(skill: any): number
+	return math.max(1, math.floor(tonumber(skill and skill.charges) or 1))
+end
+
+-- Same pipeline as CombatService.buildLoadout, for prediction only.
+local function rebuildLoadout()
+	local profile = ClientState.get()
+	local heroId = if profile then profile.activeHero else Heroes.Starting
+	local hero = (Heroes :: any)[heroId] or (Heroes :: any)[Heroes.Starting]
+	local save = ClientState.hero()
+	local picks: { [string]: string } = if save and save.sparks then save.sparks else {}
+	local lps: { number } = {}
+	if save and save.gear then
+		for _, item in save.gear do
+			if type(item.lp) == "number" and item.lp > 0 then
+				table.insert(lps, item.lp)
+			end
+		end
+	end
+	local heroSparks = (SparksConfig :: any)[hero.id]
+	local effects = Legendary.effectsFor(hero.id, lps, Legendaries.List :: any)
+	table.clear(loadout)
+	for _, slotKey in SLOT_KEYS do
+		local base = (Skills :: any)[hero.skills and hero.skills[slotKey] or ""]
+		if base then
+			local def = Sparks.applyPick(base, if heroSparks then heroSparks[slotKey] else nil, picks[slotKey])
+			def = Legendary.resolveSkill(def, effects)
+			if def.projectiles then
+				def.projectiles = math.min(def.projectiles, Budgets.MaxProjectilesPerCast)
+			end
+			loadout[slotKey] = def
+			local cap = maxUses(def)
+			if usesLeft[slotKey] and usesLeft[slotKey] > cap then
+				usesLeft[slotKey] = cap
+			end
+		end
+	end
+end
+
+-- Gives every use back once the set's cooldown has ended (CombatService rule).
+local function refillUses(slotKey: string, now: number)
+	local left = usesLeft[slotKey]
+	if left and now >= (readyAt[slotKey] or 0) - LOCAL_COOLDOWN_SLACK then
+		usesLeft[slotKey] = nil
+	end
 end
 
 local function kindFromInputType(t: Enum.UserInputType): string?
@@ -172,6 +254,7 @@ local function setInputKind(kind: string)
 end
 
 local function refreshStatMults()
+	rebuildLoadout()
 	local hero = ClientState.hero()
 	local cdPct = 0
 	if hero then
@@ -383,7 +466,16 @@ local function cast(slotKey: string, explicitX: number?, explicitZ: number?, qui
 		return false
 	end
 	local now = os.clock()
-	if now < (readyAt[slotKey] or 0) - LOCAL_COOLDOWN_SLACK then
+	local uses = maxUses(skill)
+	if uses > 1 then
+		refillUses(slotKey, now)
+		if (usesLeft[slotKey] or uses) <= 0 then
+			if not quiet then
+				emit(slotKey, "rejected")
+			end
+			return false
+		end
+	elseif now < (readyAt[slotKey] or 0) - LOCAL_COOLDOWN_SLACK then
 		if not quiet then
 			emit(slotKey, "rejected")
 		end
@@ -395,7 +487,10 @@ local function cast(slotKey: string, explicitX: number?, explicitZ: number?, qui
 
 	local p = root.Position
 	local ox, oz = p.X, p.Z
-	local tx, tz, target = aimFor(skill, ox, oz, explicitX, explicitZ)
+	local tx, tz, target = ox, oz, 0
+	if skill.shape ~= "buff" then
+		tx, tz, target = aimFor(skill, ox, oz, explicitX, explicitZ)
+	end
 	local dirX, dirZ = Shapes2D.normalize(tx - ox, tz - oz)
 	if dirX == 0 and dirZ == 0 then
 		dirX, dirZ = facingX, facingZ
@@ -404,7 +499,16 @@ local function cast(slotKey: string, explicitX: number?, explicitZ: number?, qui
 
 	remotes.UseSkill:FireServer(slot, Vector2.new(tx, tz))
 
-	readyAt[slotKey] = math.max(now, readyAt[slotKey] or 0) + (totalCooldown[slotKey] or skill.cooldown or 0)
+	local total = totalCooldown[slotKey] or skill.cooldown or 0
+	if uses > 1 then
+		local left = usesLeft[slotKey] or uses
+		if left >= uses then
+			readyAt[slotKey] = now + total -- the first use of a full set starts the cooldown
+		end
+		usesLeft[slotKey] = left - 1
+	else
+		readyAt[slotKey] = math.max(now, readyAt[slotKey] or 0) + total
+	end
 	if slotKey == "attack" and target ~= 0 then
 		stickyId = target
 	end
@@ -423,7 +527,8 @@ local function cast(slotKey: string, explicitX: number?, explicitZ: number?, qui
 
 	local VFXController = controller("VFXController")
 	if VFXController and VFXController.playSkill then
-		if skill.shape == "circle" then
+		-- Placed skills draw at the aim point; everything else starts at the hero.
+		if skill.shape == "circle" or skill.shape == "summon" then
 			VFXController.playSkill(slotKey, tx, tz, dirX, dirZ)
 		else
 			VFXController.playSkill(slotKey, ox, oz, dirX, dirZ)
@@ -647,11 +752,141 @@ local function onPickupAction(_name: string, state: Enum.UserInputState, _input:
 	return PASS
 end
 
-local function bind(name: string, fn: (string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult, ...: any)
-	ContextActionService:BindActionAtPriority(name, fn, false, ACTION_PRIORITY, ...)
-	trove:Add(function()
+local function onMapAction(_name: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
+	if state ~= Enum.UserInputState.Begin or not enabled then
+		return PASS
+	end
+	local Map = controller("MapController")
+	if Map == nil or not ClientState.isUnlocked("map") then
+		return PASS
+	end
+	if Map.isOpen and Map.isOpen() then
+		if Map.close then
+			Map.close()
+		end
+	elseif Map.open then
+		Map.open()
+	end
+	return SINK
+end
+
+local nearestPrompt: () -> ProximityPrompt? -- defined with the prompt helpers below
+
+local function onHeroAction(_name: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
+	if state ~= Enum.UserInputState.Begin or not enabled or mode ~= "hub" then
+		return PASS
+	end
+	local Picker = controller("HeroPickerController")
+	if Picker == nil or not ClientState.isUnlocked("heroStation") then
+		return PASS
+	end
+	if Picker.isOpen and Picker.isOpen() then
+		if Picker.close then
+			Picker.close()
+		end
+		return SINK
+	end
+	-- The server only switches heroes at the Hero station (HubService.canSwitchHero), so the
+	-- hotkey opens the picker there too instead of failing later with "notInHub".
+	local prompt = nearestPrompt()
+	local anchor = if prompt then prompt.Parent else nil
+	if anchor == nil or anchor:GetAttribute(Protocol.Attr.StationId) ~= Protocol.StationId.Hero then
+		return PASS
+	end
+	if Picker.open then
+		Picker.open()
+	end
+	return SINK
+end
+
+-- Actions are registered once and (un)bound per input mode, so a mode switch never leaks.
+local function register(
+	name: string,
+	fn: (string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult,
+	...: any
+)
+	actionHandlers[name] = { fn = fn, keys = { ... } }
+end
+
+local function setBound(name: string, on: boolean)
+	local entry = actionHandlers[name]
+	if entry == nil or (boundActions[name] == true) == on then
+		return
+	end
+	if on then
+		ContextActionService:BindActionAtPriority(name, entry.fn, false, ACTION_PRIORITY, table.unpack(entry.keys))
+		boundActions[name] = true
+	else
 		ContextActionService:UnbindAction(name)
-	end)
+		boundActions[name] = nil
+	end
+end
+
+local function applyBindings()
+	local hub = mode == "hub"
+	for _, name in COMBAT_ACTIONS do
+		setBound(name, not hub)
+	end
+	for _, name in HUB_ACTIONS do
+		setBound(name, hub)
+	end
+	setBound("ShardfallBag", true)
+	setBound("ShardfallPickup", not hub)
+	setBound("ShardfallMapAnywhere", not hub)
+end
+
+---------------------------------------------------------------------------------------------
+-- Station interaction (hub ProximityPrompts; also Lumi and other Interactables)
+
+local shownPrompts: { [ProximityPrompt]: boolean } = {}
+
+local function promptPosition(prompt: ProximityPrompt): Vector3?
+	local parent = prompt.Parent
+	if parent == nil then
+		return nil
+	elseif parent:IsA("BasePart") then
+		return parent.Position
+	elseif parent:IsA("Attachment") then
+		return parent.WorldPosition
+	elseif parent:IsA("Model") then
+		return parent:GetPivot().Position
+	end
+	return nil
+end
+
+function nearestPrompt(): ProximityPrompt?
+	local root = heroRoot()
+	if root == nil then
+		return nil
+	end
+	local best: ProximityPrompt? = nil
+	local bestD = math.huge
+	for prompt in shownPrompts do
+		local pos = if prompt.Enabled then promptPosition(prompt) else nil
+		if pos then
+			local d = (pos - root.Position).Magnitude
+			if d <= prompt.MaxActivationDistance + PROMPT_REACH_SLACK and d < bestD then
+				best, bestD = prompt, d
+			end
+		end
+	end
+	return best
+end
+
+local function setMode(newMode: string)
+	if newMode == mode then
+		return
+	end
+	mode = newMode
+	releaseAll()
+	if next(actionHandlers) ~= nil then
+		applyBindings()
+	end
+	for _, fn in table.clone(modeListeners) do
+		xpcall(fn, function(err: unknown)
+			warn("[InputController] onModeChanged listener error:", err)
+		end, newMode)
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -740,6 +975,14 @@ function InputController.getCooldown(slotKey: string): (number, number)
 		return left, Skills.Dodge.recharge
 	end
 	local total = totalCooldown[slotKey] or 0
+	local skill = skillFor(slotKey)
+	if maxUses(skill) > 1 then
+		refillUses(slotKey, os.clock())
+		-- A use in hand means the button works now; the sweep shows only when all are spent.
+		if (usesLeft[slotKey] or maxUses(skill)) > 0 then
+			return 0, total
+		end
+	end
 	return math.max(0, (readyAt[slotKey] or 0) - os.clock()), total
 end
 
@@ -776,6 +1019,54 @@ function InputController.getSkillId(slotKey: string): string?
 	return if skill then skill.id else nil
 end
 
+-- [v2] (uses left, max uses) for skills with `charges` (Double Leap, Two Mines); (1, 1) otherwise.
+function InputController.getUses(slotKey: string): (number, number)
+	local skill = skillFor(slotKey)
+	local max = maxUses(skill)
+	if max <= 1 then
+		return 1, 1
+	end
+	refillUses(slotKey, os.clock())
+	return usesLeft[slotKey] or max, max
+end
+
+-- [v2] The client copy of the resolved skill (Sparks + Legendaries). Read-only.
+function InputController.getResolvedSkill(slotKey: string): { [string]: any }?
+	return loadout[slotKey]
+end
+
+-- Extension (contract gap): "run" | "hub" input mode, and a listener for changes.
+function InputController.getMode(): string
+	return mode
+end
+
+function InputController.onModeChanged(fn: (string) -> ()): () -> ()
+	table.insert(modeListeners, fn)
+	return function()
+		local i = table.find(modeListeners, fn)
+		if i then
+			table.remove(modeListeners, i)
+		end
+	end
+end
+
+-- Extension (contract gap): triggers the nearest shown ProximityPrompt (station, Lumi, statue).
+-- For HUD "Talk/Open" buttons and touch players who tap a big button instead of the prompt.
+function InputController.interactNearest(): boolean
+	local prompt = nearestPrompt()
+	if prompt == nil then
+		return false
+	end
+	prompt:InputHoldBegin()
+	prompt:InputHoldEnd()
+	return true
+end
+
+-- Extension (contract gap): the prompt interactNearest would trigger (HUD can show its name).
+function InputController.getNearestPrompt(): ProximityPrompt?
+	return nearestPrompt()
+end
+
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
 
@@ -800,9 +1091,16 @@ local function applyServerEvents()
 		if slotKey == nil then
 			return
 		end
-		local readyIn = tonumber(ev.readyIn) or 0
-		readyAt[slotKey] = os.clock() + math.max(0, readyIn)
-		emit(slotKey, "rejected")
+		local readyIn = math.max(0, tonumber(ev.readyIn) or 0)
+		readyAt[slotKey] = os.clock() + readyIn
+		if readyIn <= 0 then
+			usesLeft[slotKey] = nil -- "reset" (Prismcatch) or a stale cooldown: all uses back
+		elseif ev.reason == "cooldown" and maxUses(skillFor(slotKey)) > 1 then
+			usesLeft[slotKey] = 0
+		end
+		if ev.reason ~= "reset" then
+			emit(slotKey, "rejected")
+		end
 	end))
 	trove:Add(StateEvents.on(E.Dodged, function(ev)
 		local now = os.clock()
@@ -823,7 +1121,15 @@ local function applyServerEvents()
 	trove:Add(StateEvents.on(E.Respawned, function()
 		alive = true
 		table.clear(readyAt) -- the server respawns with cooldowns ready
+		table.clear(usesLeft)
 		dodgeCharges = Skills.Dodge.charges
+	end))
+	trove:Add(StateEvents.on(E.HeroSwitched, function()
+		-- A different hero: none of the old cooldowns mean anything any more.
+		table.clear(readyAt)
+		table.clear(usesLeft)
+		stickyId = 0
+		refreshStatMults()
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function()
 		motion.active = false
@@ -841,12 +1147,28 @@ function InputController.Init(reg: Types.Registry)
 	if last then
 		inputKind = last
 	end
+	-- The Hub place never fights: start in hub mode before the first Room event arrives.
+	if ClientState.placeKind() == "Hub" then
+		mode = "hub"
+		combatEnabled = false
+	end
 	refreshStatMults()
 end
 
 function InputController.Start()
 	remotes = Remotes.wait()
 	loadControls()
+
+	-- Reset Character would skip the co-op revive ring (the server also treats it as a normal
+	-- death). SetCore throws until the CoreScripts registered it, so retry for a while.
+	task.spawn(function()
+		for _ = 1, 30 do
+			if pcall(StarterGui.SetCore, StarterGui, "ResetButtonCallback", false) then
+				return
+			end
+			task.wait(1)
+		end
+	end)
 
 	trove:Connect(UserInputService.LastInputTypeChanged, function(t: Enum.UserInputType)
 		local kind = kindFromInputType(t)
@@ -865,13 +1187,31 @@ function InputController.Start()
 		end
 	end)
 
-	bind("ShardfallAttack", onAttackAction, Enum.UserInputType.MouseButton1, Enum.KeyCode.ButtonR2)
-	bind("ShardfallSkill1", skillAction("skill1"), Enum.KeyCode.Q, Enum.KeyCode.ButtonX)
-	bind("ShardfallSkill2", skillAction("skill2"), Enum.KeyCode.E, Enum.KeyCode.ButtonY)
-	bind("ShardfallSuper", skillAction("super"), Enum.KeyCode.R, Enum.KeyCode.ButtonB)
-	bind("ShardfallDodge", onDodgeAction, Enum.KeyCode.Space, Enum.KeyCode.ButtonA)
-	bind("ShardfallBag", onBagAction, Enum.KeyCode.B, Enum.KeyCode.DPadUp)
-	bind("ShardfallPickup", onPickupAction, Enum.KeyCode.ButtonL1)
+	register("ShardfallAttack", onAttackAction, Enum.UserInputType.MouseButton1, Enum.KeyCode.ButtonR2)
+	register("ShardfallSkill1", skillAction("skill1"), Enum.KeyCode.Q, Enum.KeyCode.ButtonX)
+	register("ShardfallSkill2", skillAction("skill2"), Enum.KeyCode.E, Enum.KeyCode.ButtonY)
+	register("ShardfallSuper", skillAction("super"), Enum.KeyCode.R, Enum.KeyCode.ButtonB)
+	register("ShardfallDodge", onDodgeAction, Enum.KeyCode.Space, Enum.KeyCode.ButtonA)
+	register("ShardfallBag", onBagAction, Enum.KeyCode.B, Enum.KeyCode.DPadUp)
+	register("ShardfallPickup", onPickupAction, Enum.KeyCode.ButtonL1)
+	-- Hub: M = Map, H = Hero screen (gamepad: D-pad right / left). Runs: M shows the room map.
+	register("ShardfallMap", onMapAction, Enum.KeyCode.M, Enum.KeyCode.DPadRight)
+	register("ShardfallMapAnywhere", onMapAction, Enum.KeyCode.M)
+	register("ShardfallHero", onHeroAction, Enum.KeyCode.H, Enum.KeyCode.DPadLeft)
+	applyBindings()
+	trove:Add(function()
+		for name in boundActions do
+			ContextActionService:UnbindAction(name)
+		end
+		table.clear(boundActions)
+	end)
+
+	trove:Connect(ProximityPromptService.PromptShown, function(prompt: ProximityPrompt)
+		shownPrompts[prompt] = true
+	end)
+	trove:Connect(ProximityPromptService.PromptHidden, function(prompt: ProximityPrompt)
+		shownPrompts[prompt] = nil
+	end)
 
 	trove:Connect(RunService.Heartbeat, onHeartbeat)
 	-- Scripted roll/leap runs before physics so the humanoid never fights the CFrame we set.
@@ -884,11 +1224,20 @@ function InputController.Start()
 	-- StateEvent Room is the one signal for combat on/off: the hub (roomId "hub") has none.
 	local function applyRoom()
 		if ClientState.room() ~= "" then
-			InputController.setCombatEnabled(not ClientState.inHub())
+			local hub = ClientState.inHub()
+			InputController.setCombatEnabled(not hub)
+			setMode(if hub then "hub" else "run")
 		end
 	end
 	trove:Add(ClientState.onChanged(function(what)
-		if what == "gear" or what == "profile" or what == "level" or what == "stats" then
+		if
+			what == "gear"
+			or what == "profile"
+			or what == "level"
+			or what == "stats"
+			or what == "hero"
+			or what == "sparks"
+		then
 			refreshStatMults()
 		end
 		if what == "room" then

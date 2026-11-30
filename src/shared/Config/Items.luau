@@ -23,6 +23,16 @@ local Bases: { Base } = {
 	{ name = "Tidewalker Boots", slot = "Boots", look = "boots" }, -- 12
 	{ name = "Seaglass Charm", slot = "Charm", look = "gem" }, -- 13
 	{ name = "Sunshard Charm", slot = "Charm", look = "gem" }, -- 14
+	-- Alpha: Mox wrenches and Glimmerwood gear
+	{ name = "Tin Wrench", slot = "Weapon", weaponType = "wrench", look = "wrench" }, -- 15 Mox starter
+	{ name = "Glowbolt Wrench", slot = "Weapon", weaponType = "wrench", look = "wrench" }, -- 16 Mox first drop
+	{ name = "Copperlight Spanner", slot = "Weapon", weaponType = "wrench", look = "spanner" }, -- 17
+	{ name = "Mossbark Hammer", slot = "Weapon", weaponType = "hammer", look = "hammer" }, -- 18
+	{ name = "Acorn Cap", slot = "Helmet", look = "cap" }, -- 19
+	{ name = "Barkweave Vest", slot = "Armor", look = "vest" }, -- 20
+	{ name = "Vine Wraps", slot = "Gloves", look = "wraps" }, -- 21
+	{ name = "Mossy Treads", slot = "Boots", look = "boots" }, -- 22
+	{ name = "Lantern Charm", slot = "Charm", look = "gem" }, -- 23
 }
 
 local Items = {
@@ -72,7 +82,12 @@ local Items = {
 
 	-- Containers (03 §6)
 	BagSize = 30,
-	StashSize = 60,
+	StashSize = 60, -- = StashBaseTabs × StashTabSize; bought/free tabs add StashTabSize each (Beta)
+	StashTabSize = 30,
+	StashBaseTabs = 2,
+	FreeStashTabLevel = 20, -- ladder "stashTab3"
+	MaxBoughtStashTabs = 4,
+	StashHubOnly = true, -- StashMove only in the hub, within AntiCheat.StationRange of the Stash
 	GroundLootLifetime = 90,
 	PickupRange = 12, -- tap a label: server distance check
 	WalkOverPickupRadius = 3, -- walking over loot picks it up (server proximity check)
@@ -80,7 +95,7 @@ local Items = {
 	-- Selling (03 §7): price = SellPrice[rarity] × item level.
 	SellPrice = { 1, 3, 10, 40 },
 
-	-- Weapon type per hero for smart loot (03 §1). MVP only has hammers.
+	-- Weapon type per hero for smart loot (03 §1).
 	WeaponTypeByHero = { brann = "hammer", vela = "crossbow", mox = "wrench" },
 
 	-- APPEND ONLY. weaponType only on weapons.

@@ -19,6 +19,14 @@ local Audio = {
 		fadeIn = 0.8,
 		fadeOutAfterClear = 4,
 	},
+	-- Music tracks (06 §11): AudioController.playMusic(trackKey). Each entry names AssetIds.Music
+	-- keys; fight = nil means one stem only. Ids are 0 until uploaded: the controller skips them.
+	Tracks = {
+		SunfallCove = { explore = "SunfallCoveExplore", fight = "SunfallCoveFight" },
+		LumenSquare = { explore = "LumenSquareExplore" }, -- no Fight stem in the hub
+		Glimmerwood = { explore = "GlimmerwoodExplore", fight = "GlimmerwoodFight" },
+		Boss = { explore = "BossTheme" }, -- shared boss theme (bosses and mini-bosses)
+	},
 	BarkCooldown = 8,
 	PitchVariants = 3,
 }

@@ -5,6 +5,12 @@
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
+      },
+      "PlaceKind": {
+        "$className": "StringValue",
+        "$properties": {
+          "Value": "Dev"
+        }
       }
     },
     "ServerScriptService": {

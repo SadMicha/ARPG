@@ -1,7 +1,13 @@
 --!strict
--- Enemy archetypes for the MVP (01 §11, §13; 05 §2): Swarmer (Crystal Crab), Brute (Bristle
--- Boar), the Elite rule, and the prologue boss Old Crackshell. typeId goes over the network in
--- snapshots (u8): never renumber. Zero requires.
+-- Enemy archetypes (01 §11, §13; 04 §3.3; 05 §2). Prologue: Swarmer (Crystal Crab), Brute, Old
+-- Crackshell. Alpha: all 7 archetypes in Glimmerwood skins on the 7 shared rigs (`rig`), Elite
+-- modifiers, the mini-bosses Bristleback and Puffcap Mother and the boss Old Thornhorn.
+-- typeId goes over the network in snapshots (u8): never renumber (1-19 enemies, 20+ Config/Summons).
+-- Zero requires.
+--
+-- Attack fields: shape "circle" | "cone" | "line" | "projectile" | "explode" | "shield" | "spawn";
+-- range = start the attack within this many studs; telegraph = red wind-up (>= 0.5 s for anything
+-- over 10% of a hero's Health, bosses >= 1 s); damage scales with the zone level.
 --
 -- Level scaling: hp × (1 + HpPerLevel × (L − 1)), damage × (1 + DamagePerLevel × (L − 1)),
 -- where L is the zone level. Bosses with fixedStats = true do not scale.
@@ -10,9 +16,13 @@ local Enemies = {
 	HpPerLevel = 0.2,
 	DamagePerLevel = 0.15,
 
-	-- Party scaling (04 §7.3). Unused solo, kept so the formula has one home.
+	-- Party scaling (04 §7.3), applied by Logic/PartyScaling.
 	PartyHpPerExtra = 0.7,
-	BossPartyHpPerExtra = 0.8,
+	BossPartyHpPerExtra = 0.8, -- mini-bosses and bosses
+	PartyEnemiesPerExtra = 0.15, -- +15% enemies per extra player, still capped by Budgets.MaxActiveEnemies
+
+	-- The 7 shared rigs (06 §3.2). EntityRenderer builds one pooled placeholder model per rig + skin.
+	Rigs = { "Swarmer", "Brute", "Shooter", "Charger", "Bomber", "Support", "Spawner" },
 
 	-- AIService tuning shared by every archetype.
 	AI = {
@@ -34,12 +44,27 @@ local Enemies = {
 		separationStrength = 6, -- studs/s of push when two pack members fully overlap
 	},
 
-	TypeIdToKey = { [1] = "crab", [2] = "brute", [3] = "crackshell" },
+	TypeIdToKey = {
+		[1] = "crab",
+		[2] = "brute",
+		[3] = "crackshell",
+		[4] = "acornBeetle",
+		[5] = "stumpGolem",
+		[6] = "seedSpitter",
+		[7] = "bristleBoar",
+		[8] = "popPod",
+		[9] = "lanternKeeper",
+		[10] = "logNest",
+		[11] = "bristleback",
+		[12] = "puffcapMother",
+		[13] = "thornhorn",
+	},
 
 	crab = {
 		key = "crab",
 		typeId = 1,
 		archetype = "Swarmer",
+		rig = "Swarmer",
 		name = "Crystal Crab",
 		hp = 40,
 		speed = 14,
@@ -63,6 +88,7 @@ local Enemies = {
 		key = "brute",
 		typeId = 2,
 		archetype = "Brute",
+		rig = "Brute",
 		name = "Bristle Boar",
 		hp = 260,
 		speed = 8,
@@ -82,14 +108,16 @@ local Enemies = {
 		separation = 4,
 	},
 
-	-- Elite = archetype + 1 visible modifier, purple crown nameplate, 3-4× Health (01 §11).
+	-- Elite = archetype + exactly 1 visible modifier (max 1 at launch), purple crown nameplate,
+	-- 3-4× Health (01 §11). Mini-bosses use the same modifier list.
 	Elite = {
 		hpMult = 3.5,
 		xpMult = 3,
 		orbs = 3,
 		drop = "elite",
 		knockbackMult = 0.5,
-		-- variant index in snapshots = position in this list
+		ModifiersPerElite = 1,
+		-- variant index in snapshots = position in this list (APPEND ONLY)
 		Modifiers = {
 			{
 				id = "Big",
@@ -98,13 +126,34 @@ local Enemies = {
 				scale = 1.3,
 				hpMult = 1.0,
 			},
+			{
+				id = "Fast",
+				name = "Fast",
+				description = "This enemy moves and attacks faster.",
+				scale = 1.0,
+				hpMult = 1.0,
+				speedMult = 1.4,
+				attackCooldownMult = 0.75,
+			},
+			{
+				id = "FastSpawns",
+				name = "Fast spawns",
+				description = "This nest makes critters twice as fast.",
+				scale = 1.1,
+				hpMult = 1.0,
+				spawnIntervalMult = 0.5,
+				archetypes = { "Spawner" }, -- only rolled for these
+			},
 		},
+		-- Modifiers a normal Elite may roll (index into Modifiers); mini-bosses name theirs.
+		RandomPool = { 1, 2 },
 	},
 
 	crackshell = {
 		key = "crackshell",
 		typeId = 3,
 		archetype = "Boss",
+		rig = "Boss",
 		name = "Old Crackshell",
 		boss = true,
 		fixedStats = true,
@@ -147,6 +196,279 @@ local Enemies = {
 		xp = 400,
 		drop = "boss",
 		weakSpotHex = "#E04CFF",
+	},
+
+	-- Glimmerwood: Bramblekin (04 §3.3) ------------------------------------------------------
+
+	acornBeetle = {
+		key = "acornBeetle",
+		typeId = 4,
+		archetype = "Swarmer",
+		rig = "Swarmer",
+		biome = "Glimmerwood",
+		name = "Acorn Beetle",
+		hp = 45,
+		speed = 15,
+		radius = 1.2,
+		noticeRange = 30,
+		attack = { shape = "circle", range = 2.5, radius = 2, telegraph = 0.5, damage = 7, recover = 0.6, cooldown = 1.2 },
+		xp = 12,
+		drop = "normal",
+		separation = 2.2,
+		skin = { body = "#2E3B3A", accent = "#E8B84A" },
+		dailyKey = "swarmerKill",
+	},
+
+	stumpGolem = {
+		key = "stumpGolem",
+		typeId = 5,
+		archetype = "Brute",
+		rig = "Brute",
+		biome = "Glimmerwood",
+		name = "Stump Golem",
+		hp = 300,
+		speed = 7.5,
+		radius = 2.6,
+		noticeRange = 30,
+		attack = { shape = "circle", range = 6, radius = 5, telegraph = 0.9, damage = 60, recover = 1.2, cooldown = 2.6 },
+		xp = 45,
+		drop = "normal",
+		separation = 4,
+		skin = { body = "#2E3B3A", accent = "#7DB88A" },
+	},
+
+	seedSpitter = {
+		key = "seedSpitter",
+		typeId = 6,
+		archetype = "Shooter",
+		rig = "Shooter",
+		biome = "Glimmerwood",
+		name = "Seed Spitter",
+		hp = 90,
+		speed = 6,
+		radius = 1.5,
+		noticeRange = 32,
+		keepAway = { 10, 14 }, -- studs it tries to stay from its target
+		attack = {
+			shape = "projectile",
+			range = 26,
+			width = 1.2, -- red aim line half width
+			telegraph = 0.6, -- red aim line, then a slow glowing bolt
+			projectileSpeed = 18,
+			damage = 30,
+			recover = 0.8,
+			cooldown = 2.4,
+		},
+		xp = 20,
+		drop = "normal",
+		separation = 3,
+		skin = { body = "#2E3B3A", accent = "#E04CFF" },
+	},
+
+	bristleBoar = {
+		key = "bristleBoar",
+		typeId = 7,
+		archetype = "Charger",
+		rig = "Charger",
+		biome = "Glimmerwood",
+		name = "Bristle Boar",
+		hp = 160,
+		speed = 10,
+		radius = 2,
+		noticeRange = 32,
+		attack = {
+			shape = "line", -- red lane, then a straight rush
+			range = 18,
+			length = 18,
+			width = 3,
+			telegraph = 0.8,
+			rushSpeed = 40,
+			damage = 45,
+			missStun = 1.5, -- stunned after a miss (01 §11)
+			recover = 0.6,
+			cooldown = 3,
+		},
+		xp = 30,
+		drop = "normal",
+		separation = 3.5,
+		skin = { body = "#2E3B3A", accent = "#E8B84A" },
+	},
+
+	popPod = {
+		key = "popPod",
+		typeId = 8,
+		archetype = "Bomber",
+		rig = "Bomber",
+		biome = "Glimmerwood",
+		name = "Pop-pod Beetle",
+		hp = 50,
+		speed = 13,
+		radius = 1.4,
+		noticeRange = 30,
+		attack = {
+			shape = "explode", -- body blinks red + red circle, then it pops (and dies)
+			range = 3,
+			radius = 5,
+			telegraph = 1.0,
+			damage = 50,
+			recover = 0,
+			cooldown = 0,
+		},
+		popsOnDeath = true, -- killed early: the same telegraphed pop where it died
+		xp = 15,
+		drop = "normal",
+		separation = 2.5,
+		skin = { body = "#2E3B3A", accent = "#E04CFF" },
+	},
+
+	lanternKeeper = {
+		key = "lanternKeeper",
+		typeId = 9,
+		archetype = "Support",
+		rig = "Support",
+		biome = "Glimmerwood",
+		name = "Lantern Keeper",
+		hp = 70, -- low Health: kill it first
+		speed = 9,
+		radius = 1.4,
+		noticeRange = 30,
+		keepAway = { 12, 16 },
+		attack = {
+			shape = "shield", -- gold link beam (StateEvent LinkBeam) to the ally with the most Health
+			range = 20,
+			shieldOfMaxHp = 0.3, -- shield = 30% of the ally's max Health
+			damage = 0,
+			telegraph = 0,
+			recover = 1,
+			cooldown = 6,
+		},
+		xp = 25,
+		drop = "normal",
+		separation = 3,
+		skin = { body = "#2E3B3A", accent = "#E8B84A" },
+	},
+
+	logNest = {
+		key = "logNest",
+		typeId = 10,
+		archetype = "Spawner",
+		rig = "Spawner",
+		biome = "Glimmerwood",
+		name = "Hollow Log Nest",
+		hp = 400,
+		speed = 0,
+		radius = 3,
+		noticeRange = 34,
+		attack = {
+			shape = "spawn", -- pulses, then one critter pops out
+			enemy = "acornBeetle",
+			interval = 4,
+			maxAlive = 6,
+			telegraph = 0.6, -- the pulse (no damage)
+			damage = 0,
+			recover = 0,
+			cooldown = 4,
+		},
+		xp = 60,
+		drop = "normal",
+		separation = 0,
+		skin = { body = "#2E3B3A", accent = "#7DB88A" },
+	},
+
+	-- Mini-bosses (04 §3.2): a biome enemy scaled up, a name, 1 modifier, 3 attacks, 45-60 s fights
+	-- in the biome arena. Name card subtitles live in Config/Lumi.BossCards.
+
+	bristleback = {
+		key = "bristleback",
+		typeId = 11,
+		archetype = "Charger",
+		rig = "Charger",
+		biome = "Glimmerwood",
+		name = "Bristleback",
+		miniBoss = true,
+		modifier = 1, -- Big
+		hp = 5000,
+		speed = 11,
+		radius = 3.5,
+		noticeRange = 70,
+		attackGap = 1.4,
+		attacks = {
+			Rush = { shape = "line", length = 30, width = 4, telegraph = 1.2, rushSpeed = 45, damage = 70, missStun = 2.5, recover = 0.5 },
+			TuskSweep = { shape = "cone", range = 10, halfAngleDeg = 60, telegraph = 1.0, damage = 55, recover = 0.8 },
+			Stomp = { shape = "circle", radius = 8, telegraph = 1.2, damage = 60, recover = 1.0 },
+		},
+		phases = { 1.0 },
+		xp = 500,
+		drop = "miniboss",
+		weakSpotHex = "#E04CFF",
+	},
+
+	puffcapMother = {
+		key = "puffcapMother",
+		typeId = 12,
+		archetype = "Spawner",
+		rig = "Spawner",
+		biome = "Glimmerwood",
+		name = "Puffcap Mother",
+		miniBoss = true,
+		modifier = 3, -- Fast spawns
+		hp = 6000,
+		speed = 0,
+		radius = 4,
+		noticeRange = 70,
+		attackGap = 1.6,
+		attacks = {
+			SporeBurst = { shape = "circle", radius = 9, centered = true, telegraph = 1.2, damage = 60, recover = 1.0 },
+			SporeRain = { shape = "circle", radius = 5, count = 3, telegraph = 1.4, damage = 55, recover = 0.8 },
+			Sprouts = { shape = "spawn", enemy = "popPod", count = 3, telegraph = 1.0, damage = 0, recover = 0.6 },
+		},
+		spawn = { enemy = "acornBeetle", interval = 4, maxAlive = 6 }, -- × modifier spawnIntervalMult
+		phases = { 1.0 },
+		xp = 600,
+		drop = "miniboss",
+		weakSpotHex = "#E04CFF",
+	},
+
+	-- Old Thornhorn (04 §4): "Dodge its charge so it crashes into a crystal rock and gets dizzy."
+	-- 3 phases at 66% / 33%; each transition: 2 s invulnerable roar, orbs, exactly one new attack.
+	thornhorn = {
+		key = "thornhorn",
+		typeId = 13,
+		archetype = "Boss",
+		rig = "Boss",
+		biome = "Glimmerwood",
+		name = "Old Thornhorn",
+		boss = true,
+		hp = 16000, -- scales with the zone level and party size (fixedStats = false)
+		speed = 9,
+		radius = 5,
+		noticeRange = 70,
+		attackGap = 1.6,
+		attacks = {
+			AntlerSweep = { shape = "cone", range = 14, halfAngleDeg = 55, telegraph = 1.2, damage = 70, recover = 0.8 },
+			-- The gimmick: a missed charge that ends in a CrystalRock leaves him dizzy (StateEvent Dizzy).
+			Charge = {
+				shape = "line",
+				length = 60,
+				width = 5,
+				telegraph = 1.5,
+				rushSpeed = 50,
+				damage = 90,
+				recover = 0.6,
+				dizzySeconds = 3, -- the opening (01 §13: stuck/tired 2-3 s)
+				rockRadius = 4, -- studs from a rock centre that count as a crash
+			},
+			RootStomp = { shape = "circle", radius = 8, count = 3, telegraph = 1.5, damage = 80, recover = 1.0 },
+			ThornVolley = { shape = "projectile", count = 5, spreadDeg = 60, projectileSpeed = 20, width = 1.2, telegraph = 1.2, damage = 40, recover = 1.0 },
+		},
+		-- Attacks unlocked per phase: each phase adds exactly one.
+		phaseAttacks = { { "AntlerSweep", "Charge" }, { "RootStomp" }, { "ThornVolley" } },
+		phases = { 1.0, 0.66, 0.33 },
+		Phase = { roar = 2, orbs = 4, adds = { enemy = "acornBeetle", count = 4 } },
+		xp = 1500,
+		drop = "boss",
+		weakSpotHex = "#E04CFF",
+		firstKillLegendary = true, -- guaranteed first Legendary (03 §4.2, Logic/BadLuck)
 	},
 }
 

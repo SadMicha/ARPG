@@ -3,6 +3,12 @@
 -- device budget with a priority order, hit/loot/coin rate caps, and two-stem music (Explore always,
 -- Fight fades in while enough enemies are aggroed). Every id comes from Assets/AssetIds; id 0 means
 -- "not uploaded yet" and is skipped silently, so the game stays fully playable muted (06 §13).
+--
+-- [v2] Tracks come from Config/Audio.Tracks (SunfallCove, LumenSquare, Glimmerwood, Boss), each with
+-- an Explore stem and an optional Fight stem. The area decides the track: StateEvent Room "hub" ->
+-- LumenSquare, ZoneStart / run rooms -> Glimmerwood, prologue rooms -> SunfallCove; BossStart (boss
+-- or mini-boss) -> Boss, BossEnd -> back to the area track. New one-shots: Mox skills, Lumi chirps,
+-- party / forge / stash / daily / revive / portal / legendary sounds, per-archetype telegraphs.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,6 +26,7 @@ local AssetIds = require(Shared.Assets.AssetIds)
 local Audio = require(Shared.Config.Audio)
 local Budgets = require(Shared.Config.Budgets)
 local Combat = require(Shared.Config.Combat)
+local Enemies = require(Shared.Config.Enemies)
 local Pool = require(Shared.Util.Pool)
 local Trove = require(Shared.Util.Trove)
 
@@ -28,6 +35,7 @@ local PITCH_SPREAD = 0.06 -- ± playback speed across the 3 pitch variants
 local MUSIC_SWITCH_FADE = 1.0 -- seconds to crossfade between tracks
 local HEARTBEAT_INTERVAL = 1.0 -- low-Health heartbeat cadence
 local DUCK_FADE = 0.25
+local RUN_ROOM_SEPARATOR = ":" -- live run room ids look like "1:r3" (ARCHITECTURE §4)
 
 local AudioController = {}
 
@@ -41,11 +49,19 @@ local KEY_CATEGORY: { [string]: string } = {
 	TelegraphWhoom = "Danger",
 	TelegraphHiss = "Danger",
 	BossRoar = "Danger",
+	ChargeRumble = "Danger",
+	BomberFuse = "Danger",
+	SpawnerPulse = "Danger",
 	LootRare = "LootRare",
 	LootLegendary = "LootRare",
+	LegendaryMoment = "LootRare",
 	HitCrystal = "Hit",
 	HitWood = "Hit",
 	HitGoo = "Hit",
+	TurretShot = "Hit", -- turrets fire twice a second each: same rate cap as hits
+	BarkHuh = "AllySkill",
+	BarkHup = "AllySkill",
+	BarkTada = "AllySkill",
 }
 local CATEGORY_GROUP: { [string]: string } = {
 	Danger = "Danger",
@@ -64,15 +80,42 @@ local UI_KEYS: { [string]: boolean } = {
 	LevelUp = true,
 	Unlock = true,
 	Heartbeat = true,
+	SparkCardFlip = true,
+	ForgeUpgrade = true,
+	StashMove = true,
+	PartyInvite = true,
+	PartyReady = true,
+	CountdownTick = true,
+	QuickChat = true,
+	Revive = true,
+	DailyDone = true,
+	Portal = true,
+	LumiChirp = true,
+	ChestOpen = true,
 }
 local LOOT_BY_RARITY = { "LootCommon", "LootMagic", "LootRare", "LootLegendary" }
 
--- trackKey -> { explore, fight?, ambience? } AssetIds keys
-local TRACKS: { [string]: { explore: string, fight: string?, ambience: string? } } = {
-	SunfallCove = { explore = "SunfallCoveExplore", fight = "SunfallCoveFight", ambience = "SunfallCove" },
-	LumenSquare = { explore = "LumenSquareExplore", fight = nil, ambience = "LumenSquare" },
-	Boss = { explore = "BossTheme", fight = nil, ambience = "SunfallCove" },
+-- Skills whose cast sound is not "<SkillId>Cast" (Magnet Mine hums while it pulls).
+local CAST_SOUND: { [string]: string } = {
+	MagnetMine = "MagnetMinePull",
 }
+
+-- Telegraph sounds per enemy archetype (06 §12: one per archetype); others hiss, bosses whoom.
+local TELEGRAPH_SOUND: { [string]: string } = {
+	Charger = "ChargeRumble",
+	Bomber = "BomberFuse",
+	Spawner = "SpawnerPulse",
+}
+
+-- Ambience loop per area track (AssetIds.Ambience keys). Boss keeps whatever area it is in.
+local TRACK_AMBIENCE: { [string]: string } = {
+	SunfallCove = "SunfallCove",
+	LumenSquare = "LumenSquare",
+	Glimmerwood = "Glimmerwood",
+}
+
+-- trackKey -> { explore, fight? } AssetIds.Music keys (Config/Audio.Tracks)
+local TRACKS: { [string]: { explore: string, fight: string? } } = Audio.Tracks :: any
 
 local groups: { [string]: SoundGroup } = {}
 local volumes = { music = Audio.Groups.Music, sfx = Audio.Groups.SFX, ui = Audio.Groups.UI }
@@ -110,6 +153,10 @@ type Stem = { sound: Sound, target: number }
 local stems: { [string]: Stem } = {}
 local currentTrack: string? = nil
 local zoneTrack = "SunfallCove" -- what to return to after a boss
+local currentAmbience: string? = nil
+local bossActive = false
+local countdownEndsAt = 0
+local nextCountdownTick = 0
 local fightActive = false
 local fightBelowSince = 0
 local duckTids: { [number]: boolean } = {}
@@ -276,6 +323,17 @@ local function updateMusic(dt: number, now: number)
 	end
 end
 
+-- One soft tick per whole second of a party/travel countdown (StateEvent Countdown).
+local function updateCountdown(now: number)
+	if countdownEndsAt <= now then
+		return
+	end
+	if now >= nextCountdownTick then
+		nextCountdownTick = now + 1
+		AudioController.play("CountdownTick")
+	end
+end
+
 local function updateHeartbeatSound(now: number)
 	local s = ClientState.stats
 	if s.maxHealth > 0 and s.hp > 0 and s.hp / s.maxHealth < Combat.LowHealth then
@@ -334,7 +392,7 @@ function AudioController.play(soundKey: string, position: Vector3?)
 	sound:Play()
 end
 
--- "SunfallCove" | "LumenSquare" | "Boss"
+-- Config/Audio.Tracks keys: "SunfallCove" | "LumenSquare" | "Glimmerwood" | "Boss"
 function AudioController.playMusic(trackKey: string)
 	local track = TRACKS[trackKey]
 	if track == nil or currentTrack == trackKey then
@@ -345,16 +403,29 @@ function AudioController.playMusic(trackKey: string)
 		zoneTrack = trackKey
 	end
 	fightActive = false
-	for _, stem in stems do
-		stem.target = 0
+	for key, stem in stems do
+		-- The area's ambience keeps playing under a boss fight; everything else fades out.
+		if key ~= currentAmbience then
+			stem.target = 0
+		end
 	end
 	setStemTarget(stemFor(track.explore, "Music", true), 1)
 	if track.fight then
 		stemFor(track.fight, "Music", true) -- created silent; the aggro rule fades it in
 	end
-	if track.ambience then
-		setStemTarget(stemFor(track.ambience, "Ambience", false), 1)
+	local ambience = TRACK_AMBIENCE[trackKey]
+	if ambience and ambience ~= currentAmbience then
+		if currentAmbience then
+			setStemTarget(stems[currentAmbience], 0)
+		end
+		currentAmbience = ambience
+		setStemTarget(stemFor(ambience, "Ambience", false), 1)
 	end
+end
+
+-- Extension (contract gap): the area track that plays outside boss fights.
+function AudioController.getAreaTrack(): string
+	return zoneTrack
 end
 
 function AudioController.setVolumes(music: number, sfx: number, ui: number)
@@ -367,6 +438,44 @@ end
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
 
+-- The area track for a room id (StateEvent Room / ClientState.room()).
+local function trackForRoom(roomId: string): string?
+	if roomId == "" then
+		return nil
+	elseif roomId == "hub" then
+		return "LumenSquare"
+	elseif string.find(roomId, RUN_ROOM_SEPARATOR, 1, true) then
+		return "Glimmerwood"
+	end
+	return "SunfallCove"
+end
+
+-- Before the first Room event: guess from the place (Dev decides by the prologue flag).
+local function initialTrack(profile: Types.ClientProfile?): string
+	local fromRoom = trackForRoom(ClientState.room())
+	if fromRoom then
+		return fromRoom
+	end
+	local kind = ClientState.placeKind()
+	if kind == "Hub" then
+		return "LumenSquare"
+	elseif kind == "Run" then
+		return "Glimmerwood"
+	elseif kind == "Prologue" then
+		return "SunfallCove"
+	end
+	return if profile and profile.tutorial and profile.tutorial.prologueDone then "LumenSquare" else "SunfallCove"
+end
+
+-- An area change: switch now unless a boss fight owns the music (BossEnd returns to zoneTrack).
+local function setAreaTrack(trackKey: string)
+	if bossActive then
+		zoneTrack = trackKey
+	else
+		AudioController.playMusic(trackKey)
+	end
+end
+
 local function syncFromProfile()
 	local profile = ClientState.get()
 	if profile == nil then
@@ -377,10 +486,24 @@ local function syncFromProfile()
 		AudioController.setVolumes(s.music, s.sfx, s.ui)
 	end
 	if currentTrack == nil then
-		AudioController.playMusic(
-			if profile.tutorial and profile.tutorial.prologueDone then "LumenSquare" else "SunfallCove"
-		)
+		AudioController.playMusic(initialTrack(profile))
 	end
+end
+
+local function telegraphSound(entityId: number, isBoss: boolean): string
+	if isBoss then
+		return "TelegraphWhoom"
+	end
+	local Renderer = controller("EntityRenderer")
+	local typeId = if Renderer and Renderer.getTypeId then Renderer.getTypeId(entityId) else 0
+	local key = Enemies.TypeIdToKey[typeId]
+	local def = if key then (Enemies :: any)[key] else nil
+	return (def and TELEGRAPH_SOUND[def.archetype]) or "TelegraphHiss"
+end
+
+local function at(ev: { [string]: any }): Vector3?
+	local x, z = tonumber(ev.x), tonumber(ev.z)
+	return if x and z then Vector3.new(x, 1, z) else nil
 end
 
 function AudioController.Init(reg: Types.Registry)
@@ -436,6 +559,7 @@ function AudioController.Start()
 		local now = os.clock()
 		updateMusic(dt, now)
 		updateHeartbeatSound(now)
+		updateCountdown(now)
 	end)
 
 	trove:Add(StateEvents.on(E.LootDropped, function(ev)
@@ -466,11 +590,7 @@ function AudioController.Start()
 		local Renderer = controller("EntityRenderer")
 		local entityId = tonumber(ev.entityId) or 0
 		local isBoss = Renderer and Renderer.isBoss and Renderer.isBoss(entityId)
-		local x, z = tonumber(ev.x), tonumber(ev.z)
-		AudioController.play(
-			if isBoss then "TelegraphWhoom" else "TelegraphHiss",
-			if x and z then Vector3.new(x, 1, z) else nil
-		)
+		AudioController.play(telegraphSound(entityId, isBoss == true), at(ev))
 		if isBoss and type(ev.tid) == "number" and not duckTids[ev.tid] then
 			duckTids[ev.tid] = true
 			duckCount += 1
@@ -483,6 +603,7 @@ function AudioController.Start()
 		end
 	end))
 	trove:Add(StateEvents.on(E.BossStart, function()
+		bossActive = true
 		AudioController.playMusic("Boss")
 		AudioController.play("BossRoar")
 	end))
@@ -492,15 +613,124 @@ function AudioController.Start()
 	trove:Add(StateEvents.on(E.BossEnd, function()
 		table.clear(duckTids)
 		duckCount = 0
+		bossActive = false
 		AudioController.playMusic(zoneTrack)
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function(ev)
 		table.clear(duckTids)
 		duckCount = 0
+		bossActive = false
+		AudioController.play("Portal")
 		if ev.target == "hub" then
 			AudioController.playMusic("LumenSquare")
-		else
+		elseif ev.target == "prologue" then
 			AudioController.playMusic("SunfallCove")
+		end
+		-- "run": the Glimmerwood track starts with ZoneStart / the first run room.
+	end))
+	trove:Add(StateEvents.on(E.ZoneStart, function()
+		setAreaTrack("Glimmerwood")
+	end))
+	trove:Add(ClientState.onChanged(function(what: string)
+		if what == "room" then
+			local track = trackForRoom(ClientState.room())
+			if track then
+				setAreaTrack(track)
+			end
+		end
+	end))
+
+	-- [v2] one-shots ---------------------------------------------------------------------------
+	trove:Add(StateEvents.on(E.LumiLine, function()
+		AudioController.play("LumiChirp")
+	end))
+	trove:Add(StateEvents.on(E.ItemUpgraded, function()
+		AudioController.play("ForgeUpgrade")
+	end))
+	trove:Add(StateEvents.on(E.StashAdded, function(ev)
+		if ev.reason == "move" then
+			AudioController.play("StashMove")
+		end
+	end))
+	trove:Add(StateEvents.on(E.StashRemoved, function(ev)
+		if ev.reason == "move" then
+			AudioController.play("StashMove")
+		end
+	end))
+	trove:Add(StateEvents.on(E.PartyInvite, function()
+		AudioController.play("PartyInvite")
+	end))
+	local readyCount = 0
+	trove:Add(StateEvents.on(E.PartyState, function(ev)
+		local party = ev.party
+		local n = 0
+		if type(party) == "table" and type(party.members) == "table" then
+			for _, m in party.members do
+				if type(m) == "table" and m.ready == true then
+					n += 1
+				end
+			end
+		end
+		if n > readyCount then
+			AudioController.play("PartyReady")
+		end
+		readyCount = n
+	end))
+	trove:Add(StateEvents.on(E.Countdown, function(ev)
+		local seconds = tonumber(ev.seconds) or 0
+		local now = os.clock()
+		countdownEndsAt = if seconds > 0 then now + seconds else 0
+		nextCountdownTick = now
+	end))
+	trove:Add(StateEvents.on(E.QuickChat, function()
+		AudioController.play("QuickChat")
+	end))
+	trove:Add(StateEvents.on(E.Revived, function(ev)
+		AudioController.play("Revive")
+		if ev.userId == localPlayer.UserId then
+			AudioController.play("BarkHup")
+		end
+	end))
+	trove:Add(StateEvents.on(E.PortalsOpen, function(ev)
+		local x, z = tonumber(ev.hubX), tonumber(ev.hubZ)
+		AudioController.play("Portal", if x and z then Vector3.new(x, 2, z) else nil)
+	end))
+	trove:Add(StateEvents.on(E.LegendaryFound, function(ev)
+		if ev.userId == localPlayer.UserId then
+			AudioController.play("LegendaryMoment")
+		end
+	end))
+	trove:Add(StateEvents.on(E.DailyProgress, function(ev)
+		local progress, target = tonumber(ev.progress), tonumber(ev.target)
+		if progress and target and progress >= target then
+			AudioController.play("DailyDone")
+		end
+	end))
+	trove:Add(StateEvents.on(E.DailyClaimed, function()
+		AudioController.play("UIConfirm")
+	end))
+	trove:Add(StateEvents.on(E.Dizzy, function()
+		AudioController.play("CrystalCrash")
+	end))
+	trove:Add(StateEvents.on(E.BonusRoom, function(ev)
+		if ev.kind == Protocol.BonusKind.CrystalSmash and ev.state == "progress" then
+			AudioController.play("CrystalSmash")
+		elseif ev.state == "done" then
+			AudioController.play("ChestOpen")
+		end
+	end))
+	local lastBarkAt = -math.huge
+	trove:Add(StateEvents.on(E.ZoneEnd, function(ev)
+		-- Non-word barks at most once per Audio.BarkCooldown (06 §12).
+		local now = os.clock()
+		if ev.cleared == true and now - lastBarkAt >= Audio.BarkCooldown then
+			lastBarkAt = now
+			AudioController.play("BarkTada")
+		end
+	end))
+	trove:Add(StateEvents.on(E.SummonSpawned, function(ev)
+		if ev.ownerUserId == localPlayer.UserId and ev.kind == "gizmo" then
+			AudioController.play("GizmoRebuild")
 		end
 	end))
 
@@ -514,7 +744,7 @@ function AudioController.Start()
 				else
 					local skillId = if Input.getSkillId then Input.getSkillId(slotKey) else nil
 					if skillId then
-						AudioController.play(skillId .. "Cast")
+						AudioController.play(CAST_SOUND[skillId] or (skillId .. "Cast"))
 					end
 				end
 			elseif phase == "rejected" then
