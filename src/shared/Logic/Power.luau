@@ -75,8 +75,8 @@ end
 -- Bag order is fixed (03 §6): by slot, then rarity (high first), then Power (high first), then id.
 -- slotOrder maps an item to its slot position (1..6); powerOf returns its Power.
 function Power.bagLess(
-	a: ItemLike & { id: number },
-	b: ItemLike & { id: number },
+	a: ItemLike,
+	b: ItemLike,
 	slotOrder: (ItemLike) -> number,
 	powerOf: (ItemLike) -> number
 ): boolean
