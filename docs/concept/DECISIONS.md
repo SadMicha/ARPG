@@ -3,6 +3,9 @@
 > Status: v1 · Each item: the question, the options, **our recommendation**, and what it blocks. Answer by writing "Decided: …" under an item; then the GDD and the area docs get updated.
 > Already decided by the design team (from the critiques) are listed at the end for reference; they can still be overruled.
 
+> **Decided (2026-11-30): the owner accepted every recommendation below** (A1 custom heroes, A2 team of 1–2 engineers + 1 artist + 1 designer, A3 "Shardfall" pending the name/trademark check, A4 reference devices, B1–B4, C1–C5). The MVP is in production.
+> Tech note for the MVP: the save layer is a small in-repo session-locked DataStore wrapper with the same rules as ProfileStore (`06` §19.1). No package manager was reachable from the build environment, so ProfileStore can still replace it later behind the same `DataService` API.
+
 ---
 
 ## A. Blocking (decide before MVP production)
