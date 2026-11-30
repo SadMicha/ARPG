@@ -5,7 +5,7 @@
 local Save = {
 	StoreName = "PlayerData_v1",
 	KeyPrefix = "P_", -- key = "P_" .. userId
-	SchemaVersion = 2, -- Logic/SaveMigration has one step per version (v1 -> v2 = the Alpha fields)
+	SchemaVersion = 3, -- Logic/SaveMigration has one step per version (v1 -> v2 Alpha, v2 -> v3 Beta)
 
 	-- Session lock: the profile records { jobId, leaseUntil }; another server may steal it only
 	-- after the lease expires. The owner renews it while the player is in the server.
@@ -34,6 +34,10 @@ local Save = {
 	MaxGold = 1e12, -- far above any honest total; stops a bug from producing inf/NaN Gold
 	-- Saves the game asks for "soon" (06 §19.1): room clear, boss kill, Legendary, Upgrade.
 	SaveSoonReasons = { "roomClear", "bossKill", "legendary", "upgrade", "spark", "stash", "daily", "hero" },
+	-- [v3] Beta reasons. Purchases never use "save soon": ProcessReceipt force-saves (07 §4.6).
+	BetaSaveSoonReasons = { "welcome", "climb", "cosmetic", "equipBest", "lantern", "settings", "founder" },
+	-- Forced saves (06 §19.1): teleport release, shutdown and purchases only.
+	ForceSaveReasons = { "teleport", "shutdown", "purchase" },
 
 	-- Studio without API access: keep profiles in memory so play-testing still works.
 	StudioMemoryFallback = true,

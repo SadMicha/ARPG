@@ -9,6 +9,12 @@
 -- selling one. The hub Stash station opens the Stash: the Bag grid and the Stash grid (tabs of 30)
 -- side by side; a tap moves an item across (Intent StashMove). "Bag full → Stash" arrives as
 -- StashAdded and only shows as the Stash count here.
+--
+-- [v3] Equip Best (GDD 3.1): under the hero, shown after the first manual equip (Items.EquipBest.
+-- showAfter) and hidden when LiveConfig kills it. One tap -> Request EquipBest; the server picks
+-- (Logic/EquipBest, never swaps out a worn Legendary) and equips through the normal path. The
+-- first time it appears it glows once (TutorialAck "equipBestSeen"). The Stash grows with the
+-- profile's tabs (base + free L20 tab + bought tabs: ClientState.stashSize()).
 
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
@@ -38,6 +44,7 @@ local Scale = require(UIFolder.Scale)
 local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local Text = require(UIFolder.Text)
 
 type Item = Types.Item
 
@@ -58,6 +65,8 @@ local CLOSE_ACTION = "ShardfallBagClose"
 local LOCK_ACTION = "ShardfallBagLock"
 local TAB_W = 56
 local STASH_HINT_H = 30
+local BEST_H = 46 -- Equip Best row under the hero
+local MAX_STASH_TABS = Items.StashBaseTabs + 1 + Items.MaxBoughtStashTabs -- base + free + bought
 
 -- Paper-doll layout (05 §5.1 wireframe), centers in doll-frame scale.
 local DOLL_POS: { [string]: Vector2 } = {
@@ -118,6 +127,9 @@ local cardStats: TextLabel
 local cardPower: TextLabel
 local cardWorn: TextLabel
 local equipToy: Widgets.ToyButton
+local equipBestToy: Widgets.ToyButton
+local equipBestBusy = false
+local stopBestGlow: (() -> ())? = nil
 local lockToy: Widgets.ToyButton
 local sellToy: Widgets.ToyButton
 local cardBack: Widgets.ToyButton
@@ -206,13 +218,20 @@ local function findBagItem(id: number): Item?
 end
 
 local function stashCapacity(): number
-	-- The free 3rd tab arrives at L20 (beyond the Alpha cap, but the rule is cheap to keep).
-	local tabs = Items.StashBaseTabs + (if ClientState.isUnlocked("stashTab3") then 1 else 0)
-	return tabs * Items.StashTabSize
+	return ClientState.stashSize()
 end
 
 local function stashTabCount(): number
 	return math.max(1, math.ceil(stashCapacity() / Items.StashTabSize))
+end
+
+local function equipBestShown(): boolean
+	local profile = ClientState.get()
+	local flag = Items.EquipBest.showAfter
+	return profile ~= nil
+		and (profile.tutorial :: any)[flag] == true
+		and not ClientState.isKilled("equipBest")
+		and not stashMode
 end
 
 local function toast(text: string, icon: string?)
@@ -336,11 +355,11 @@ local function moveAcross(item: Item, to: string)
 	end
 	if to == "stash" and #profile.stash >= stashCapacity() then
 		playSound("UIInvalid")
-		toast("Stash full!", "stash")
+		toast(Text.get("stashFull"), "stash")
 		return
 	elseif to == "bag" and #profile.bag >= Items.BagSize then
 		playSound("UIInvalid")
-		toast("Bag full!", "bag")
+		toast(Text.get("bagFull"), "bag")
 		return
 	end
 	if stopSimpleGlow then
@@ -418,7 +437,15 @@ local function wireCell(cell: Cell, inStash: boolean)
 end
 
 local function buildHeader()
-	titleLabel = Widgets.label(panel, "Title", "BAG", 30, UDim2.fromOffset(160, HEADER), UDim2.fromOffset(PAD, 0), true)
+	titleLabel = Widgets.label(
+		panel,
+		"Title",
+		Text.get("bagTitle"),
+		30,
+		UDim2.fromOffset(160, HEADER),
+		UDim2.fromOffset(PAD, 0),
+		true
+	)
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	goldLabel = Widgets.label(panel, "Gold", "", 24, UDim2.fromOffset(200, HEADER), UDim2.new(0.5, -100, 0, 0), true)
 	goldLabel.TextColor3 = Theme.Gold
@@ -445,7 +472,7 @@ local function buildHeader()
 		UDim2.fromOffset(130, 44),
 		UDim2.new(1, -PAD - UI.MenuCloseButton - 140, 0, 6),
 		Theme.Gold,
-		"Sell junk",
+		Text.get("sellJunk"),
 		18
 	)
 	sellJunkToy.label.TextColor3 = Theme.Ink
@@ -516,6 +543,22 @@ local function buildDoll()
 
 	dollPower = Widgets.label(doll, "Power", "", 24, UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 1, -30), true)
 	dollPower.TextColor3 = Theme.Gold
+
+	equipBestToy = Widgets.toyButton(
+		panel,
+		"EquipBest",
+		UDim2.fromOffset(DOLL_W - 16, BEST_H - 6),
+		nil,
+		Theme.Better,
+		Glyphs.ActionIcon.equipBest .. " " .. Text.get("equipBest"),
+		22
+	)
+	equipBestToy.label.TextColor3 = Theme.Ink
+	noStroke(equipBestToy.label)
+	equipBestToy.button.Visible = false
+	trove:Connect(equipBestToy.button.Activated, function()
+		BagController.equipBest()
+	end)
 end
 
 local function buildGrid()
@@ -529,7 +572,7 @@ local function buildGrid()
 	emptyHint = Widgets.label(
 		gridFrame,
 		"Empty",
-		"Your Bag is empty.",
+		Text.get("bagEmpty"),
 		20,
 		UDim2.new(1, 0, 0, 40),
 		UDim2.fromScale(0, 0.4),
@@ -621,9 +664,9 @@ local function buildCard()
 			-- A Legendary asks with a real dialog that shows the power you would lose (03 §7).
 			local id = item.id
 			confirm.show({
-				text = string.format("Sell %s for %s Gold?", ItemInfo.name(item), Damage.formatShort(price)),
-				yes = "Sell",
-				no = "Keep",
+				text = Text.f("sellConfirm", ItemInfo.name(item), Damage.formatShort(price)),
+				yes = Text.get("sell"),
+				no = Text.get("keep"),
 				yesColor = Theme.Gold,
 				detail = if legendary then legendary.text else nil,
 				detailColor = Theme.rarityColor(Protocol.Rarity.Legendary),
@@ -636,7 +679,7 @@ local function buildCard()
 		-- Confirm before selling Rare+ (05 §7): first tap asks, second sells.
 		if item.r >= Protocol.Rarity.Rare and sellConfirmId ~= item.id then
 			sellConfirmId = item.id
-			sellToy.setText("Sure?")
+			sellToy.setText(Text.get("sure"))
 			return
 		end
 		sellConfirmId = 0
@@ -650,7 +693,8 @@ end
 local function buildStash()
 	stashFrame = Widgets.frame(panel, "Stash", UDim2.fromOffset(100, 100))
 	stashFrame.Visible = false
-	stashTitle = Widgets.label(stashFrame, "Title", "", 20, UDim2.new(1, -140, 0, 34), UDim2.new(), true)
+	stashTitle = Widgets.label(stashFrame, "Title", "", 20, UDim2.fromOffset(150, 34), UDim2.new(), true)
+	Widgets.fit(stashTitle, 20)
 	stashTitle.TextXAlignment = Enum.TextXAlignment.Left
 	local grid = Widgets.frame(stashFrame, "Grid", UDim2.fromScale(1, 1))
 	for i = 1, Items.StashTabSize do
@@ -660,15 +704,15 @@ local function buildStash()
 		stashCells[i] = cell
 	end
 	stashEmpty =
-		Widgets.label(grid, "Empty", "Your Stash is empty.", 20, UDim2.new(1, 0, 0, 40), UDim2.fromScale(0, 0.4), false)
+		Widgets.label(grid, "Empty", Text.get("stashEmpty"), 20, UDim2.new(1, 0, 0, 40), UDim2.fromScale(0, 0.4), false)
 	stashEmpty.Visible = false
 	-- Room for a bought or free tab later (Items.MaxBoughtStashTabs); only real tabs are shown.
-	for t = 1, Items.StashBaseTabs + 1 do
+	for t = 1, MAX_STASH_TABS do
 		local tab = Widgets.toyButton(
 			stashFrame,
 			"Tab" .. t,
 			UDim2.fromOffset(TAB_W, 32),
-			UDim2.new(1, -(Items.StashBaseTabs + 2 - t) * (TAB_W + 6), 0, 0),
+			UDim2.new(1, -(MAX_STASH_TABS + 1 - t) * (TAB_W + 6), 0, 0),
 			Theme.Parchment,
 			tostring(t),
 			18
@@ -746,8 +790,12 @@ local function layout()
 	panel.Position = UDim2.new(0.5, -width / 2, 0.5, -height / 2)
 
 	local leftW = if compact then math.max(DOLL_W, CARD_W) else DOLL_W
-	doll.Size = UDim2.fromOffset(leftW, bodyH)
+	-- The Equip Best row takes the bottom of the doll column only when it is shown.
+	local bestH = if equipBestShown() then BEST_H else 0
+	doll.Size = UDim2.fromOffset(leftW, bodyH - bestH)
 	doll.Position = UDim2.fromOffset(PAD, HEADER)
+	equipBestToy.button.Size = UDim2.fromOffset(leftW - 16, BEST_H - 6)
+	equipBestToy.button.Position = UDim2.fromOffset(PAD + 8, HEADER + bodyH - BEST_H + 2)
 	gridFrame.Size = UDim2.fromOffset(gridW, gridH)
 	gridFrame.Position = UDim2.fromOffset(PAD + leftW + GAP, HEADER + (bodyH - gridH) / 2)
 	placeCells(cells, cols, cell, gap)
@@ -845,7 +893,7 @@ local function refreshCard()
 
 	local delta, sign = ItemInfo.compare(item)
 	if selectedWorn then
-		cardDelta.Text = "Worn"
+		cardDelta.Text = Text.get("worn")
 		cardDelta.TextColor3 = Theme.Cyan
 	else
 		local text, color = Theme.deltaText(delta)
@@ -865,15 +913,15 @@ local function refreshCard()
 		cardStats.Text = table.concat(ItemInfo.statLines(item), "\n")
 		local worn = ItemInfo.worn(item)
 		if worn then
-			cardWorn.Text = string.format(
-				"Worn: %s  %s %d\n%s",
+			cardWorn.Text = Text.f(
+				"wornLine",
 				ItemInfo.name(worn),
 				Glyphs.ActionIcon.power,
 				ItemInfo.power(worn),
 				table.concat(ItemInfo.statLines(worn), " · ")
 			)
 		else
-			cardWorn.Text = "Worn: empty slot"
+			cardWorn.Text = Text.get("wornEmpty")
 		end
 	end
 
@@ -881,7 +929,7 @@ local function refreshCard()
 	equipToy.button.Visible = not selectedWorn
 	if canEquip then
 		equipToy.setColor(Theme.Better)
-		equipToy.setText("Equip")
+		equipToy.setText(Text.get("equip"))
 	else
 		equipToy.setColor(Theme.Disabled)
 		equipToy.setText(Glyphs.ActionIcon.lock .. " " .. (why or ""))
@@ -892,12 +940,12 @@ local function refreshCard()
 
 	local full = not simpleMode() and not selectedWorn
 	lockToy.button.Visible = not simpleMode()
-	lockToy.setText(if item.lk then "Unlock" else "Lock " .. Glyphs.ActionIcon.lock)
+	lockToy.setText(if item.lk then Text.get("unlockItem") else Text.get("lockItem") .. " " .. Glyphs.ActionIcon.lock)
 	sellToy.button.Visible = full
 	if full then
 		local price = LootRoll.sellPrice(item.r, item.il, Items.SellPrice)
 		sellToy.setText(
-			if sellConfirmId == item.id then "Sure?" else string.format("Sell +%s", Damage.formatShort(price))
+			if sellConfirmId == item.id then Text.get("sure") else Text.f("sellFor", Damage.formatShort(price))
 		)
 		sellToy.setColor(if item.lk then Theme.Disabled else Theme.Gold)
 	end
@@ -921,11 +969,11 @@ end
 local function stashHintText(): string
 	local device = inputKind()
 	if device == "Touch" then
-		return if simpleMode() then "Tap an item to move it." else "Tap to move. Hold to lock."
+		return Text.get(if simpleMode() then "hintTouchSimple" else "hintTouch")
 	elseif device == "Gamepad" then
-		return if simpleMode() then "Press A to move an item." else "A moves. Y locks."
+		return Text.get(if simpleMode() then "hintPadSimple" else "hintPad")
 	end
-	return if simpleMode() then "Click an item to move it." else "Click to move. Right-click to lock."
+	return Text.get(if simpleMode() then "hintMouseSimple" else "hintMouse")
 end
 
 local function refreshStash()
@@ -943,15 +991,36 @@ local function refreshStash()
 	for i, cell in stashCells do
 		paintCell(cell, stashSorted[offset + i])
 	end
+	-- Up to 7 tabs share the row right of the title; they narrow (never below the touch minimum
+	-- width of 32) rather than overlap it.
+	local room = stashFrame.AbsoluteSize.X / Scale.get() - 156
+	local tabW = math.clamp(math.floor(room / math.max(1, tabs)) - 6, 32, TAB_W)
 	for t, tab in stashTabs do
 		tab.button.Visible = t <= tabs and tabs > 1
 		-- Right-aligned, so the visible tabs never leave a hole for a tab you do not have.
-		tab.button.Position = UDim2.new(1, -(tabs - t + 1) * (TAB_W + 6), 0, 0)
+		tab.button.Size = UDim2.fromOffset(tabW, 32)
+		tab.button.Position = UDim2.new(1, -(tabs - t + 1) * (tabW + 6), 0, 0)
 		tab.setColor(if t == stashTab then Theme.Cyan else Theme.Parchment)
 	end
 	stashEmpty.Visible = #stashSorted == 0
-	stashTitle.Text = string.format("%s STASH %d/%d", Glyphs.ActionIcon.stash, #stashSorted, stashCapacity())
+	stashTitle.Text = Text.f("stashTitle", Glyphs.ActionIcon.stash, #stashSorted, stashCapacity())
 	stashHint.Text = stashHintText()
+end
+
+-- Shown on the doll column (hidden while the compact card covers it). The first time it appears it
+-- glows once and the server records equipBestSeen, so the glow never repeats.
+local function refreshEquipBest()
+	local shown = equipBestShown() and doll.Visible
+	if shown ~= equipBestToy.button.Visible then
+		equipBestToy.button.Visible = shown
+		layout()
+	end
+	local profile = ClientState.get()
+	if shown and profile and not (profile.tutorial :: any).equipBestSeen and stopBestGlow == nil then
+		stopBestGlow = Widgets.glow(equipBestToy.face)
+		fireIntent(Protocol.IntentAction.TutorialAck, Protocol.TutorialAck.EquipBestSeen)
+	end
+	equipBestToy.setColor(if equipBestBusy then Theme.Disabled else Theme.Better)
 end
 
 refreshAll = function()
@@ -961,7 +1030,7 @@ refreshAll = function()
 	local profile = ClientState.get()
 	goldLabel.Text = Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(if profile then profile.gold else 0)
 	local stashCount = if profile then #profile.stash else 0
-	stashCountLabel.Text = string.format("%s %d/%d", Glyphs.ActionIcon.stash, stashCount, stashCapacity())
+	stashCountLabel.Text = Text.f("stashCount", Glyphs.ActionIcon.stash, stashCount, stashCapacity())
 	stashCountLabel.Visible = not stashMode and ClientState.isUnlocked("stash")
 	sellJunkToy.button.Visible = not simpleMode() and not stashMode
 	if selectedId ~= 0 and selectedItem() == nil then
@@ -976,6 +1045,7 @@ refreshAll = function()
 	end
 	refreshDoll()
 	refreshCard()
+	refreshEquipBest()
 end
 
 selectItem = function(id: number, worn: boolean)
@@ -991,6 +1061,7 @@ selectItem = function(id: number, worn: boolean)
 		end
 	end
 	refreshCard()
+	refreshEquipBest()
 end
 
 -- Default selection on open: the best equippable upgrade (the new weapon on the first open).
@@ -1147,6 +1218,11 @@ function BagController.close()
 		stopSimpleGlow()
 		stopSimpleGlow = nil
 	end
+	if stopBestGlow then
+		stopBestGlow()
+		stopBestGlow = nil
+	end
+	equipBestToy.button.Visible = false
 	if stashMode then
 		stashMode = false
 		stashFrame.Visible = false
@@ -1261,13 +1337,13 @@ function BagController.sellJunk()
 	end, Items.SellPrice, ForgeConfig.JunkMaxRarity)
 	if #ids == 0 then
 		playSound("UIInvalid")
-		toast("No junk to sell!", "gold")
+		toast(Text.get("noJunk"), "gold")
 		return
 	end
 	confirm.show({
-		text = string.format("Sell %d junk items for %s Gold?", #ids, Damage.formatShort(gold)),
-		yes = "Sell",
-		no = "Keep",
+		text = Text.f("sellJunkConfirm", #ids, Damage.formatShort(gold)),
+		yes = Text.get("sell"),
+		no = Text.get("keep"),
 		yesColor = Theme.Gold,
 	}, function()
 		playSound("UIConfirm")
@@ -1276,6 +1352,44 @@ function BagController.sellJunk()
 end
 
 sellJunk = BagController.sellJunk
+
+-- [v3] Equip Best (contract §6.9): one Request; the Equipped events that follow refresh the Bag.
+function BagController.equipBest()
+	if equipBestBusy or not equipBestShown() then
+		playSound("UIInvalid")
+		return
+	end
+	if stopBestGlow then
+		stopBestGlow()
+		stopBestGlow = nil
+	end
+	equipBestBusy = true
+	refreshEquipBest()
+	playSound("UIConfirm")
+	task.spawn(function()
+		local ok, result = pcall(function()
+			return Remotes.wait().Request:InvokeServer(Protocol.RequestKind.EquipBest, nil)
+		end)
+		equipBestBusy = false
+		if isOpenFlag then
+			refreshEquipBest()
+		end
+		if not ok or type(result) ~= "table" or not result.ok then
+			local err = if ok and type(result) == "table" then result.err else nil
+			playSound("UIInvalid")
+			toast(Text.tr((UI.Errors :: any)[err] or UI.Toasts.teleportFail), "info")
+			return
+		end
+		local data = result.data
+		local count = if type(data) == "table" and type(data.itemIds) == "table" then #data.itemIds else 0
+		if count > 0 then
+			playSound("EquipBest")
+			toast(Text.tr(UI.Toasts.equipBest), "equip")
+		else
+			toast(Text.tr(UI.Toasts.equipBestNone), "equip")
+		end
+	end)
+end
 
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
@@ -1352,7 +1466,7 @@ function BagController.Start()
 	end))
 	trove:Add(StateEvents.on(E.SoldJunk, function(ev)
 		local gold = tonumber(ev.gold) or 0
-		toast(string.format(UI.Toasts.soldJunk, gold), "gold")
+		toast(string.format(Text.tr(UI.Toasts.soldJunk), gold), "gold")
 		playSound("Coin")
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function()

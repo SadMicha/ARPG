@@ -5,6 +5,7 @@
 -- claimed, a bonus chest waits (ClientState.dailyBonusReady() > 0 → ClaimDaily 0). Goals from
 -- earlier days keep waiting (Config/Daily.BankDays) under "Still waiting".
 -- The server toasts "Goal done!" itself (DailyService), so this screen only marks the Board.
+-- [v3] A "×2" badge on rewards while LiveConfig's Double Goals is on; hidden by the "daily" kill switch.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -107,10 +108,21 @@ local function unlockLevel(id: string): number
 	return 0
 end
 
+-- Double Goals (LiveConfig) multiplies the rewards on the server; the badge only says so.
+local function doubleMult(): number?
+	local dg = ClientState.liveConfig().doubleGoals
+	if type(dg) == "table" and dg.on == true then
+		return tonumber(dg.rewardMult) or 2
+	end
+	return nil
+end
+
 local function rewardText(): string
 	local level = ClientState.stats.level
 	local gold = Daily.Reward.goldBase + Daily.Reward.goldPerLevel * level
-	return string.format("%s %d + %s", Glyphs.ActionIcon.gold, gold, "✨ item")
+	local mult = doubleMult()
+	local text = string.format("%s %d + %s", Glyphs.ActionIcon.gold, gold, "✨ item")
+	return if mult then string.format("×%g  %s", mult, text) else text
 end
 
 local function isClaiming(index: number): boolean
@@ -285,6 +297,10 @@ refresh = function()
 		then "New goals come every day!"
 		elseif newCount > 0 then string.format("%d new", newCount)
 		else "All done for today. Great job!"
+	local mult = doubleMult()
+	if mult then
+		header.Text ..= string.format("   ×%g rewards today!", mult)
+	end
 
 	local order = 0
 	local bonus = ClientState.dailyBonusReady()
@@ -393,6 +409,10 @@ end
 -- Public API
 
 function DailyController.open()
+	if ClientState.isKilled("daily") then
+		toast(UI.Toasts.featureOff)
+		return
+	end
 	if not ClientState.isUnlocked(Daily.UnlockId) then
 		toast(string.format(UI.Toasts.slotLocked, unlockLevel(Daily.UnlockId)), "lock")
 		return
@@ -422,7 +442,7 @@ end
 -- Extension (contract gap): true when a finished goal or a bonus chest waits for a claim
 -- (HubController puts a "!" on the Board marker with it).
 function DailyController.hasClaimable(): boolean
-	if not ClientState.isUnlocked(Daily.UnlockId) then
+	if not ClientState.isUnlocked(Daily.UnlockId) or ClientState.isKilled("daily") then
 		return false
 	end
 	if ClientState.dailyBonusReady() > 0 then
@@ -463,7 +483,9 @@ function DailyController.Start()
 		refresh()
 	end))
 	trove:Add(ClientState.onChanged(function(what: string)
-		if what == "daily" or what == "level" or what == "profile" then
+		if what == "live" and ClientState.isKilled("daily") then
+			menu.close()
+		elseif what == "daily" or what == "level" or what == "profile" or what == "live" then
 			refresh()
 		end
 	end))

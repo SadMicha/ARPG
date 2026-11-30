@@ -26,6 +26,9 @@ local Lighting = {
 		SunfallCove = { ClockTime = 16.8, TintHex = "#FFF1DD", Bloom = 0.5, ShadowHex = "#7A6A9E", FogHex = "#FFE7C2" },
 		LumenSquare = { ClockTime = 17.4, TintHex = "#FFF0DA", Bloom = 0.6, ShadowHex = "#6B6292", FogHex = "#FFE9C9" },
 		Glimmerwood = { ClockTime = 16.4, TintHex = "#F2FFF0", Bloom = 0.7, ShadowHex = "#3E5C6E", FogHex = "#CFEBD2" },
+		-- [v3]
+		Coralcrest = { ClockTime = 16.5, TintHex = "#FFF0F3", Bloom = 0.5, ShadowHex = "#6E6A9E", FogHex = "#FFE0E6" },
+		PrismClimb = { ClockTime = 18.2, TintHex = "#F3ECFF", Bloom = 0.7, ShadowHex = "#2E2266", FogHex = "#B9A6F0" },
 	},
 	TweenSeconds = 1,
 

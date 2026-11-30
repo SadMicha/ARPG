@@ -7,6 +7,10 @@
 -- [v2] Legendary labels: the power's name in Legend Amber, the ★ marker, a thicker outline, the
 -- 4× beam (VFXController.lootBeam with rarity 4) and a star on the minimap until it is picked up.
 --
+-- [v3] Loot Sweep (GDD 3.1): when a room is clear the server sends LootSweep { itemIds, leftIds }.
+-- Every swept label flies to the Bag button over Loot.Sweep.flySeconds and the Bag shows one "+N"
+-- bubble; labels left on the ground (Bag full) get a "Bag full" bubble on the label and on the Bag.
+--
 -- Labels live in PlayerGui (BillboardGuis are only clickable there) and are adorned to invisible
 -- anchor parts in Workspace.ClientFx.
 
@@ -21,6 +25,7 @@ local Protocol = require(Shared.Net.Protocol)
 local Remotes = require(Shared.Net.Remotes)
 local StateEvents = require(Shared.Net.StateEvents)
 local Items = require(Shared.Config.Items)
+local Loot = require(Shared.Config.Loot)
 local Budgets = require(Shared.Config.Budgets)
 local Trove = require(Shared.Util.Trove)
 local Pool = require(Shared.Util.Pool)
@@ -30,6 +35,7 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
+local Text = require(UIFolder.Text)
 
 type Item = Types.Item
 
@@ -41,6 +47,8 @@ local LABEL_SIZE = Vector2.new(240, 36)
 local MAX_DISTANCE = 140 -- studs; labels further away are not drawn
 local TAP_DEBOUNCE = 0.4
 local FLY_SECONDS = 0.4 -- picked loot flies to the Bag icon
+local BUBBLE_H = 26 -- "Bag full" bubble above a label
+local SWEEP_STAGGER = 0.04 -- swept labels leave one after another, not all in one frame
 
 local LootLabelController = {}
 
@@ -52,6 +60,7 @@ type Label = {
 	marker: TextLabel,
 	name: TextLabel,
 	delta: TextLabel,
+	bubble: TextLabel,
 	itemId: number,
 	rarity: number,
 	slot: string,
@@ -117,7 +126,7 @@ local function newLabel(): Label
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "LootLabel"
-	gui.Size = UDim2.fromOffset(LABEL_SIZE.X, LABEL_SIZE.Y)
+	gui.Size = UDim2.fromOffset(LABEL_SIZE.X, LABEL_SIZE.Y + BUBBLE_H)
 	gui.StudsOffsetWorldSpace = Vector3.new(0, LABEL_HEIGHT, 0)
 	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
@@ -130,7 +139,8 @@ local function newLabel(): Label
 	button.Name = "Tap"
 	button.Text = ""
 	button.AutoButtonColor = false
-	button.Size = UDim2.fromScale(1, 1)
+	button.Size = UDim2.new(1, 0, 0, LABEL_SIZE.Y)
+	button.Position = UDim2.fromOffset(0, BUBBLE_H)
 	button.BackgroundColor3 = Theme.Ink
 	button.BackgroundTransparency = 0.15
 	button.BorderSizePixel = 0
@@ -149,6 +159,17 @@ local function newLabel(): Label
 		Widgets.label(button, "Delta", "", 18, UDim2.fromOffset(64, LABEL_SIZE.Y), UDim2.new(1, -68, 0, 0), true)
 	delta.TextXAlignment = Enum.TextXAlignment.Right
 
+	local bubble = Widgets.label(gui, "Bubble", "", 16, UDim2.fromOffset(110, BUBBLE_H - 4), nil, true)
+	bubble.AnchorPoint = Vector2.new(0.5, 0)
+	bubble.Position = UDim2.fromScale(0.5, 0)
+	bubble.BackgroundColor3 = Theme.Parchment
+	bubble.BackgroundTransparency = 0
+	bubble.TextColor3 = Theme.TextOnParchment
+	Widgets.noStroke(bubble)
+	Widgets.corner(bubble, 0.4)
+	Widgets.fit(bubble, 16)
+	bubble.Visible = false
+
 	local label: Label = {
 		gui = gui,
 		anchor = anchor,
@@ -157,6 +178,7 @@ local function newLabel(): Label
 		marker = marker,
 		name = name,
 		delta = delta,
+		bubble = bubble,
 		itemId = 0,
 		rarity = 1,
 		slot = "Weapon",
@@ -177,6 +199,7 @@ end
 
 local function resetLabel(label: Label)
 	label.itemId = 0
+	label.bubble.Visible = false
 	label.gui.Enabled = false
 	label.gui.Parent = nil
 	label.anchor.Parent = nil
@@ -283,7 +306,7 @@ local function stepPops()
 end
 
 -- Picked loot: a little icon flies from the label to the Bag button (05 §2 "0:45").
-local function flyToBag(label: Label)
+local function flyToBag(label: Label, seconds: number?)
 	local HUD = controller("HUDController")
 	local camera = Workspace.CurrentCamera
 	if HUD == nil or HUD.getBagButton == nil or camera == nil then
@@ -301,8 +324,9 @@ local function flyToBag(label: Label)
 	icon.Position = UDim2.fromOffset(screen.X - origin.X, screen.Y - origin.Y)
 	icon.Parent = flyGui
 	local target = bag.AbsolutePosition + bag.AbsoluteSize / 2 - origin
-	Widgets.tween(icon, FLY_SECONDS, { Position = UDim2.fromOffset(target.X, target.Y) }, Enum.EasingStyle.Quad)
-	task.delay(FLY_SECONDS, function()
+	local flight = seconds or FLY_SECONDS
+	Widgets.tween(icon, flight, { Position = UDim2.fromOffset(target.X, target.Y) }, Enum.EasingStyle.Quad)
+	task.delay(flight, function()
 		flyPool:Release(icon)
 	end)
 end
@@ -338,7 +362,7 @@ local function onDropped(ev: any)
 	label.marker.Text = Theme.RarityMarkerText[label.rarity] or ""
 	label.marker.TextColor3 = color
 	-- ItemInfo.name gives a Legendary its power's name ("Thundernap Hammer").
-	label.name.Text = if Items.Bases[tonumber(item.b) or 0] then ItemInfo.name(item :: Item) else "Item"
+	label.name.Text = if Items.Bases[tonumber(item.b) or 0] then ItemInfo.name(item :: Item) else Text.get("item")
 	label.name.TextColor3 = color
 	local delta = tonumber(ev.delta) or 0
 	if ev.isUpgrade and delta > 0 then
@@ -377,6 +401,61 @@ local function onExpired(ev: any)
 	local itemId = tonumber(ev.itemId)
 	if itemId then
 		release(itemId)
+	end
+end
+
+local function hudBubble(text: string, good: boolean)
+	local HUD = controller("HUDController")
+	if HUD and HUD.bagBubble then
+		HUD.bagBubble(text, good)
+	end
+end
+
+-- [v3] Loot Sweep: swept items fly in (BagAdded / Gold already updated the Bag), the rest stay
+-- on the ground saying why.
+local function onSweep(ev: any)
+	local swept = if type(ev.itemIds) == "table" then ev.itemIds else {}
+	local left = if type(ev.leftIds) == "table" then ev.leftIds else {}
+	local count = 0
+	for _, raw in swept do
+		local itemId = tonumber(raw)
+		local label = itemId and active[itemId]
+		if itemId and label then
+			count += 1
+			removePopping(label)
+			label.anchor.CFrame = CFrame.new(label.x, 0, label.z)
+			local id = itemId :: number
+			task.delay((count - 1) * SWEEP_STAGGER, function()
+				local still = active[id]
+				if still then
+					flyToBag(still, Loot.Sweep.flySeconds)
+					release(id)
+				end
+			end)
+		end
+	end
+	if count > 0 then
+		task.delay(Loot.Sweep.flySeconds + (count - 1) * SWEEP_STAGGER, function()
+			hudBubble(Text.f("sweepCount", count), true)
+		end)
+	end
+	local bagFullText = Text.tr(Loot.Sweep.bagFullBubble)
+	local anyLeft = false
+	for _, raw in left do
+		local itemId = tonumber(raw)
+		local label = itemId and active[itemId]
+		if label then
+			anyLeft = true
+			label.bubble.Text = Glyphs.ActionIcon.bag .. " " .. bagFullText
+			label.bubble.Visible = true
+			label.gui.Enabled = true -- a "Bag full" item is never hidden by the label cap
+			Widgets.pop(label.bubble, 0.3)
+		end
+	end
+	if anyLeft then
+		task.delay(if count > 0 then Loot.Sweep.flySeconds + 0.6 else 0, function()
+			hudBubble(bagFullText, false)
+		end)
 	end
 end
 
@@ -503,6 +582,7 @@ function LootLabelController.Start()
 	trove:Add(StateEvents.on(E.LootDropped, onDropped))
 	trove:Add(StateEvents.on(E.LootPicked, onPicked))
 	trove:Add(StateEvents.on(E.LootExpired, onExpired))
+	trove:Add(StateEvents.on(E.LootSweep, onSweep))
 	trove:Connect(RunService.Heartbeat, stepPops)
 end
 

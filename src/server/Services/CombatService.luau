@@ -11,6 +11,14 @@
 -- Enemy Health party scaling lives in EntityService (SpawnOpts.partyMult); enemy damage is not
 -- party-scaled (04 §7.3). Loot and XP are per player in LootService/ProgressionService, fed by
 -- EntityService.onDied with the killer we pass in (summon kills credit the owner).
+--
+-- Beta: Vela (Quick Shot / Split Shot / Through Shot, Arrow Rain, Hop Back + Decoy, Constellation +
+-- Hunter's Mark, the Star Count Special). Every player projectile is resolved at cast time with
+-- Logic/ProjectilePath: one spawn event carries the whole path, each hit lands when the bolt would
+-- arrive, and nothing is streamed. The 6 new Legendary powers (Gleamfork chains, Frostlace slows,
+-- Skywatch marks, Shellheart shield, Stargazer rain, Comet trail), Lumi's Lantern (more Health and
+-- damage for one boss attempt), the Zoomies speed multiplier, and the Coralcrest tide pools (the
+-- zone tells us which circles are live: setTidePools).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -37,6 +45,8 @@ local Rng = require(Shared.Logic.Rng)
 local Sparks = require(Shared.Logic.Sparks)
 local Legendary = require(Shared.Logic.Legendary)
 local CastPlan = require(Shared.Logic.CastPlan)
+local ProjectilePath = require(Shared.Logic.ProjectilePath)
+local Coralcrest = require(Shared.Config.Coralcrest)
 local Trove = require(Shared.Util.Trove)
 
 local AIM_EPSILON = Combat.AutoAim.aimEpsilon
@@ -48,12 +58,25 @@ local REVIVE_TICK = Combat.Respawn.reviveCheckSeconds
 -- Not in Config yet (reported as contract gaps).
 local HEALTH_SEND_INTERVAL = 0.25 -- regen Health events at most this often (network budget)
 local MAX_QUEUED_EVENTS = 255 -- per player per 50 ms window (u8 count in the codec)
-local WRENCH_SPREAD_RAD = math.rad(12) -- angle between extra wrenches (Twinspark Gloves)
+local WRENCH_SPREAD_DEG = 12 -- angle between extra wrenches (Twinspark Gloves)
 local WRENCH_DEFAULT_RANGE = 22
 local GIZMO_CHECK_SECONDS = 0.25 -- how often a missing Gizmo is (re)built
 local GIZMO_SPAWN_OFFSET = 3 -- studs beside Mox where Gizmo appears
 local LINE_IMPACT_SPACING = Combat.LineImpactSpacing
 local WIPE_BACKSTOP_SECONDS = 1 -- party wipe: our own respawn fires this long after ZoneService's
+local MARK_LINGER_SECONDS = 1 -- Hunter's Mark stays this long after the last beam
+local POOL_STATUS_EVERY = 1 -- seconds between two Slow Status events while standing in a tide pool
+local MIN_SPEED_MULT, MAX_SPEED_MULT = 0.25, 2 -- sane range for setSpeedMult (Zoomies = 1.25)
+local MIN_LANTERN_MULT, MAX_LANTERN_MULT = 1, 3 -- the Lantern only ever helps
+
+-- Projectile kinds per skill (wire enum); unknown projectile skills fly as wrenches.
+local PROJECTILE_KIND: { [string]: number } = {
+	BoltWrench = Protocol.ProjectileKind.Wrench,
+	QuickShot = Protocol.ProjectileKind.StarBolt,
+	HopBack = Protocol.ProjectileKind.HopBolt,
+}
+-- The Comet Boots trail hits like a skill with no extras (no stun, knockback, slow or chain).
+local COMET_TRAIL: { [string]: any } = table.freeze({ id = "CometTrail", slot = "dodge" })
 
 local Stat = Protocol.Stat
 local Kind = Protocol.CombatEventKind
@@ -118,6 +141,16 @@ type Priv = {
 	secondWindReadyAt: number,
 	gizmoRebuildAt: number, -- os.clock(); 0 = as soon as possible
 	down: Down?,
+	-- Beta
+	starCount: number, -- Vela's Star Count: Attack shots since the last Star Bolt
+	chainCount: number, -- Gleamfork: Attack hits since the last chain
+	lanternHp: number, -- Lumi's Lantern max Health mult (1 = off)
+	lanternDmg: number, -- Lumi's Lantern damage mult (1 = off)
+	speedMult: number, -- Zoomies Twist (1 = off)
+	shield: number, -- Shellheart Plate shield left
+	shieldUntil: number, -- os.clock()
+	shieldReadyAt: number, -- os.clock(): the internal cooldown
+	poolStatusAt: number, -- os.clock() of the last tide-pool Slow event
 }
 
 type PendingHit = {
@@ -141,9 +174,60 @@ type ProjHit = {
 	skill: Def,
 	fromX: number,
 	fromZ: number,
+	coef: number,
 }
 
-type ProjEnd = { at: number, id: number, hit: boolean, owner: Player, players: { Player } }
+-- Star Burst: the Star Bolt explodes where it stops (burstRadius 0 = no burst).
+type ProjEnd = {
+	at: number,
+	id: number,
+	hit: boolean,
+	owner: Player,
+	players: { Player },
+	skill: Def?,
+	burstX: number,
+	burstZ: number,
+	burstRadius: number,
+	burstCoef: number,
+}
+
+-- Arrow Rain: ticks on a ground circle (Stargazer Grips: the circle follows the hero).
+type Rain = {
+	player: Player,
+	skill: Def,
+	x: number,
+	z: number,
+	radius: number,
+	nextTick: number,
+	endsAt: number,
+	follow: boolean,
+}
+
+-- Constellation: star beams on the marked enemies.
+type Beams = {
+	player: Player,
+	skill: Def,
+	marks: { Record },
+	nextAt: number,
+	left: number,
+}
+
+-- Comet Boots: a cyan line along the dodge that hurts enemies standing on it.
+type Trail = {
+	player: Player,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number,
+	halfWidth: number,
+	coef: number,
+	tick: number,
+	nextTick: number,
+	endsAt: number,
+}
+
+-- A live tide-pool set in one room (Coralcrest): circles that Slow (and optionally hurt).
+type Hazard = { circles: { { number } }, slowSeconds: number, damage: number }
 
 type Storm = {
 	player: Player,
@@ -169,14 +253,34 @@ local pendingHits: { PendingHit } = {}
 local projHits: { ProjHit } = {}
 local projEnds: { ProjEnd } = {}
 local storms: { Storm } = {}
+local rains: { Rain } = {}
+local beams: { Beams } = {}
+local trails: { Trail } = {}
 local orbs: { Orb } = {}
 local liveProjectiles: { [Player]: number } = {}
 local nextOrbId = 0
+local hazards: { [string]: Hazard } = {} -- roomId -> live tide pools
+
+-- Hunter's Mark: marked enemies take more damage from everyone (weak keys: dead records vanish).
+local markMult: { [Record]: number } = setmetatable({} :: any, { __mode = "k" })
+local markUntil: { [Record]: number } = setmetatable({} :: any, { __mode = "k" })
+
+-- Per-frame player room cache (ally damage numbers; tide pools).
+local frameNo = 0
+local roomFrame: { [Player]: number } = {}
+local roomCached: { [Player]: string } = {}
 
 -- Reused scratch arrays (no per-cast allocations in the hot path).
 local hitScratch: { Record } = {}
 local braceScratch: { Record } = {}
+local chainScratch: { Record } = {}
+local trailScratch: { Record } = {}
 local candidates: { AutoAim.Candidate } = {}
+-- ProjectilePath targets for one cast: the list is cleared and refilled, the tables are pooled.
+local targetList: { ProjectilePath.Target } = {}
+local targetPool: { ProjectilePath.Target } = {}
+local targetRecs: { [number]: Record } = {}
+local probeEvent: CombatEventCodec.Event = { kind = 0, flags = 0, id = 0, amount = 0 }
 
 local dodgeListeners: { (Player, boolean) -> () } = {}
 local skillListeners: { (Player, string) -> () } = {}
@@ -268,6 +372,15 @@ end
 local function playerRoom(player: Player): string
 	local ok, room = call("ZoneService", "getPlayerRoom", player)
 	return if ok and type(room) == "string" then room else ""
+end
+
+-- playerRoom, asked at most once per frame per player (hot: every hit reports to allies).
+local function roomOf(player: Player): string
+	if roomFrame[player] ~= frameNo then
+		roomFrame[player] = frameNo
+		roomCached[player] = playerRoom(player)
+	end
+	return roomCached[player] or ""
 end
 
 -- Everyone in the same run (solo: { player }). Used for revive rings and wipes.
@@ -388,21 +501,43 @@ end
 ---------------------------------------------------------------------------------------------
 -- CombatEvents (per player, 20 Hz)
 
+-- A full window (Vela volleys, Constellation beams, a 4-player fight) keeps what matters: a new
+-- event replaces a queued one of lower priority (ally numbers first, then plain own numbers), the
+-- same order the codec drops in. Crits, hits on the hero and boss numbers always get through.
 local function pushEvent(priv: Priv, kind: number, flags: number, id: number, amount: number)
+	local e: CombatEventCodec.Event
 	if priv.eventCount >= MAX_QUEUED_EVENTS then
-		return
-	end
-	local n = priv.eventCount + 1
-	local e = priv.events[n]
-	if e == nil then
-		e = { kind = 0, flags = 0, id = 0, amount = 0 }
-		priv.events[n] = e
+		probeEvent.kind, probeEvent.flags = kind, flags
+		local p = CombatEventCodec.priority(probeEvent)
+		local victim: CombatEventCodec.Event? = nil
+		local victimP = p
+		for i = 1, priv.eventCount do
+			local q = CombatEventCodec.priority(priv.events[i])
+			if q < victimP then
+				victim, victimP = priv.events[i], q
+				if q == 0 then
+					break
+				end
+			end
+		end
+		if victim == nil then
+			return
+		end
+		e = victim
+	else
+		local n = priv.eventCount + 1
+		local slot = priv.events[n]
+		if slot == nil then
+			slot = { kind = 0, flags = 0, id = 0, amount = 0 }
+			priv.events[n] = slot
+		end
+		e = slot
+		priv.eventCount = n
 	end
 	e.kind = kind
 	e.flags = flags
 	e.id = id
 	e.amount = amount
-	priv.eventCount = n
 end
 
 local function flushEvents(remote: UnreliableRemoteEvent)
@@ -420,13 +555,19 @@ end
 ---------------------------------------------------------------------------------------------
 -- Health
 
+-- Vela's Star Count pips: the HUD shows the server's count, not a guess from local presses.
+local function sendStarCount(player: Player, priv: Priv)
+	StateEvents.send(player, SE.CombatMarks, { starCount = priv.starCount })
+end
+
 local function sendHealth(player: Player, priv: Priv)
 	local ps = priv.ps
 	priv.lastHealthSentAt = os.clock()
 	priv.healthDirty = false
 	-- Round up so a living hero never shows 0.
 	local hp = math.ceil(ps.hp)
-	StateEvents.send(player, SE.Health, { hp = hp, maxHp = ps.maxHp })
+	local shield = if priv.shield > 0 then math.ceil(priv.shield) else nil
+	StateEvents.send(player, SE.Health, { hp = hp, maxHp = ps.maxHp, shield = shield })
 	-- Allies' party portraits read these (HUDController); same throttle as the event.
 	player:SetAttribute(PlayerAttr.Health, hp)
 	player:SetAttribute(PlayerAttr.MaxHealth, ps.maxHp)
@@ -437,7 +578,9 @@ local function computeSpeed(priv: Priv, now: number): (number, number)
 	if priv.hub then
 		return Combat.HubMoveSpeed, Combat.HubMoveSpeed
 	end
-	local base = Combat.MoveSpeed * Damage.moveSpeedMult(priv.totals[Stat.MoveSpeed] or 0, Combat.MoveSpeedCapPct)
+	local base = Combat.MoveSpeed
+		* Damage.moveSpeedMult(priv.totals[Stat.MoveSpeed] or 0, Combat.MoveSpeedCapPct)
+		* priv.speedMult -- Zoomies: the speed check (AntiCheat allowance) follows it too
 	local allowance = base
 	if now < priv.slowedUntil then
 		allowance *= Combat.Status.slowMult
@@ -488,6 +631,21 @@ local function clearPlayerActions(player: Player)
 			table.remove(storms, i)
 		end
 	end
+	for i = #rains, 1, -1 do
+		if rains[i].player == player then
+			table.remove(rains, i)
+		end
+	end
+	for i = #beams, 1, -1 do
+		if beams[i].player == player then
+			table.remove(beams, i)
+		end
+	end
+	for i = #trails, 1, -1 do
+		if trails[i].player == player then
+			table.remove(trails, i)
+		end
+	end
 end
 
 local function despawnSummons(player: Player)
@@ -515,14 +673,14 @@ local function moveCharacter(player: Player, x: number, z: number)
 	if character == nil or root == nil then
 		return
 	end
-	local AntiCheat = services().AntiCheatService
-	if AntiCheat then
-		AntiCheat.allowTeleport(player)
-	end
 	local look = root.CFrame.LookVector
 	local pos = Vector3.new(x, rootHeight(player) + 0.05, z)
 	local flat = Vector3.new(look.X, 0, look.Z)
 	local cf = if flat.Magnitude > 1e-3 then CFrame.lookAt(pos, pos + flat.Unit) else CFrame.new(pos)
+	local AntiCheat = services().AntiCheatService
+	if AntiCheat then
+		AntiCheat.allowTeleport(player, cf)
+	end
 	character:PivotTo(cf)
 	root.AssemblyLinearVelocity = Vector3.zero
 end
@@ -819,22 +977,83 @@ local function reportHit(player: Player, priv: Priv, record: Record, amount: num
 	pushEvent(priv, Kind.Damage, flags + CFlag.Mine, record.id, amount)
 	-- Allies see it too (hidden by default; first to go when a packet is full).
 	for other, otherPriv in privs do
-		if other ~= player and otherPriv.ps.combatEnabled and sameRoomAsPoint(other, record.x, record.z) then
-			pushEvent(otherPriv, Kind.Damage, flags + CFlag.Ally, record.id, amount)
+		if other ~= player and otherPriv.ps.combatEnabled then
+			local room = roomOf(other)
+			if room == record.roomId or (room == "" and sameRoomAsPoint(other, record.x, record.z)) then
+				pushEvent(otherPriv, Kind.Damage, flags + CFlag.Ally, record.id, amount)
+			end
 		end
 	end
 	fire(hitListeners, player, record, amount, isCrit)
 end
 
--- One skill hit on one enemy. Returns true when it died.
-local function hitEnemy(
+-- Damage taken multiplier from everyone: the prologue assist (damageTakenMult) × Hunter's Mark.
+local function takenMult(record: Record): number
+	local mult = record.damageTakenMult
+	local m = markMult[record]
+	if m then
+		local untilAt = markUntil[record]
+		if untilAt and os.clock() < untilAt then
+			mult *= m
+		else
+			markMult[record] = nil
+			markUntil[record] = nil
+		end
+	end
+	return mult
+end
+
+local hitEnemy: (
 	player: Player,
 	priv: Priv,
 	record: Record,
 	coef: number,
 	skill: Def,
 	fromX: number,
-	fromZ: number
+	fromZ: number,
+	noChain: boolean?
+) -> boolean
+
+-- Gleamfork: the hit jumps to the nearest other enemies around the one just hit (plain hits).
+local function chainFrom(player: Player, priv: Priv, record: Record, skill: Def, coef: number)
+	local Entity = entity()
+	local targets = math.min(skill.chainTargets or 0, Budgets.MaxChainTargets)
+	local range = skill.chainRange or 0
+	if targets <= 0 or range <= 0 then
+		return
+	end
+	local n = Entity.queryCircle(record.x, record.z, range, chainScratch, 0)
+	for _ = 1, targets do
+		local best, bestI, bestD = nil :: Record?, 0, math.huge
+		for i = 1, n do
+			local r = chainScratch[i]
+			if r ~= record and r.roomId == record.roomId and r.state ~= Protocol.EntityState.Dead then
+				local d = Shapes2D.distSq(record.x, record.z, r.x, r.z)
+				if d < bestD then
+					best, bestI, bestD = r, i, d
+				end
+			end
+		end
+		if best == nil then
+			break
+		end
+		-- Swap the pick out of the candidate range so the next pass skips it.
+		chainScratch[bestI] = chainScratch[n]
+		n -= 1
+		hitEnemy(player, priv, best, coef, skill, record.x, record.z, true)
+	end
+end
+
+-- One skill hit on one enemy. Returns true when it died.
+hitEnemy = function(
+	player: Player,
+	priv: Priv,
+	record: Record,
+	coef: number,
+	skill: Def,
+	fromX: number,
+	fromZ: number,
+	noChain: boolean?
 ): boolean
 	local Entity = entity()
 	if
@@ -855,7 +1074,7 @@ local function hitEnemy(
 		priv.rng:next(),
 		Combat.CritMult
 	)
-	local amount = math.max(1, math.floor(raw * record.damageTakenMult + 0.5))
+	local amount = math.max(1, math.floor(raw * takenMult(record) * priv.lanternDmg + 0.5))
 	local killed = Entity.applyDamage(record, amount, player)
 	priv.ps.lastCombatAt = os.clock()
 	reportHit(player, priv, record, amount, isCrit, killed)
@@ -868,6 +1087,19 @@ local function hitEnemy(
 		local kb = skill.knockback
 		if type(kb) == "number" and kb > 0 then
 			Entity.knockback(record, record.x - fromX, record.z - fromZ, kb)
+		end
+		-- Sticky Rain / Frostlace Hood.
+		local slow = skill.slowOnHit
+		if type(slow) == "number" and slow > 0 then
+			Entity.slow(record, slow)
+		end
+	end
+	local every = skill.chainEveryNth
+	if not noChain and type(every) == "number" and every > 0 then
+		priv.chainCount += 1
+		if priv.chainCount >= every then
+			priv.chainCount = 0
+			chainFrom(player, priv, record, skill, coef)
 		end
 	end
 	return killed
@@ -938,139 +1170,198 @@ local function autoAimTarget(priv: Priv, range: number): Record?
 end
 
 ---------------------------------------------------------------------------------------------
--- Bolt Wrench (projectile path resolved at cast time, §3.6)
+-- Player projectiles (Logic/ProjectilePath, §3.6): paths and hits are resolved now, every hit is
+-- applied when the projectile would arrive, and clients fly the same path. Never streamed.
 
--- First enemy whose (rewound) circle touches the segment, nearest along it; nil = none.
-local function firstAlongLine(
-	ox: number,
-	oz: number,
-	dirX: number,
-	dirZ: number,
-	range: number,
-	halfWidth: number,
-	rewind: number,
-	exclude: Record?
-): (Record?, number, number)
+-- Fills targetList with every enemy whose (rewound) circle overlaps the reach circle.
+local function gatherTargets(cx: number, cz: number, reach: number, rewind: number)
 	local Entity = entity()
-	local bx, bz = ox + dirX * range, oz + dirZ * range
-	local n = Entity.queryCircle((ox + bx) / 2, (oz + bz) / 2, range / 2 + halfWidth, hitScratch, rewind)
-	local best: Record? = nil
-	local bestT = math.huge
-	local hx, hz = 0, 0
+	table.clear(targetList)
+	table.clear(targetRecs)
+	local n = Entity.queryCircle(cx, cz, reach, hitScratch, rewind)
 	for i = 1, n do
 		local r = hitScratch[i]
-		if r ~= exclude then
-			local ex, ez = Entity.positionAt(r, rewind)
-			if Shapes2D.lineHits(ox, oz, bx, bz, halfWidth, ex, ez, r.radius) then
-				local t = (ex - ox) * dirX + (ez - oz) * dirZ
-				if t < bestT then
-					best, bestT, hx, hz = r, t, ex, ez
-				end
-			end
+		local t = targetPool[i]
+		if t == nil then
+			t = { id = 0, x = 0, z = 0, r = 0 }
+			targetPool[i] = t
 		end
+		t.id = r.id
+		t.x, t.z = Entity.positionAt(r, rewind)
+		t.r = r.radius
+		targetList[i] = t
+		targetRecs[r.id] = r
 	end
-	return best, hx, hz
 end
 
-local function nearestUnhit(x: number, z: number, range: number, hit: { [Record]: boolean }): Record?
+local function targetById(id: number): ProjectilePath.Target?
+	for _, t in targetList do
+		if t.id == id then
+			return t
+		end
+	end
+	return nil
+end
+
+type Launch = {
+	skill: Def,
+	coef: number,
+	speed: number,
+	kind: number,
+	burstRadius: number,
+	burstCoef: number,
+}
+
+-- Sends one projectile along `path` and queues its hits (distance along the path / speed).
+local function launch(player: Player, path: { number }, hits: { ProjectilePath.Hit }, l: Launch, now: number)
 	local Entity = entity()
-	local n = Entity.queryCircle(x, z, range, hitScratch, 0)
-	local best: Record? = nil
-	local bestD = math.huge
-	for i = 1, n do
-		local r = hitScratch[i]
-		if not hit[r] then
-			local d = Shapes2D.distSq(x, z, r.x, r.z)
-			if d < bestD then
-				best, bestD = r, d
-			end
+	local ox, oz = path[1], path[2]
+	for _, h in hits do
+		local rec = targetRecs[h.id]
+		if rec then
+			table.insert(projHits, {
+				player = player,
+				at = now + h.at / l.speed,
+				target = rec,
+				skill = l.skill,
+				fromX = ox,
+				fromZ = oz,
+				coef = l.coef,
+			})
 		end
 	end
-	return best
+	local viewers = audience(roomOf(player))
+	local id = Entity.nextProjectileId()
+	Entity.sendProjectile(viewers, {
+		op = "spawn",
+		id = id,
+		kind = l.kind,
+		ownerUserId = player.UserId,
+		path = path,
+		speed = l.speed,
+	})
+	liveProjectiles[player] = (liveProjectiles[player] or 0) + 1
+	local n = #path
+	table.insert(projEnds, {
+		at = now + ProjectilePath.length(path) / l.speed,
+		id = id,
+		hit = #hits > 0,
+		owner = player,
+		players = viewers,
+		skill = l.skill,
+		burstX = path[n - 1],
+		burstZ = path[n],
+		burstRadius = l.burstRadius,
+		burstCoef = l.burstCoef,
+	})
 end
 
-local function castWrench(player: Player, priv: Priv, skill: Def, dirX: number, dirZ: number, now: number)
-	local ps = priv.ps
+-- Live player projectiles stay under the budget: extra bolts are skipped, never the cast.
+local function projectileCount(player: Player, skill: Def): number
 	local plan = CastPlan.plan(skill)
 	local count = math.clamp(plan.projectiles, 1, Budgets.MaxProjectilesPerCast)
-	-- Live player projectiles stay under the budget: extra wrenches are skipped, never the cast.
 	local live = liveProjectiles[player] or 0
-	count = math.max(1, math.min(count, Budgets.MaxPlayerProjectiles - live))
+	return math.max(1, math.min(count, Budgets.MaxPlayerProjectiles - live))
+end
+
+-- Bolt Wrench: first enemy on the line, then ProjectilePath.bounce; Boomerang flies the hops
+-- back (withReturn) and hits the enemy before the last one again on the way.
+local function castWrench(player: Player, priv: Priv, skill: Def, dirX: number, dirZ: number, now: number)
+	local ps = priv.ps
+	local count = projectileCount(player, skill)
 	local range = skill.castRange or WRENCH_DEFAULT_RANGE
 	local halfWidth = skill.width or 1
-	local speed = skill.projectileSpeed or 60
-	local bounceRange = skill.bounceRange or 0
 	local bounces = skill.bounces or 0
-	local rewind = rewindFor(player)
-	local viewers = audience(playerRoom(player))
-	local Entity = entity()
-
-	for w = 1, count do
-		local angle = (w - (count + 1) / 2) * WRENCH_SPREAD_RAD
-		local c, s = math.cos(angle), math.sin(angle)
-		local dx, dz = dirX * c - dirZ * s, dirX * s + dirZ * c
-		local path: { number } = { ps.x, ps.z }
-		local hit: { [Record]: boolean } = {}
-		local traveled = 0
-		local lastX, lastZ = ps.x, ps.z
-		local any = false
-		local function addHop(target: Record?, x: number, z: number)
-			traveled += math.sqrt(Shapes2D.distSq(lastX, lastZ, x, z))
-			table.insert(path, x)
-			table.insert(path, z)
-			if target then
-				any = true
-				table.insert(projHits, {
-					player = player,
-					at = now + traveled / speed,
-					target = target,
-					skill = skill,
-					fromX = lastX,
-					fromZ = lastZ,
-				})
-			end
-			lastX, lastZ = x, z
-		end
-
-		local first, fx, fz = firstAlongLine(ps.x, ps.z, dx, dz, range, halfWidth, rewind, nil)
-		local last: Record? = nil
+	local bounceRange = skill.bounceRange or 0
+	gatherTargets(ps.x, ps.z, range + bounceRange * (bounces + 1) + halfWidth, rewindFor(player))
+	local l: Launch = {
+		skill = skill,
+		coef = skill.coef,
+		speed = skill.projectileSpeed or 60,
+		kind = PROJECTILE_KIND[skill.id] or Protocol.ProjectileKind.Wrench,
+		burstRadius = 0,
+		burstCoef = 0,
+	}
+	local dirs = ProjectilePath.fan(dirX, dirZ, count, WRENCH_SPREAD_DEG * (count - 1))
+	for _, d in dirs do
+		local straight = ProjectilePath.straight(ps.x, ps.z, d[1], d[2], range)
+		local firstHits, flown = ProjectilePath.hitsAlong(straight, halfWidth, targetList, false)
+		local path, hits = flown, firstHits
+		local first = if #firstHits > 0 then targetById(firstHits[1].id) else nil
 		if first then
-			hit[first] = true
-			addHop(first, fx, fz)
-			last = first
-			for _ = 1, bounces do
-				local nextR = nearestUnhit(lastX, lastZ, bounceRange, hit)
-				if nextR == nil then
-					break
-				end
-				hit[nextR] = true
-				addHop(nextR, nextR.x, nextR.z)
-				last = nextR
-			end
-		else
-			addHop(nil, ps.x + dx * range, ps.z + dz * range)
+			path, hits =
+				ProjectilePath.bounce(ps.x, ps.z, first, targetList, bounces, bounceRange, Budgets.ProjectileHopsMax)
 		end
 		if skill.returns then
-			-- Boomerang: flies back to the hero and hits the first enemy on the way (one more hit).
-			local bx, bz, len = Shapes2D.normalize(ps.x - lastX, ps.z - lastZ)
-			local back = if len > 0 then firstAlongLine(lastX, lastZ, bx, bz, len, halfWidth, 0, last) else nil
-			if back then
-				addHop(back, back.x, back.z)
+			local walked = ProjectilePath.length(path)
+			local n = #hits
+			if n >= 2 then
+				local last, prev = hits[n], hits[n - 1]
+				local back = math.sqrt(Shapes2D.distSq(last.x, last.z, prev.x, prev.z))
+				table.insert(hits, { id = prev.id, at = walked + back, x = prev.x, z = prev.z })
 			end
-			addHop(nil, ps.x, ps.z)
+			path = ProjectilePath.withReturn(path)
 		end
+		launch(player, path, hits, l, now)
+	end
+end
 
-		local id = Entity.nextProjectileId()
-		Entity.sendProjectile(viewers, {
-			op = "spawn",
-			id = id,
-			kind = Protocol.ProjectileKind.Wrench,
-			ownerUserId = player.UserId,
-			path = path,
-			speed = speed,
-		})
-		liveProjectiles[player] = (liveProjectiles[player] or 0) + 1
-		table.insert(projEnds, { at = now + traveled / speed, id = id, hit = any, owner = player, players = viewers })
+-- Vela's bolts (Quick Shot / Split Shot / Through Shot, Hop Back): a fan of straight bolts. Every
+-- Star Count shot turns the middle bolt into a fat Star Bolt that goes through (Star Burst: it
+-- explodes where it stops).
+local function castBolts(
+	player: Player,
+	priv: Priv,
+	skill: Def,
+	slotKey: string,
+	dirX: number,
+	dirZ: number,
+	now: number
+)
+	local ps = priv.ps
+	local count = projectileCount(player, skill)
+	local range = skill.castRange or WRENCH_DEFAULT_RANGE
+	local halfWidth = skill.width or 1
+	local special = priv.special
+	local star = false
+	local every = special.every
+	if slotKey == "attack" and type(every) == "number" and every > 0 and special.coefMult then
+		priv.starCount += 1
+		if priv.starCount >= every then
+			priv.starCount = 0
+			star = true
+		end
+		sendStarCount(player, priv)
+	end
+	gatherTargets(ps.x, ps.z, range + math.max(halfWidth, special.width or 0), rewindFor(player))
+	local normal: Launch = {
+		skill = skill,
+		coef = skill.coef,
+		speed = skill.projectileSpeed or 60,
+		kind = PROJECTILE_KIND[skill.id] or Protocol.ProjectileKind.StarBolt,
+		burstRadius = 0,
+		burstCoef = 0,
+	}
+	local pierce = skill.pierce == true
+	local dirs = ProjectilePath.fan(dirX, dirZ, count, skill.spreadDeg or 0)
+	local middle = (#dirs + 1) // 2
+	for i, d in dirs do
+		local path = ProjectilePath.straight(ps.x, ps.z, d[1], d[2], range)
+		if star and i == middle then
+			local hits, flown =
+				ProjectilePath.hitsAlong(path, special.width or halfWidth, targetList, special.pierce ~= false)
+			launch(player, flown, hits, {
+				skill = skill,
+				coef = skill.coef * (special.coefMult or 1),
+				speed = special.projectileSpeed or normal.speed,
+				kind = Protocol.ProjectileKind.BigStarBolt,
+				burstRadius = special.burstRadius or 0,
+				burstCoef = special.burstCoef or 0,
+			}, now)
+		else
+			local hits, flown = ProjectilePath.hitsAlong(path, halfWidth, targetList, pierce)
+			launch(player, flown, hits, normal, now)
+		end
 	end
 end
 
@@ -1083,7 +1374,7 @@ local function updateProjectiles(now: number)
 			projHits[#projHits] = nil
 			local priv = privs[h.player]
 			if priv and priv.ps.combatEnabled then
-				hitEnemy(h.player, priv, h.target, h.skill.coef, h.skill, h.fromX, h.fromZ)
+				hitEnemy(h.player, priv, h.target, h.coef, h.skill, h.fromX, h.fromZ)
 			end
 		else
 			i += 1
@@ -1105,6 +1396,11 @@ local function updateProjectiles(now: number)
 				end
 			end
 			Entity.sendProjectile(e.players, { op = "end", id = e.id, hit = e.hit })
+			local priv = privs[e.owner]
+			local skill = e.skill
+			if e.burstRadius > 0 and skill and priv and priv.ps.combatEnabled then
+				hitCircle(e.owner, priv, skill, e.burstCoef, e.burstX, e.burstZ, e.burstRadius) -- Star Burst
+			end
 		else
 			i += 1
 		end
@@ -1209,6 +1505,97 @@ local function castBuff(player: Player, _priv: Priv, skill: Def): boolean
 	return true
 end
 
+-- Arrow Rain: ticks of `coef` on a circle for `duration` (Long Rain: longer; Sticky Rain and
+-- Frostlace: slowOnHit; Stargazer Grips: the circle stays on the hero).
+local function castRain(player: Player, priv: Priv, skill: Def, tx: number, tz: number, now: number)
+	local follow = skill.followCaster == true
+	local start = now + (skill.delay or 0)
+	table.insert(rains, {
+		player = player,
+		skill = skill,
+		x = if follow then priv.ps.x else tx,
+		z = if follow then priv.ps.z else tz,
+		radius = skill.radius or 0,
+		nextTick = start,
+		endsAt = start + (skill.duration or 0),
+		follow = follow,
+	})
+end
+
+-- Constellation: marks the nearest enemies (Big Sky / Skywatch: more), then beams hit each of
+-- them `beamsPerMark` times. Hunter's Mark: marked enemies take more damage from everyone.
+-- Returns false when nothing is in reach (the cast is refunded).
+local function castMarks(player: Player, priv: Priv, skill: Def, now: number): boolean
+	local Entity = entity()
+	local ps = priv.ps
+	local want = math.min(math.floor(skill.marks or 0), Budgets.MaxMarksPerCast)
+	if want <= 0 then
+		return false
+	end
+	local room = roomOf(player)
+	local n = Entity.queryCircle(ps.x, ps.z, skill.castRange or 0, hitScratch, 0)
+	local marks: { Record } = {}
+	for _ = 1, want do
+		local best, bestI, bestD = nil :: Record?, 0, math.huge
+		for i = 1, n do
+			local r = hitScratch[i]
+			if room == "" or r.roomId == room then
+				local d = Shapes2D.distSq(ps.x, ps.z, r.x, r.z)
+				if d < bestD then
+					best, bestI, bestD = r, i, d
+				end
+			end
+		end
+		if best == nil then
+			break
+		end
+		table.insert(marks, best)
+		hitScratch[bestI] = hitScratch[n]
+		n -= 1
+	end
+	if #marks == 0 then
+		return false
+	end
+	local interval = skill.beamInterval or 0.3
+	local count = math.max(1, math.floor(skill.beamsPerMark or 1))
+	local taken = skill.markTakenMult
+	if type(taken) == "number" and taken > 1 then
+		local untilAt = now + interval * count + MARK_LINGER_SECONDS
+		for _, r in marks do
+			markMult[r] = math.max(markMult[r] or 1, taken)
+			markUntil[r] = math.max(markUntil[r] or 0, untilAt)
+		end
+	end
+	table.insert(beams, { player = player, skill = skill, marks = marks, nextAt = now + interval, left = count })
+	return true
+end
+
+-- Comet Boots: a damaging line along the roll.
+local function startTrail(player: Player, priv: Priv, dirX: number, dirZ: number, now: number)
+	local hook = priv.hooks.dodgeTrail
+	if hook == nil then
+		return
+	end
+	local ps = priv.ps
+	local dx, dz = dirX, dirZ
+	if dx == 0 and dz == 0 then
+		dx, dz = ps.facingX, ps.facingZ
+	end
+	local len = Skills.Dodge.distance
+	table.insert(trails, {
+		player = player,
+		ax = ps.x,
+		az = ps.z,
+		bx = ps.x + dx * len,
+		bz = ps.z + dz * len,
+		halfWidth = hook.width,
+		coef = hook.coef,
+		tick = math.max(hook.tickInterval, 0.05),
+		nextTick = now,
+		endsAt = now + hook.seconds,
+	})
+end
+
 local function onUseSkill(player: Player, slot: number, aimX: number, aimZ: number)
 	local priv = privs[player]
 	if priv == nil then
@@ -1289,8 +1676,9 @@ local function onUseSkill(player: Player, slot: number, aimX: number, aimZ: numb
 	if dist == 0 then
 		dirX, dirZ = ps.facingX, ps.facingZ
 	end
-	-- Projectiles fly up to their range in the aim direction; only placed skills clamp the point.
-	if skill.castRange and skill.shape ~= "projectile" then
+	-- Projectiles fly up to their range in the aim direction and marks pick their own targets;
+	-- only placed skills clamp the point.
+	if skill.castRange and skill.shape ~= "projectile" and skill.shape ~= "mark" then
 		if not autoAimed and dist > skill.castRange + Combat.AimRangeTolerance then
 			refund()
 			return reject(player, slot, "range", 0)
@@ -1311,12 +1699,33 @@ local function onUseSkill(player: Player, slot: number, aimX: number, aimZ: numb
 			coef *= skill.nthMult or 1 -- Heavy Third
 		end
 		hitArc(player, priv, skill, coef, dirX, dirZ)
+	elseif shape == "circle" and (skill.duration or 0) > 0 and (skill.tickInterval or 0) > 0 then
+		castRain(player, priv, skill, tx, tz, now)
 	elseif shape == "circle" then
 		castCircle(player, priv, skill, tx, tz, dirX, dirZ, now)
 	elseif shape == "aura" then
 		table.insert(storms, { player = player, endsAt = now + (skill.duration or 0), nextTick = now, skill = skill })
+	elseif shape == "mark" then
+		if not castMarks(player, priv, skill, now) then
+			refund()
+			return reject(player, slot, "range", 0)
+		end
 	elseif shape == "projectile" then
-		castWrench(player, priv, skill, dirX, dirZ, now)
+		local plan = CastPlan.plan(skill)
+		if plan.summonKind then
+			-- Decoy: left where Vela hopped from, before she lands somewhere else.
+			spawnFromPlan(player, plan.summonKind, ps.x, ps.z, plan.maxActive, plan.summonDurationMult, skill)
+		end
+		if (skill.bounces or 0) > 0 or skill.returns then
+			castWrench(player, priv, skill, dirX, dirZ, now)
+		else
+			castBolts(player, priv, skill, slotKey, dirX, dirZ, now)
+		end
+		local hop = skill.travel or skill.hopStuds
+		if type(hop) == "number" and hop > 0 and AntiCheat then
+			-- Hop Back: the client flips the hero backwards; the speed check must allow it.
+			AntiCheat.grantBurst(player, hop + Combat.AimRangeTolerance)
+		end
 	elseif shape == "summon" then
 		local plan = CastPlan.plan(skill)
 		local kind = plan.summonKind
@@ -1388,6 +1797,77 @@ local function updateSkills(now: number)
 	end
 end
 
+local function updateRains(now: number)
+	local i = 1
+	while i <= #rains do
+		local rain = rains[i]
+		local priv = privs[rain.player]
+		if priv == nil or not priv.ps.alive or not priv.ps.combatEnabled or now > rain.endsAt then
+			table.remove(rains, i)
+		else
+			if now >= rain.nextTick then
+				rain.nextTick += rain.skill.tickInterval or 0.25
+				if rain.follow then
+					rain.x, rain.z = priv.ps.x, priv.ps.z
+				end
+				hitCircle(rain.player, priv, rain.skill, rain.skill.coef, rain.x, rain.z, rain.radius)
+			end
+			i += 1
+		end
+	end
+end
+
+local function updateBeams(now: number)
+	local Entity = entity()
+	local i = 1
+	while i <= #beams do
+		local b = beams[i]
+		local priv = privs[b.player]
+		if priv == nil or not priv.ps.alive or not priv.ps.combatEnabled or b.left <= 0 then
+			table.remove(beams, i)
+		else
+			if now >= b.nextAt then
+				b.nextAt += b.skill.beamInterval or 0.3
+				b.left -= 1
+				local ps = priv.ps
+				for _, r in b.marks do
+					-- A mark that died or left the world is simply skipped.
+					if Entity.get(r.id) == r then
+						hitEnemy(b.player, priv, r, b.skill.coef, b.skill, ps.x, ps.z)
+					end
+				end
+			end
+			i += 1
+		end
+	end
+end
+
+local function updateTrails(now: number)
+	local Entity = entity()
+	local i = 1
+	while i <= #trails do
+		local t = trails[i]
+		local priv = privs[t.player]
+		if priv == nil or not priv.ps.combatEnabled or now > t.endsAt then
+			table.remove(trails, i)
+		else
+			if now >= t.nextTick then
+				t.nextTick += t.tick
+				local mx, mz = (t.ax + t.bx) / 2, (t.az + t.bz) / 2
+				local half = math.sqrt(Shapes2D.distSq(t.ax, t.az, t.bx, t.bz)) / 2
+				local n = Entity.queryCircle(mx, mz, half + t.halfWidth, trailScratch, 0)
+				for k = 1, n do
+					local r = trailScratch[k]
+					if Shapes2D.lineHits(t.ax, t.az, t.bx, t.bz, t.halfWidth, r.x, r.z, r.radius) then
+						hitEnemy(t.player, priv, r, t.coef, COMET_TRAIL, t.ax, t.az)
+					end
+				end
+			end
+			i += 1
+		end
+	end
+end
+
 ---------------------------------------------------------------------------------------------
 -- Buddy Bot (Mox's Special): Gizmo always fights beside him and rebuilds after breaking.
 
@@ -1445,9 +1925,9 @@ local function updateDodge(player: Player, priv: Priv, now: number)
 	end
 end
 
--- The direction is not needed here: the client rolls its own character (client network
--- ownership); the server only grants invulnerability and the speed-check burst.
-local function onDodge(player: Player, _dirX: number, _dirZ: number)
+-- The client rolls its own character (client network ownership); the server grants invulnerability
+-- and the speed-check burst. The direction only places the Comet Boots trail.
+local function onDodge(player: Player, dirX: number, dirZ: number)
 	local priv = privs[player]
 	if priv == nil then
 		return
@@ -1472,6 +1952,7 @@ local function onDodge(player: Player, _dirX: number, _dirZ: number)
 	if AntiCheat then
 		AntiCheat.grantBurst(player, Skills.Dodge.burstStuds)
 	end
+	startTrail(player, priv, dirX, dirZ, now)
 	local perfect = false
 	local AI = services().AIService
 	if AI and AI.secondsUntilHit then
@@ -1544,6 +2025,15 @@ local function newPriv(player: Player): Priv
 		secondWindReadyAt = 0,
 		gizmoRebuildAt = 0,
 		down = nil,
+		starCount = 0,
+		chainCount = 0,
+		lanternHp = 1,
+		lanternDmg = 1,
+		speedMult = 1,
+		shield = 0,
+		shieldUntil = 0,
+		shieldReadyAt = 0,
+		poolStatusAt = 0,
 	}
 end
 
@@ -1630,6 +2120,8 @@ local function onPlayerRemoving(player: Player)
 		table.remove(stateList, idx)
 	end
 	liveProjectiles[player] = nil
+	roomFrame[player] = nil
+	roomCached[player] = nil
 	privs[player] = nil
 	local d = priv.down
 	if d then
@@ -1660,6 +2152,10 @@ local function updatePlayer(player: Player, priv: Priv, now: number, dt: number)
 		end
 	end
 	updateDodge(player, priv, now)
+	if priv.shield > 0 and now >= priv.shieldUntil then
+		priv.shield = 0 -- Shellheart shield wore off
+		priv.healthDirty = true
+	end
 
 	-- Out-of-combat regen (01 §6).
 	if ps.alive and ps.hp < ps.maxHp and now - ps.lastCombatAt >= Combat.Regen.delay then
@@ -1670,6 +2166,35 @@ local function updatePlayer(player: Player, priv: Priv, now: number, dt: number)
 		sendHealth(player, priv)
 	end
 	applySpeed(player, priv, now)
+end
+
+-- Coralcrest tide pools (04 §3.1): standing in a live pool Slows the hero (and lingers a moment
+-- so the edge never flickers). Only the circles the zone reported for the hero's room count.
+local function updatePools(now: number)
+	if next(hazards) == nil then
+		return
+	end
+	for player, priv in privs do
+		local ps = priv.ps
+		local hz = if ps.alive and ps.combatEnabled then hazards[roomOf(player)] else nil
+		if hz then
+			for _, c in hz.circles do
+				local reach = c[3]
+				if Shapes2D.distSq(ps.x, ps.z, c[1], c[2]) <= reach * reach then
+					if now >= priv.poolStatusAt or priv.slowedUntil < now then
+						priv.poolStatusAt = now + POOL_STATUS_EVERY
+						CombatService.applyStatus(player, Protocol.Status.Slow, hz.slowSeconds)
+					else
+						priv.slowedUntil = math.max(priv.slowedUntil, now + hz.slowSeconds)
+					end
+					if hz.damage > 0 then
+						CombatService.damagePlayer(player, hz.damage, nil)
+					end
+					break
+				end
+			end
+		end
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1737,14 +2262,29 @@ function CombatService.Start()
 		onPlayerAdded(player)
 	end
 
-	local eventAcc, orbAcc, ringAcc, gizmoAcc = 0, 0, 0, 0
+	local eventAcc, orbAcc, ringAcc, gizmoAcc, poolAcc = 0, 0, 0, 0, 0
 	RunService.Heartbeat:Connect(function(dt: number)
+		frameNo += 1
 		local now = os.clock()
 		for player, priv in privs do
 			updatePlayer(player, priv, now, dt)
 		end
 		if #pendingHits > 0 or #storms > 0 then
 			updateSkills(now)
+		end
+		if #rains > 0 then
+			updateRains(now)
+		end
+		if #beams > 0 then
+			updateBeams(now)
+		end
+		if #trails > 0 then
+			updateTrails(now)
+		end
+		poolAcc += dt
+		if poolAcc >= Coralcrest.TidePools.checkSeconds then
+			poolAcc = 0
+			updatePools(now)
 		end
 		if #projHits > 0 or #projEnds > 0 then
 			updateProjectiles(now)
@@ -1827,13 +2367,31 @@ function CombatService.damagePlayer(player: Player, amount: number, source: Type
 		dmg = math.max(1, math.floor(amount + 0.5))
 	end
 
+	-- Shellheart shield soaks the hit first.
+	if priv.shield > 0 and now < priv.shieldUntil then
+		local absorbed = math.min(priv.shield, dmg)
+		priv.shield -= absorbed
+		dmg -= absorbed
+		pushEvent(priv, Kind.Shield, CFlag.Mine, 0, absorbed)
+	end
+
 	ps.hp = math.max(0, ps.hp - dmg)
 	ps.lastCombatAt = now
 	local flags = CFlag.Mine
 	if source and source.boss then
 		flags += CFlag.Boss
 	end
-	pushEvent(priv, Kind.PlayerHit, flags, 0, dmg)
+	if dmg > 0 then
+		pushEvent(priv, Kind.PlayerHit, flags, 0, dmg)
+	end
+
+	-- Shellheart Plate: getting hit gives a shield, once per internal cooldown.
+	local shieldHook = priv.hooks.shieldOnHit
+	if shieldHook and ps.hp > 0 and now >= priv.shieldReadyAt then
+		priv.shieldReadyAt = now + shieldHook.internalCooldown
+		priv.shield = math.floor(ps.maxHp * shieldHook.ofMaxHp + 0.5)
+		priv.shieldUntil = now + shieldHook.seconds
+	end
 
 	-- Second Wind (Brann Special Spark): once a minute, low Health heals a lot.
 	local below = special.secondWindBelow
@@ -1972,6 +2530,7 @@ function CombatService.refreshStats(player: Player)
 	local ps = priv.ps
 	local newMax =
 		Damage.maxHealth(hero.startHealth, effectiveLevel(priv), Combat.HealthPerLevel, priv.totals[Stat.Health] or 0)
+	newMax = math.floor(newMax * priv.lanternHp + 0.5) -- Lumi's Lantern
 	if ps.alive then
 		-- More max Health arrives filled (level-up, better gear); less never kills.
 		local gained = math.max(0, newMax - ps.maxHp)
@@ -1992,6 +2551,16 @@ function CombatService.setHubMode(player: Player, on: boolean)
 	if on then
 		clearPlayerActions(player)
 		despawnSummons(player)
+		-- Run-only boosts never follow the hero into the hub.
+		priv.speedMult = 1
+		priv.shield = 0
+		if priv.starCount ~= 0 then
+			priv.starCount = 0
+			sendStarCount(player, priv)
+		end
+		if priv.lanternHp ~= 1 or priv.lanternDmg ~= 1 then
+			CombatService.setLantern(player, 1, 1)
+		end
 		priv.slowedUntil = 0
 		priv.stunnedUntil = 0
 		priv.attackHoldUntil = 0
@@ -2051,6 +2620,7 @@ function CombatService.respawnAt(player: Player, x: number, z: number)
 	priv.stunnedUntil = 0
 	priv.attackHoldUntil = 0
 	priv.gizmoRebuildAt = 0
+	priv.shield = 0
 	moveCharacter(player, x, z)
 	ps.x, ps.z = x, z
 	StateEvents.send(player, SE.Respawned, { x = x, z = z, hp = ps.hp })
@@ -2091,7 +2661,7 @@ function CombatService.summonHit(
 		priv.rng:next(),
 		Combat.CritMult
 	)
-	local amount = math.max(1, math.floor(raw * target.damageTakenMult + 0.5))
+	local amount = math.max(1, math.floor(raw * takenMult(target) * priv.lanternDmg + 0.5))
 	-- The owner is the attacker: kills give them XP, loot and Daily progress.
 	local killed = Entity.applyDamage(target, amount, owner)
 	priv.ps.lastCombatAt = os.clock()
@@ -2122,6 +2692,83 @@ end
 function CombatService.isDown(player: Player): boolean
 	local priv = privs[player]
 	return priv ~= nil and priv.down ~= nil
+end
+
+-- [v3] Lumi's Lantern for this boss attempt: (1, 1) = off. Max Health changes keep the Health
+-- fraction; every hit this hero (and their summons) lands is multiplied by damageMult.
+function CombatService.setLantern(player: Player, healthMult: number, damageMult: number)
+	local priv = privs[player]
+	if priv == nil or not (Shapes2D.isFiniteNumber(healthMult) and Shapes2D.isFiniteNumber(damageMult)) then
+		return
+	end
+	healthMult = math.clamp(healthMult, MIN_LANTERN_MULT, MAX_LANTERN_MULT)
+	damageMult = math.clamp(damageMult, MIN_LANTERN_MULT, MAX_LANTERN_MULT)
+	local ps = priv.ps
+	local frac = if ps.maxHp > 0 then ps.hp / ps.maxHp else 1
+	local oldMult = priv.lanternHp
+	priv.lanternHp = healthMult
+	priv.lanternDmg = damageMult
+	local base = ps.maxHp / oldMult
+	ps.maxHp = math.max(1, math.floor(base * healthMult + 0.5))
+	if ps.alive then
+		ps.hp = math.clamp(frac * ps.maxHp, 1, ps.maxHp)
+	end
+	player:SetAttribute(PlayerAttr.Lantern, healthMult ~= 1 or damageMult ~= 1)
+	sendHealth(player, priv)
+end
+
+-- [v3] Zoomies (Prism Climb Twist): the hero's move speed and the AntiCheat allowance × mult.
+function CombatService.setSpeedMult(player: Player, mult: number)
+	local priv = privs[player]
+	if priv == nil or not Shapes2D.isFiniteNumber(mult) then
+		return
+	end
+	priv.speedMult = math.clamp(mult, MIN_SPEED_MULT, MAX_SPEED_MULT)
+	applySpeed(player, priv, os.clock())
+end
+
+-- [v3] The zone reports which tide pools are live in a room (world { x, z, r } circles); nil or an
+-- empty list turns them off. Standing in one Slows the hero for `slowSeconds` (default
+-- Coralcrest.TidePools.lingerSeconds); `damage` > 0 also hurts every check (unused by design today).
+function CombatService.setTidePools(
+	roomId: string,
+	circles: { { number } }?,
+	opts: { slowSeconds: number?, damage: number? }?
+)
+	if type(roomId) ~= "string" then
+		return
+	end
+	local clean: { { number } } = {}
+	if circles then
+		for _, c in circles do
+			if
+				type(c) == "table"
+				and Shapes2D.isFiniteNumber(c[1])
+				and Shapes2D.isFiniteNumber(c[2])
+				and Shapes2D.isFiniteNumber(c[3])
+				and c[3] > 0
+			then
+				table.insert(clean, { c[1], c[2], c[3] })
+			end
+		end
+	end
+	if #clean == 0 then
+		hazards[roomId] = nil
+		return
+	end
+	local slow = if opts and Shapes2D.isFiniteNumber(opts.slowSeconds) then opts.slowSeconds :: number else nil
+	local damage = if opts and Shapes2D.isFiniteNumber(opts.damage) then opts.damage :: number else 0
+	hazards[roomId] = {
+		circles = clean,
+		slowSeconds = math.max(0.05, slow or Coralcrest.TidePools.lingerSeconds),
+		damage = math.max(0, damage),
+	}
+end
+
+-- [v3] Extra: the Star Count pips (0..every-1) so a HUD can resync after a respawn or join.
+function CombatService.getStarCount(player: Player): number
+	local priv = privs[player]
+	return if priv then priv.starCount else 0
 end
 
 function CombatService.onDodge(fn: (Player, boolean) -> ()): () -> ()

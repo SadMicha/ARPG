@@ -6,9 +6,14 @@
 -- there, keeps it apart from its pack, clamps it to its room floor and keeps a short position
 -- history for lag rewind.
 --
--- Summons (Gizmo, turrets, Anvil Wall) are EnemyRecords with ownerUserId set ("team = players").
--- They live in their own list so every enemy-only API (getAll, countAlive, queryCircle, onDied)
--- keeps its v1 meaning; snapshots carry both, summons with the Summon flag (owner via SummonSpawned).
+-- Summons (Gizmo, turrets, Anvil Wall, Vela's Decoy) are EnemyRecords with ownerUserId set ("team =
+-- players"). They live in their own list so every enemy-only API (getAll, countAlive, queryCircle,
+-- onDied) keeps its v1 meaning; snapshots carry both, summons with the Summon flag (owner via
+-- SummonSpawned).
+--
+-- Beta: SpawnOpts carries the Prism Climb floor and Twist multipliers (hpMult, damageMult, speedMult,
+-- scale, popOnDeath); the mini-boss-only modifiers Shielded (a shell shield renewed on a timer) and
+-- Splits (smaller enemies pop out on death) live here because they are about the record itself.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -39,6 +44,7 @@ local SEPARATION_STRENGTH = Enemies.Sim.separationStrength
 local MAX_ID = 65535 -- u16 entity ids (wire format, not tuning)
 local PULL_KEEP_GAP = 0.5 -- a pull never drags an enemy closer than this to the pull centre
 local MEGA_VARIANT = 1 -- summon snapshot variant while scaled up (Mega Gizmo)
+local SPLIT_RING = 2.5 -- studs beyond the parent's radius where Splits children appear
 
 local MOVE_STEP = 1 / Budgets.EntityMoveHz
 local SNAPSHOT_STEP = 1 / Budgets.SnapshotHz
@@ -89,6 +95,11 @@ local invulnerable: { [Record]: boolean } = {}
 local hpFloors: { [Record]: number } = {}
 local shields: { [Record]: number } = {}
 local baseRadii: { [Record]: number } = {}
+-- Shielded modifier: sim time (record's room clock) when its shell shield renews.
+local shieldRenewAt: { [Record]: number } = {}
+-- Prism Climb multipliers a record was spawned with, so its adds/children/splits inherit them.
+type Scaling = { hpMult: number?, speedMult: number?, scale: number? }
+local scalings: { [Record]: Scaling } = {}
 
 -- Time scale is per room (the prologue dodge lesson slows only its own room; the Dev place runs
 -- Glimmerwood next door). `simClock` runs at real speed; a slowed room's clock lags behind it by
@@ -144,6 +155,10 @@ local function fire(list: { any }, a: any, b: any)
 			warn("[EntityService] listener error:", err)
 		end
 	end
+end
+
+local function positive(n: number?): boolean
+	return n ~= nil and Shapes2D.isFiniteNumber(n) and n > 0
 end
 
 local function enemyDef(key: string): any
@@ -346,7 +361,10 @@ local function retire(r: Record)
 	invulnerable[r] = nil
 	hpFloors[r] = nil
 	shields[r] = nil
+	r.shield = nil
 	baseRadii[r] = nil
+	shieldRenewAt[r] = nil
+	scalings[r] = nil
 	local h = histories[r.id]
 	if h then
 		histories[r.id] = nil
@@ -480,6 +498,12 @@ local function createRecord(key: string, x: number, z: number, opts: Types.Spawn
 		scale = mod.scale or 1
 		speedMult = mod.speedMult or 1
 	end
+	-- Prism Climb floor and Twist (Big Ones, Zoomies) stack on top of any modifier.
+	local optScale = if positive(opts.scale) then opts.scale :: number else 1
+	scale *= optScale
+	if positive(opts.speedMult) then
+		speedMult *= opts.speedMult :: number
+	end
 
 	local level: number
 	local maxHp: number
@@ -491,6 +515,9 @@ local function createRecord(key: string, x: number, z: number, opts: Types.Spawn
 		level = opts.level or defaultLevel(opts.roomId)
 		partyMult = opts.partyMult or defaultPartyMult(opts.roomId, def)
 		maxHp = Damage.enemyHealth(def.hp, level, Enemies.HpPerLevel, eliteMult, partyMult)
+		if positive(opts.hpMult) then
+			maxHp = math.max(1, math.floor(maxHp * (opts.hpMult :: number) + 0.5))
+		end
 	end
 
 	local record = baseRecord(id, x, z, opts.roomId)
@@ -510,7 +537,15 @@ local function createRecord(key: string, x: number, z: number, opts: Types.Spawn
 	record.speed = def.speed * speedMult
 	record.scriptedDrop = opts.scriptedDrop
 	record.harmless = opts.harmless == true
-	baseRadii[record] = def.radius
+	if positive(opts.damageMult) and opts.damageMult ~= 1 then
+		record.damageMult = opts.damageMult
+	end
+	record.popOnDeath = if opts.popOnDeath then true else nil
+	record.keeper = if def.keeper then true else nil
+	baseRadii[record] = def.radius * optScale
+	if opts.hpMult or opts.speedMult or opts.scale then
+		scalings[record] = { hpMult = opts.hpMult, speedMult = opts.speedMult, scale = opts.scale }
+	end
 	clampToFloor(record)
 	record.moveX, record.moveZ = record.x, record.z
 
@@ -519,6 +554,11 @@ local function createRecord(key: string, x: number, z: number, opts: Types.Spawn
 	histories[id] = h
 	byId[id] = record
 	table.insert(living, record)
+	if mod and type(mod.shieldOfMaxHp) == "number" and mod.shieldOfMaxHp > 0 then
+		-- Shielded (Sir Pinchington): starts behind its shell, renewed every shieldEverySeconds.
+		EntityService.addShield(record, maxHp * mod.shieldOfMaxHp)
+		shieldRenewAt[record] = record.spawnedAt + (mod.shieldEverySeconds or math.huge)
+	end
 
 	if elite and mod then
 		sendToRoom(opts.roomId, SE.EliteSpawned, {
@@ -622,6 +662,20 @@ local function updateSummons(dt: number)
 	end
 end
 
+local function renewShields()
+	for r, at in shieldRenewAt do
+		if clockFor(r.roomId) >= at then
+			local mod = Enemies.Elite.Modifiers[r.variant]
+			if mod and mod.shieldOfMaxHp then
+				EntityService.addShield(r, r.maxHp * mod.shieldOfMaxHp)
+				shieldRenewAt[r] = at + (mod.shieldEverySeconds or math.huge)
+			else
+				shieldRenewAt[r] = nil
+			end
+		end
+	end
+end
+
 local function moveStep(realDt: number)
 	moveStamp += 1
 	local dt = realDt
@@ -640,6 +694,9 @@ local function moveStep(realDt: number)
 		end
 	end
 	updateSummons(dt)
+	if next(shieldRenewAt) ~= nil then
+		renewShields()
+	end
 	for _, r in living do
 		local h = histories[r.id]
 		if h then
@@ -917,6 +974,30 @@ function EntityService.queryCircle(
 	return n
 end
 
+-- Splits modifier (Grand Puffer): small enemies pop out where it died, in the same room, at its
+-- level and party scaling. They queue like any spawn when the server is at its enemy budget.
+local function splitOnDeath(record: Record)
+	if record.variant <= 0 or not (record.elite or record.miniBoss) then
+		return
+	end
+	local mod = Enemies.Elite.Modifiers[record.variant]
+	local split: any = if mod then mod.splitInto else nil
+	if split == nil or type(split.enemy) ~= "string" then
+		return
+	end
+	local count = split.count or 0
+	for i = 1, count do
+		local a = (i - 1) / math.max(1, count) * 2 * math.pi
+		local d = record.radius + SPLIT_RING
+		EntityService.spawn(
+			split.enemy,
+			record.x + math.cos(a) * d,
+			record.z + math.sin(a) * d,
+			EntityService.childOpts(record)
+		)
+	end
+end
+
 function EntityService.applyDamage(record: Types.EnemyRecord, amount: number, attacker: Player?): boolean
 	if record.ownerUserId ~= nil then
 		return EntityService.damageSummon(record, amount)
@@ -936,8 +1017,10 @@ function EntityService.applyDamage(record: Types.EnemyRecord, amount: number, at
 		shield -= absorbed
 		if shield > 0 then
 			shields[record] = shield
+			record.shield = shield
 		else
 			shields[record] = nil
+			record.shield = nil
 		end
 	end
 	record.hp -= dmg
@@ -970,6 +1053,7 @@ function EntityService.applyDamage(record: Types.EnemyRecord, amount: number, at
 	local killer = attacker or playerByUserId(record.lastHitUserId)
 	fire(diedListeners, record, killer)
 	fire(despawnedListeners, record, true)
+	splitOnDeath(record)
 	return true
 end
 
@@ -1143,7 +1227,9 @@ function EntityService.addShield(record: Types.EnemyRecord, amount: number)
 	if byId[record.id] ~= record or not Shapes2D.isFiniteNumber(amount) or amount <= 0 then
 		return
 	end
-	shields[record] = math.max(shields[record] or 0, math.floor(amount + 0.5))
+	local s = math.max(shields[record] or 0, math.floor(amount + 0.5))
+	shields[record] = s
+	record.shield = s
 end
 
 -- Extra (not in the contract): shield left on a record (0 = none).
@@ -1179,6 +1265,22 @@ function EntityService.audience(roomId: string): { Player }
 	local out: { Player } = {}
 	audienceInto(roomId, out)
 	return out
+end
+
+-- Extra (not in the contract): SpawnOpts for a record's adds, critters and splits: same room, level,
+-- party scaling and Prism Climb floor/Twist multipliers (a Floor 10 nest never spawns Floor 1 crabs).
+function EntityService.childOpts(parent: Types.EnemyRecord): Types.SpawnOpts
+	local sc = scalings[parent]
+	return {
+		roomId = parent.roomId,
+		level = parent.level,
+		partyMult = parent.partyMult,
+		damageMult = parent.damageMult,
+		popOnDeath = parent.popOnDeath,
+		hpMult = if sc then sc.hpMult else nil,
+		speedMult = if sc then sc.speedMult else nil,
+		scale = if sc then sc.scale else nil,
+	}
 end
 
 -- Extra (not in the contract): StateEvent to everyone who can see `roomId` (Dev-place safe).

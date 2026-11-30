@@ -1,7 +1,8 @@
 --!strict
 -- The hero card shown when a statue is tapped (05 §2 "0:00"): name + title, the one-line fantasy,
 -- difficulty stars, the "Good first pick" ribbon and a big cyan Play button. Heroes that are not
--- playable yet show "Coming soon!" instead of Play. Only TutorialController uses it.
+-- playable yet show "Coming soon!" instead of Play. Only TutorialController uses it. [v3] All three
+-- launch heroes are playable; Vela shows ★★ and no "Good first pick" ribbon (data-driven).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -12,6 +13,7 @@ local Color = require(Shared.Util.Color)
 
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
+local Text = require(script.Parent.Text)
 
 local MAX_STARS = 3
 local CARD_SIZE = Vector2.new(420, 330)
@@ -66,8 +68,15 @@ function HeroCard.build(canvas: Frame): View
 	fantasy.TextColor3 = Theme.TextOnParchment
 	noStroke(fantasy)
 
-	local play =
-		Widgets.toyButton(frame, "Play", UDim2.new(1, -40, 0, 72), UDim2.new(0, 20, 1, -92), Theme.Cyan, "Play", 36)
+	local play = Widgets.toyButton(
+		frame,
+		"Play",
+		UDim2.new(1, -40, 0, 72),
+		UDim2.new(0, 20, 1, -92),
+		Theme.Cyan,
+		Text.get("play"),
+		36
+	)
 	play.label.TextColor3 = Theme.Ink
 	noStroke(play.label)
 
@@ -85,23 +94,23 @@ function HeroCard.build(canvas: Frame): View
 		currentId = heroId
 		open = true
 		name.Text = def.name
-		title.Text = def.title or ""
-		fantasy.Text = string.format("“%s”", def.fantasy or "")
+		title.Text = Text.tr(def.title or "")
+		fantasy.Text = string.format("“%s”", Text.tr(def.fantasy or ""))
 		local filled = math.clamp(def.difficulty or 1, 1, MAX_STARS)
 		stars.Text = string.rep("★", filled) .. string.rep("☆", MAX_STARS - filled)
 		ribbon.Visible = def.ribbon ~= nil and def.playable == true
-		ribbonText.Text = def.ribbon or ""
+		ribbonText.Text = Text.tr(def.ribbon or "")
 		accent.BackgroundColor3 = Color.fromHex((Palette.HeroAccent :: any)[heroId] or Palette.PlayerCyan)
 		if def.playable ~= true then
-			play.setText(Heroes.ComingSoonText)
+			play.setText(Text.tr(Heroes.ComingSoonText))
 			play.setColor(Theme.Disabled)
 			play.button.Active = false
 		elseif alreadyPicked then
-			play.setText("Your hero!")
+			play.setText(Text.get("yourHero"))
 			play.setColor(Theme.Better)
 			play.button.Active = false
 		else
-			play.setText("Play")
+			play.setText(Text.get("play"))
 			play.setColor(Theme.Cyan)
 			play.button.Active = true
 		end

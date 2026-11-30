@@ -8,10 +8,16 @@
 --   PartyService.startZone(player, zoneId)   Request StartZone (solo: travel now; leader: countdown)
 --   PartyService.adoptFromHandoff(handoff)   Run place: rebuild the party, everyone ready
 --   PartyService.onPartyChanged(fn)
+--   PartyService.startClimb(player, floor)   [v3] Request StartClimb (same Ready countdown)
 --   extras (not in the contract): getScaling(player), getPartyById(id)
 --
--- Requests PartyCreate/Invite/Accept/Leave/Kick/GetPartyBoard/SetPartyOpen and Intent PartyReady
--- are registered here. Friend invites from outside the server are SocialService:PromptGameInvite
+-- Requests PartyCreate/Invite/Accept/Leave/Kick/GetPartyBoard/SetPartyOpen, [v3] StartClimb and
+-- Intent PartyReady are registered here.
+--
+-- [v3] Kill switches (LiveConfig): "party" stops NEW grouping (create, invite, join, Board) but
+-- never breaks a party that already exists; "climb" refuses StartClimb and is checked again when
+-- the countdown ends (TravelService.toClimb checks it too). A climb needs EVERY member to have
+-- opened the crack (Queen Clatterclaw beaten); zones only need the leader to have the zone. Friend invites from outside the server are SocialService:PromptGameInvite
 -- on the client; nothing reaches the server for those.
 --
 -- Hand-offs: TravelService builds the run hand-off from the member list we pass (leader first) and
@@ -32,10 +38,13 @@ local Protocol = require(Shared.Net.Protocol)
 local StateEvents = require(Shared.Net.StateEvents)
 local Social = require(Shared.Config.Social)
 local Glimmerwood = require(Shared.Config.Glimmerwood)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local Climb = require(Shared.Config.Climb)
 local Enemies = require(Shared.Config.Enemies)
 local Progression = require(Shared.Config.Progression)
 local UIConfig = require(Shared.Config.UI)
 local PartyScaling = require(Shared.Logic.PartyScaling)
+local ClimbScaling = require(Shared.Logic.ClimbScaling)
 local PlaceKind = require(Shared.Util.PlaceKind)
 local Trove = require(Shared.Util.Trove)
 
@@ -53,6 +62,8 @@ local RETURN_STORE = { name = "PartyReturn", ttlSeconds = 3 * 3600 }
 local RETURN_GATHER_SECONDS = 120 -- a hub waits this long for a second member before giving up
 local RETURN_MIN_MEMBERS = 2 -- a lone returner never gets a surprise party of one
 local MEMORY_RETRIES = 3
+-- [v3] Toast for a climb a member cannot join yet (no Config/UI string; reported).
+local CLIMB_MEMBER_LOCKED = "%s needs to beat Queen Clatterclaw first!"
 
 type Party = Types.Party
 type Result = Types.RequestResult
@@ -98,6 +109,18 @@ local function isUnlocked(player: Player): boolean
 	return Prog ~= nil and Prog.isUnlocked(player, PartyCfg.UnlockId) == true
 end
 
+local function killed(feature: string): boolean
+	local Live = svc("LiveConfigService")
+	return Live ~= nil and Live.isKilled ~= nil and Live.isKilled(feature) == true
+end
+
+local function zoneDef(zoneId: any): any
+	if type(zoneId) ~= "string" then
+		return nil
+	end
+	return (Glimmerwood.Zones :: any)[zoneId] or (Coralcrest.Zones :: any)[zoneId]
+end
+
 local function inHub(player: Player): boolean
 	local Hub = svc("HubService")
 	return Hub ~= nil and Hub.isInHub(player) == true
@@ -111,6 +134,31 @@ end
 local function getProfile(player: Player): Types.Profile?
 	local Data = svc("DataService")
 	return if Data then Data.getProfile(player) else nil
+end
+
+-- One rule with the Map (HubService.isZoneUnlocked); the save field alone if HubService is missing.
+local function zoneUnlocked(player: Player, profile: Types.Profile, zoneId: string): boolean
+	local Hub = svc("HubService")
+	if Hub and Hub.isZoneUnlocked then
+		return Hub.isZoneUnlocked(player, zoneId) == true
+	end
+	return profile.world.unlockedZones[zoneId] == true
+end
+
+local function climbUnlocked(player: Player): boolean
+	local Hub = svc("HubService")
+	if Hub and Hub.isClimbUnlocked then
+		return Hub.isClimbUnlocked(player) == true
+	end
+	local profile = getProfile(player)
+	local climb = profile and profile.climb
+	return climb ~= nil and climb.unlocked == true
+end
+
+local function bestFloorOf(profile: Types.Profile): number
+	local climb = profile.climb
+	local best = if climb then climb.bestFloor else profile.world.highestFloor
+	return if type(best) == "number" then best else 0
 end
 
 local function safeNumber(fn: any, player: Player, fallback: number): number
@@ -178,6 +226,7 @@ local function viewFor(party: Party, viewer: Player?): Types.PartyView
 		members = members,
 		open = party.open,
 		zoneId = party.zoneId,
+		floor = party.floor,
 		countdown = countdownLeft(party),
 	}
 end
@@ -320,6 +369,7 @@ local function newParty(id: string, leader: Player): Party
 		open = DEFAULT_OPEN,
 		zoneId = nil,
 		countdownEndsAt = nil,
+		floor = nil,
 		invites = {},
 		createdAt = os.clock(),
 	}
@@ -328,9 +378,10 @@ local function newParty(id: string, leader: Player): Party
 	return party
 end
 
-local function sendCountdown(players: { Player }, seconds: number)
+-- `floor` = the Prism Climb Floor the countdown is for (nil = a zone, or a cancel).
+local function sendCountdown(players: { Player }, seconds: number, floor: number?)
 	for _, p in players do
-		StateEvents.send(p, SE.Countdown, { seconds = seconds, reason = "party" })
+		StateEvents.send(p, SE.Countdown, { seconds = seconds, reason = "party", floor = floor })
 	end
 end
 
@@ -340,6 +391,7 @@ local function cancelCountdown(party: Party)
 	end
 	party.countdownEndsAt = nil
 	party.zoneId = nil
+	party.floor = nil
 	sendCountdown(onlineMembers(party), 0)
 end
 
@@ -368,7 +420,7 @@ local function addMember(party: Party, player: Player): boolean
 	partyOfUser[player.UserId] = party.id
 	local left = countdownLeft(party)
 	if left and left > 0 then
-		sendCountdown({ player }, left)
+		sendCountdown({ player }, left, party.floor)
 	end
 	return true
 end
@@ -449,10 +501,27 @@ local function allReady(party: Party): boolean
 	return true
 end
 
+-- A climb takes only members who opened the crack; anyone else stays in the hub with a toast
+-- (they could only have joined after the leader's checks, mid-countdown).
+local function climbGroup(group: { Player }): { Player }
+	local out: { Player } = {}
+	for _, p in group do
+		if climbUnlocked(p) then
+			table.insert(out, p)
+		else
+			sendCountdown({ p }, 0)
+			toast(p, "locked", string.format(CLIMB_MEMBER_LOCKED, p.DisplayName))
+		end
+	end
+	return out
+end
+
 local function go(party: Party)
 	local zoneId = party.zoneId
+	local floor = party.floor
 	party.countdownEndsAt = nil
 	party.zoneId = nil
+	party.floor = nil
 	table.clear(party.ready)
 	local group = travellers(party)
 	local leader = Players:GetPlayerByUserId(party.leaderUserId)
@@ -464,7 +533,16 @@ local function go(party: Party)
 	end
 	local Travel = svc("TravelService")
 	local ok, why = false, "unavailable"
-	if Travel then
+	if zoneId == Climb.ZoneId then
+		group = climbGroup(group)
+		if killed("climb") then
+			ok, why = false, "featureOff"
+		elseif floor == nil or group[1] ~= leader then
+			ok, why = false, "floorLocked"
+		elseif Travel and Travel.toClimb then
+			ok, why = Travel.toClimb(group, floor, party.id)
+		end
+	elseif Travel then
 		ok, why = Travel.toRun(group, zoneId, party.id)
 	end
 	if not ok then
@@ -483,10 +561,11 @@ local function tryGo(party: Party)
 	end
 end
 
-local function startCountdown(party: Party, zoneId: string)
+local function startCountdown(party: Party, zoneId: string, floor: number?)
 	party.zoneId = zoneId
+	party.floor = floor -- nil clears it (a zone countdown)
 	party.countdownEndsAt = os.clock() + PartyCfg.ReadyCountdownSeconds
-	sendCountdown(onlineMembers(party), PartyCfg.ReadyCountdownSeconds)
+	sendCountdown(onlineMembers(party), PartyCfg.ReadyCountdownSeconds, floor)
 	broadcast(party)
 	tryGo(party)
 end
@@ -604,6 +683,9 @@ end
 -- Request / Intent handlers
 
 local function hubGate(player: Player): Result?
+	if killed("party") then
+		return err("featureOff")
+	end
 	if not inHub(player) then
 		return err("notInHub")
 	end
@@ -683,6 +765,9 @@ local function onAccept(player: Player, partyId: any): Result
 	if not inHub(player) then
 		return err("notInHub")
 	end
+	if killed("party") then
+		return err("featureOff")
+	end
 	local expiresAt = party.invites[player.UserId]
 	local invited = expiresAt ~= nil and expiresAt > os.clock()
 	if not invited then
@@ -735,6 +820,9 @@ local function onKick(player: Player, userId: any): Result
 end
 
 local function onBoard(player: Player, _arg: any): Result
+	if killed("party") then
+		return err("featureOff")
+	end
 	return { ok = true, data = boardRows(player) }
 end
 
@@ -772,6 +860,14 @@ local function onStartZone(player: Player, zoneId: any): Result
 	return if ok then { ok = true } else err(why or "unavailable")
 end
 
+local function onStartClimb(player: Player, floor: any): Result
+	if type(floor) ~= "number" then
+		return err("badArgs")
+	end
+	local ok, why = PartyService.startClimb(player, floor)
+	return if ok then { ok = true } else err(why or "unavailable")
+end
+
 ---------------------------------------------------------------------------------------------
 -- Loop: countdowns, invite expiry, stat refresh, Board pushes
 
@@ -795,7 +891,7 @@ local function tick()
 			pendingReturns[id] = nil
 		end
 	end
-	if boardDirty and now - lastBoardPush >= PartyCfg.BoardPushSeconds then
+	if boardDirty and now - lastBoardPush >= PartyCfg.BoardPushSeconds and not killed("party") then
 		pushBoard()
 	end
 end
@@ -852,6 +948,7 @@ function PartyService.Start()
 	local AntiCheat = svc("AntiCheatService")
 	if AntiCheat then
 		AntiCheat.onRequest(RK.StartZone, onStartZone)
+		AntiCheat.onRequest(RK.StartClimb, onStartClimb)
 		AntiCheat.onRequest(RK.PartyCreate, onCreate)
 		AntiCheat.onRequest(RK.PartyInvite, onInvite)
 		AntiCheat.onRequest(RK.PartyAccept, onAccept)
@@ -963,7 +1060,7 @@ function PartyService.getScaling(player: Player): {
 end
 
 function PartyService.startZone(player: Player, zoneId: string): (boolean, string?)
-	if type(zoneId) ~= "string" or (Glimmerwood.Zones :: any)[zoneId] == nil then
+	if zoneDef(zoneId) == nil then
 		return false, "zoneLocked"
 	end
 	local profile = getProfile(player)
@@ -981,7 +1078,7 @@ function PartyService.startZone(player: Player, zoneId: string): (boolean, strin
 		return false, "notLeader"
 	end
 	-- Only the one who picks needs the zone; members ride along (04 §3.4 raises their level).
-	if profile.world.unlockedZones[zoneId] ~= true then
+	if not zoneUnlocked(player, profile, zoneId) then
 		return false, "zoneLocked"
 	end
 	if party == nil then
@@ -992,6 +1089,49 @@ function PartyService.startZone(player: Player, zoneId: string): (boolean, strin
 		return Travel.toRun({ player }, zoneId, nil)
 	end
 	startCountdown(party, zoneId)
+	return true, nil
+end
+
+-- [v3] Request StartClimb (04 §8): solo travels now; a party leader starts the same Ready
+-- countdown as a zone. Every member waiting in the hub must have opened the crack.
+function PartyService.startClimb(player: Player, floor: number): (boolean, string?)
+	if killed("climb") then
+		return false, "featureOff"
+	end
+	local profile = getProfile(player)
+	if profile == nil then
+		return false, "unavailable"
+	end
+	if not inHub(player) then
+		return false, "notInHub"
+	end
+	if isTravelling(player) then
+		return false, "busy"
+	end
+	local party = getPartyOf(player)
+	if party ~= nil and party.leaderUserId ~= player.UserId then
+		return false, "notLeader"
+	end
+	if not climbUnlocked(player) then
+		return false, "locked"
+	end
+	if not ClimbScaling.isValidFloor(floor, bestFloorOf(profile), Climb.MinFloor, Climb.MaxFloor) then
+		return false, "floorLocked"
+	end
+	if party == nil then
+		local Travel = svc("TravelService")
+		if Travel == nil or Travel.toClimb == nil then
+			return false, "unavailable"
+		end
+		return Travel.toClimb({ player }, floor, nil)
+	end
+	for _, member in travellers(party) do
+		if not climbUnlocked(member) then
+			toast(player, "locked", string.format(CLIMB_MEMBER_LOCKED, member.DisplayName))
+			return false, "locked"
+		end
+	end
+	startCountdown(party, Climb.ZoneId, floor)
 	return true, nil
 end
 
@@ -1033,6 +1173,7 @@ function PartyService.adoptFromHandoff(handoff: Types.PartyHandoff)
 	setLeader(party, leader.UserId)
 	party.zoneId = nil
 	party.countdownEndsAt = nil
+	party.floor = nil
 	party.open = false -- a run is private; joining a run in progress is not a thing (04 §7.1)
 	broadcast(party)
 	writeReturnNotes(party)

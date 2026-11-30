@@ -72,6 +72,16 @@ local ActionIcon: { [string]: string } = {
 	shop = "🛍️",
 	daily = "📅",
 	lumi = "✨",
+	-- [v3]
+	lantern = "🏮",
+	trophy = "🏆",
+	gift = "🎁",
+	equipBest = "⬆️",
+	crack = "⚡",
+	star = "★",
+	starEmpty = "☆",
+	clock = "⏱",
+	founder = "🌟",
 }
 Glyphs.ActionIcon = ActionIcon
 
@@ -89,6 +99,7 @@ Glyphs.SlotIcon = SlotIcon
 local HeroSkillIcon: { [string]: { [string]: string } } = {
 	brann = { attack = "🔨", skill1 = "💥", skill2 = "⚒️", super = "🌀" },
 	mox = { attack = "🔧", skill1 = "📡", skill2 = "🧲", super = "🤖" },
+	vela = { attack = "🏹", skill1 = "🌧️", skill2 = "🤸", super = "✨" },
 }
 
 function Glyphs.skillIcon(heroId: string, slot: string): string
@@ -102,6 +113,13 @@ Glyphs.BonusIcon = {
 	treasure = "💰",
 	crystalSmash = "💎",
 	lanternGuard = "🏮",
+} :: { [string]: string }
+
+-- [v3] Prism Climb Twists (Config/Climb.Twists ids): the big icon before a climb (04 §8.4).
+Glyphs.TwistIcon = {
+	bigOnes = "🐘",
+	zoomies = "🏃",
+	popcorn = "🍿",
 } :: { [string]: string }
 
 -- Station icons for markers, prompts and the hero screen (Protocol.StationId keys).

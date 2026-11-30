@@ -12,6 +12,14 @@
 --     elite waves (inside the 40-enemy budget), bonus rooms (Treasure / Crystal Smash / Lantern
 --     Guard), the mini-boss or Old Thornhorn, the loot fountain and the Hub / Next Zone portals.
 --     Hosted by the Run place (slot 1) and the Dev place (slots 1..Places.Dev.RunSlots).
+--   * [v3] Coralcrest Shores runs use the same flow with CoralcrestBuilder, plus the tide-pool hazard
+--     (heroes standing in a pool are Slowed) and Queen Clatterclaw, whose defeat plays the wordless
+--     launch ending once per player and opens Prism Climb.
+--   * [v3] Prism Climb floors: a run of a launch biome built by ClimbBuilder at Climb.BaseLevel, with
+--     the floor multiplier and the climb's one Twist on every spawn, a server-side clear timer from
+--     room 1, the Crack Keeper on top, and the clear sent to LeaderboardService (it validates).
+--   * [v3] Loot Sweep on every room clear (LootService.sweepRoom) and Lumi's Lantern (party wipes on a
+--     story boss are counted per player; the next attempt is lit; never in a climb).
 --   * The hub belongs to HubService; ZoneService only notices a hero standing in it (room "hub").
 --
 -- Travel between areas goes through TravelService (real teleports or in-place moves). ZoneService
@@ -45,7 +53,13 @@ local Lumi = require(Shared.Config.Lumi)
 local Loot = require(Shared.Config.Loot)
 local Budgets = require(Shared.Config.Budgets)
 local LightingConfig = require(Shared.Config.Lighting)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local Climb = require(Shared.Config.Climb)
+local LanternConfig = require(Shared.Config.Lantern)
 local Shapes2D = require(Shared.Logic.Shapes2D)
+local ClimbScaling = require(Shared.Logic.ClimbScaling)
+local Twists = require(Shared.Logic.Twists)
+local Lantern = require(Shared.Logic.Lantern)
 local RoomPlan = require(Shared.Logic.RoomPlan)
 local Rng = require(Shared.Logic.Rng)
 local PartyScaling = require(Shared.Logic.PartyScaling)
@@ -62,8 +76,14 @@ local SE = Protocol.StateEvent
 local Prologue = Zones.Prologue
 local Rooms = Prologue.Rooms
 local GwRun = Glimmerwood.Run
-local GwBonus = Glimmerwood.Bonus
-local GwArena = Glimmerwood.Arena
+
+-- Run biomes: Config module -> the builder that builds it (Prism Climb floors use ClimbBuilder).
+local BIOMES: { [string]: { cfg: any, builder: string } } = {
+	Glimmerwood = { cfg = Glimmerwood, builder = "GlimmerwoodBuilder" },
+	Coralcrest = { cfg = Coralcrest, builder = "CoralcrestBuilder" },
+}
+local CLIMB_BUILDER = "ClimbBuilder"
+local CLIMB_LIGHTING = "PrismClimb" -- Config/Lighting.Presets key
 
 -- Run tuning Config does not hold yet (reported as contract gaps).
 local FIRST_WAVE_DELAY = 2.5 -- seconds after the party lands before room 1's first wave
@@ -78,6 +98,7 @@ local PORTAL_RETRY_SECONDS = 5 -- a failed portal trip re-arms the portals after
 local GEOMETRY_LINGER = 6 -- an emptied run's rooms stay this long, so nobody falls during the travel screen
 local SPAWN_EDGE_MARGIN = 3 -- enemies never spawn closer than this to a room wall
 local ENTRANCE_INSET = 2 -- respawn/entrance point this far inside a run room's entrance
+local TWIST_BANNER_SECONDS = 2.5 -- [v3] extra calm before room 1 while the Twist banner shows
 
 local MODE_NONE = "none" -- just joined, or travelling between areas
 local MODE_PROLOGUE = "prologue"
@@ -129,10 +150,27 @@ type RunRoom = {
 
 type Fountain = { x: number, z: number, roomId: string }
 
+-- [v3] What a Prism Climb floor adds to a run.
+type ClimbRun = {
+	floor: number,
+	twistId: string?,
+	twist: any?, -- Config/Climb.Twists entry (Logic/Twists.Twist)
+	mult: number, -- ClimbScaling.mult: enemy Health and damage
+	timerStart: number?, -- os.clock() when room 1 started (the clear time starts here)
+}
+
 type Run = {
 	slot: number,
 	zoneId: string,
-	zone: any, -- Config/Glimmerwood.Zones[zoneId]
+	zone: any, -- the biome Config's Zones[zoneId] (a climb: ClimbScaling.planSource's zone)
+	biome: string, -- [v3] "Glimmerwood" | "Coralcrest" (a climb: the biome its rooms come from)
+	cfg: any, -- [v3] the biome-shaped Config the plan came from (Run, Bonus, Arena)
+	builder: string, -- [v3] registry name of the builder that built it
+	climb: ClimbRun?, -- [v3] nil outside Prism Climb
+	spawnMods: Types.SpawnOpts?, -- [v3] climb multipliers copied onto every spawn (roomId unused)
+	pools: { { number } }, -- [v3] tide pools { x, z, r } (Coralcrest rooms; CombatService Slows)
+	lanternOn: boolean, -- [v3] Lumi's Lantern lit for this attempt
+	ending: boolean, -- [v3] the launch ending is playing: portals wait for it
 	plan: Types.ZoneRunPlan,
 	handoff: Types.PartyHandoff,
 	players: { Player },
@@ -272,6 +310,32 @@ end
 
 local function toast(player: Player, key: string, text: string)
 	StateEvents.send(player, SE.Toast, { key = key, text = text })
+end
+
+-- [v3] LiveConfig kill switch (§0): a missing LiveConfigService means nothing is killed.
+local function isKilled(feature: string): boolean
+	local killed = call("LiveConfigService", "isKilled", feature)
+	return killed == true
+end
+
+-- [v3] Fills the v3 save sections a pre-migration profile might lack (DataService reconciles them;
+-- this only keeps a half-landed DataService from crashing the run flow).
+local function climbSave(profile: Types.Profile): Types.ClimbSave
+	local c = profile.climb
+	if c == nil then
+		c = { unlocked = false, bestFloor = 0, bestTime = 0, boardScore = 0, milestones = {} }
+		profile.climb = c
+	end
+	return c :: Types.ClimbSave
+end
+
+local function lanternWipes(profile: Types.Profile): { [string]: number }
+	local w = profile.world.lanternWipes
+	if w == nil then
+		w = {}
+		profile.world.lanternWipes = w
+	end
+	return w :: { [string]: number }
 end
 
 ---------------------------------------------------------------------------------------------
@@ -440,7 +504,7 @@ local function moveHeroOnce(player: Player, cf: CFrame)
 	if player.Character ~= character then
 		return
 	end
-	call("AntiCheatService", "allowTeleport", player)
+	call("AntiCheatService", "allowTeleport", player, cf)
 	character:PivotTo(cf)
 	root.AssemblyLinearVelocity = Vector3.zero
 end
@@ -1251,6 +1315,19 @@ end
 ---------------------------------------------------------------------------------------------
 -- Runs: waves inside the enemy budget
 
+-- [v3] Prism Climb: the floor multiplier and the Twist ride on every spawn (Keeper included).
+local function applySpawnMods(run: Run, opts: Types.SpawnOpts)
+	local mods = run.spawnMods
+	if mods == nil then
+		return
+	end
+	opts.hpMult = mods.hpMult
+	opts.damageMult = mods.damageMult
+	opts.speedMult = mods.speedMult
+	opts.scale = mods.scale
+	opts.popOnDeath = mods.popOnDeath
+end
+
 -- Spawns as many queued enemies as Budgets.MaxActiveEnemies allows right now; the rest wait for
 -- room (06 §17.1: extra enemies queue, never exceed the cap). The cap is per server, so parallel
 -- Dev-place runs share it.
@@ -1276,6 +1353,7 @@ local function drainQueue(run: Run, room: RunRoom)
 			yaw = facingPlayerYaw(),
 			partyMult = run.hpMult,
 		}
+		applySpawnMods(run, opts)
 		Entity.spawn(req.enemy, req.x, req.z, opts)
 	end
 end
@@ -1313,9 +1391,12 @@ local function startRunWave(run: Run, index: number, wave: number)
 	local room = run.rooms[index]
 	room.wave = wave
 	room.waveActive = true
+	local climb = run.climb
 	for _, pack in room.plan.packs do
 		if pack.wave == wave then
-			queuePack(room, pack.enemy, pack.count, pack.x, pack.z, pack.spread, pack.elite, pack.modifier)
+			-- Big Ones: fewer (but bigger) enemies; Elites always stay (enemyCount never goes below 1).
+			local count = if climb then Twists.enemyCount(pack.count, climb.twist) else pack.count
+			queuePack(room, pack.enemy, count, pack.x, pack.z, pack.spread, pack.elite, pack.modifier)
 		end
 	end
 	sendRun(run, SE.Wave, { roomId = room.liveId, wave = wave, of = room.plan.waves })
@@ -1380,7 +1461,7 @@ local function startBonus(run: Run, index: number)
 		lastPushAt = 0,
 		finished = false,
 	}
-	local objects: { BasePart } = call("GlimmerwoodBuilder", "getBonusObjects", run.slot) or {}
+	local objects: { BasePart } = call(run.builder, "getBonusObjects", run.slot) or {}
 	if kind == Protocol.BonusKind.Treasure then
 		for _, part in objects do
 			if part:GetAttribute(Protocol.Attr.BonusKind) == kind then
@@ -1388,7 +1469,7 @@ local function startBonus(run: Run, index: number)
 			end
 		end
 	elseif kind == Protocol.BonusKind.CrystalSmash then
-		local cfg = GwBonus.crystalSmash
+		local cfg = run.cfg.Bonus.crystalSmash
 		local hp = cfg.crystalHp * (1 + Enemies.HpPerLevel * (run.plan.level - 1))
 		for i, c in cfg.crystals do
 			local part: BasePart? = nil
@@ -1402,7 +1483,7 @@ local function startBonus(run: Run, index: number)
 		b.goal = #b.crystals
 		b.endsAt = os.clock() + cfg.seconds
 	elseif kind == Protocol.BonusKind.LanternGuard then
-		local cfg = GwBonus.lanternGuard
+		local cfg = run.cfg.Bonus.lanternGuard
 		b.circleX, b.circleZ = p.cx + cfg.circle[1], p.cz + cfg.circle[2]
 		b.goal = cfg.seconds
 		b.nextWaveAt = 0 -- the first beetles come at once
@@ -1417,12 +1498,12 @@ local function breakCrystal(run: Run, index: number, crystal: Crystal)
 	crystal.broken = true
 	crystal.hp = 0
 	if crystal.part then
-		call("GlimmerwoodBuilder", "removeBonusObject", crystal.part)
+		call(run.builder, "removeBonusObject", crystal.part)
 		crystal.part = nil
 	end
 	b.progress += 1
 	-- Per-player Gold, like every other loot (04 §7.2: everyone gets their own).
-	local cfg = GwBonus.crystalSmash
+	local cfg = run.cfg.Bonus.crystalSmash
 	for _, p in run.players do
 		local Inventory = svc("InventoryService")
 		if Inventory then
@@ -1514,10 +1595,10 @@ local function tickBonus(run: Run, index: number, dt: number)
 				and Shapes2D.distSq(ps.x, ps.z, cx, cz) <= TREASURE_OPEN_RADIUS * TREASURE_OPEN_RADIUS
 			then
 				for _, member in run.players do
-					chestFor(member, GwBonus.treasure.drop, lootLevelFor(run, member), cx, cz)
+					chestFor(member, run.cfg.Bonus.treasure.drop, lootLevelFor(run, member), cx, cz)
 				end
 				if chest then
-					call("GlimmerwoodBuilder", "removeBonusObject", chest)
+					call(run.builder, "removeBonusObject", chest)
 					b.chest = nil
 				end
 				b.progress = 1
@@ -1534,7 +1615,7 @@ local function tickBonus(run: Run, index: number, dt: number)
 			sendBonus(run, index, "progress")
 		end
 	elseif b.kind == Protocol.BonusKind.LanternGuard then
-		local cfg = GwBonus.lanternGuard
+		local cfg = run.cfg.Bonus.lanternGuard
 		b.elapsed += dt
 		if b.elapsed >= b.nextWaveAt then
 			b.nextWaveAt = b.elapsed + cfg.waveEverySeconds
@@ -1578,6 +1659,82 @@ local function tickBonus(run: Run, index: number, dt: number)
 end
 
 ---------------------------------------------------------------------------------------------
+-- [v3] Lumi's Lantern (GDD 3.1): party wipes on a story boss count per player (world.lanternWipes);
+-- once any member reached Lantern.WipesNeeded, the whole party's next attempt is lit. Never in a
+-- climb, never on a Crack Keeper, never while the "lantern" kill switch is on.
+
+-- The boss key this run counts wipes for, or nil (no story boss here, or a climb).
+local function lanternBossKey(run: Run): string?
+	if run.climb ~= nil then
+		return nil
+	end
+	local key = run.bossKey
+	if not Lantern.isStoryBoss(key, (Enemies :: any)[key], LanternConfig.Excluded) then
+		return nil
+	end
+	return key
+end
+
+local function setLantern(run: Run, player: Player, on: boolean)
+	local h, d = Lantern.mults(on, LanternConfig.HealthMult, LanternConfig.DamageMult)
+	call("CombatService", "setLantern", player, h, d)
+	StateEvents.send(player, SE.Lantern, { bossKey = run.bossKey, on = on, healthMult = h, damageMult = d })
+end
+
+local function maybeLightLantern(run: Run)
+	local key = lanternBossKey(run)
+	if key == nil or run.lanternOn or run.cleared or isKilled("lantern") then
+		return
+	end
+	local counts: { number } = {}
+	for _, p in run.players do
+		local profile = profileOf(p)
+		table.insert(counts, if profile then lanternWipes(profile)[key] or 0 else 0)
+	end
+	if not Lantern.partyActive(counts, LanternConfig.WipesNeeded) then
+		return
+	end
+	run.lanternOn = true
+	for _, p in run.players do
+		setLantern(run, p, true)
+		StateEvents.send(p, SE.LumiLine, { key = "lantern", text = LanternConfig.LumiLine })
+		analytics(p, "lantern:" .. key)
+	end
+end
+
+local function countLanternWipe(run: Run)
+	local key = lanternBossKey(run)
+	if key == nil then
+		return
+	end
+	for _, p in run.players do
+		local profile = profileOf(p)
+		if profile then
+			Lantern.onWipe(lanternWipes(profile), key)
+			markDirty(p, "lantern")
+		end
+	end
+end
+
+local function lanternWin(run: Run)
+	local key = lanternBossKey(run)
+	if key == nil then
+		return
+	end
+	for _, p in run.players do
+		local profile = profileOf(p)
+		if profile then
+			Lantern.onWin(lanternWipes(profile), key)
+			markDirty(p, "lantern")
+		end
+		if run.lanternOn then
+			setLantern(run, p, false)
+		end
+	end
+	run.lanternOn = false
+end
+
+---------------------------------------------------------------------------------------------
 -- Runs: the arena and the end of a zone
 
 local function startArena(run: Run, index: number)
@@ -1589,53 +1746,69 @@ local function startArena(run: Run, index: number)
 	end
 	room.wave = 1
 	room.waveActive = true
-	spawnThen(run.trove, pack.enemy, pack.x, pack.z, {
+	maybeLightLantern(run)
+	local opts: Types.SpawnOpts = {
 		roomId = room.liveId,
 		level = run.plan.level,
 		yaw = facingPlayerYaw(),
 		partyMult = run.bossHpMult,
-	}, function(record: Record)
+	}
+	applySpawnMods(run, opts)
+	spawnThen(run.trove, pack.enemy, pack.x, pack.z, opts, function(record: Record)
 		if not run.alive then
 			return
 		end
 		run.boss = record
-		-- AIService sends BossStart (name card, camera far preset, boss bar) for bosses and mini-bosses.
+		-- AIService sends BossStart (name card, camera far preset, boss bar) for bosses, mini-bosses
+		-- and Crack Keepers.
 		call("AIService", "startBoss", record)
 	end)
 end
 
+-- Whether the arena's second portal leads anywhere: the next zone, or the next Floor up to MaxFloor.
+local function hasNextPortal(run: Run): boolean
+	local climb = run.climb
+	if climb then
+		return climb.floor < Climb.MaxFloor
+	end
+	return run.zone.next ~= nil
+end
+
 local function openPortals(run: Run)
+	if run.portalsOpen or not run.alive then
+		return
+	end
 	run.portalsOpen = true
-	call("GlimmerwoodBuilder", "setPortalsOpen", run.slot, true)
+	call(run.builder, "setPortalsOpen", run.slot, true)
 	local arena = run.rooms[#run.rooms].plan
-	local p = GwArena.portals
-	local nextZoneId = run.zone.next
+	local p = run.cfg.Arena.portals
+	local hasNext = hasNextPortal(run)
+	local climb = run.climb
 	sendRun(run, SE.PortalsOpen, {
 		hubX = arena.cx + p.hub[1],
 		hubZ = arena.cz + p.hub[2],
-		nextX = if nextZoneId then arena.cx + p.next[1] else nil,
-		nextZ = if nextZoneId then arena.cz + p.next[2] else nil,
-		nextZoneId = nextZoneId,
+		nextX = if hasNext then arena.cx + p.next[1] else nil,
+		nextZ = if hasNext then arena.cz + p.next[2] else nil,
+		nextZoneId = if climb then nil else run.zone.next,
+		nextFloor = if climb and hasNext then climb.floor + 1 else nil, -- [v3] Next Floor portal
 	})
 end
 
-local function onRunBossDefeated(run: Run, record: Record)
-	if run.cleared then
+local function unlockZone(player: Player, profile: Types.Profile, zoneId: string, toastKey: string, text: string)
+	if profile.world.unlockedZones[zoneId] then
 		return
 	end
-	run.cleared = true
-	run.boss = nil
-	local index = #run.rooms
-	local arena = run.rooms[index]
-	arena.waveActive = false
+	profile.world.unlockedZones[zoneId] = true
+	StateEvents.send(player, SE.Unlock, { id = "zone:" .. zoneId })
+	toast(player, toastKey, text)
+end
+
+-- A zone's mini-boss or boss is down: loot fountain, first clear, unlocks, ZoneEnd (04 §3.5).
+local function zoneBossCleared(run: Run, record: Record, players: { Player }, lootX: number, lootZ: number)
 	local zoneId = run.zoneId
 	local nextZoneId: string? = run.zone.next
-	local players = table.clone(run.players)
-	local lf = GwArena.lootFountain
-	local lootX, lootZ = arena.plan.cx + lf[1], arena.plan.cz + lf[2]
 	local source = if (Enemies :: any)[record.key] and (Enemies :: any)[record.key].boss then "boss" else "miniboss"
 	local seconds = os.clock() - run.startedAt
-
 	for _, p in players do
 		local profile = profileOf(p)
 		local firstClear = false
@@ -1651,10 +1824,18 @@ local function onRunBossDefeated(run: Run, record: Record)
 			end
 			world.zonesCleared[zoneId] = true
 			world.bossesBeaten[record.key] = true
-			if nextZoneId and not world.unlockedZones[nextZoneId] then
-				world.unlockedZones[nextZoneId] = true
-				StateEvents.send(p, SE.Unlock, { id = "zone:" .. nextZoneId })
-				toast(p, "zoneUnlocked", UIConfig.Toasts.zoneUnlocked)
+			if nextZoneId then
+				unlockZone(p, profile, nextZoneId, "zoneUnlocked", UIConfig.Toasts.zoneUnlocked)
+			end
+			-- [v3] Glimmerwood's last zone opens the next island (Coralcrest 2-1).
+			if zoneId == Coralcrest.UnlockedBy then
+				unlockZone(
+					p,
+					profile,
+					Coralcrest.ZoneOrder[1],
+					"coralcrestUnlocked",
+					UIConfig.Toasts.coralcrestUnlocked
+				)
 			end
 			markDirty(p, "bossKill")
 		end
@@ -1666,43 +1847,275 @@ local function onRunBossDefeated(run: Run, record: Record)
 		dailyReport(p, Protocol.DailyKey.BossKill, 1)
 		analytics(p, "zoneClear:" .. zoneId, math.floor(seconds))
 	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] The launch ending (04 §5) and the Prism Climb unlock
+
+local function isStoryEnd(key: string): boolean
+	local def = (Enemies :: any)[key]
+	return key == Climb.UnlockBoss or (type(def) == "table" and def.storyEnd == true and def.keeper ~= true)
+end
+
+-- Opens the crack once (ProgressionService sends Unlock "climb" + ClimbState + the toast).
+local function grantClimb(player: Player)
+	local profile = profileOf(player)
+	if profile == nil or climbSave(profile).unlocked then
+		return
+	end
+	local Progress = svc("ProgressionService")
+	if Progress and Progress.grantStoryUnlock then
+		Progress.grantStoryUnlock(player, Climb.UnlockId)
+		return
+	end
+	-- Fallback while ProgressionService.grantStoryUnlock lands: the same save change and events.
+	local c = climbSave(profile)
+	c.unlocked = true
+	StateEvents.send(player, SE.Unlock, { id = Climb.UnlockId })
+	StateEvents.send(player, SE.ClimbState, { unlocked = true, bestFloor = c.bestFloor, bestTime = c.bestTime })
+	toast(player, "climbUnlocked", UIConfig.Toasts.climbUnlocked)
+	markDirty(player, "climb")
+end
+
+local function finishEnding(player: Player)
+	local profile = profileOf(player)
+	if profile and profile.world.endingSeen ~= true then
+		profile.world.endingSeen = true
+		markDirty(player, "ending")
+		funnel(player, Protocol.Funnel.StoryComplete)
+	end
+	grantClimb(player)
+end
+
+-- Beats go to every player who has not seen the ending (once per player); combat is off for them
+-- meanwhile. The crack opens on the Map at the MapCrack beat; the portals wait for the last beat.
+local function playEnding(run: Run)
+	local viewers: { Player } = {}
+	for _, p in run.players do
+		local profile = profileOf(p)
+		if profile and profile.world.endingSeen ~= true then
+			table.insert(viewers, p)
+		else
+			grantClimb(p) -- seen it before: just make sure the crack is open
+		end
+	end
+	if #viewers == 0 then
+		openPortals(run)
+		return
+	end
+	run.ending = true
+	local cfg = Coralcrest.Ending
+	local function watching(p: Player): boolean
+		local st = states[p]
+		return st ~= nil and st.run == run
+	end
+	for _, p in viewers do
+		call("CombatService", "setHubMode", p, true)
+	end
+	for _, b in cfg.beats do
+		task.delay(b.at, function()
+			for _, p in viewers do
+				if watching(p) then
+					StateEvents.send(p, SE.EndingScene, { beat = b.beat, at = b.at, seconds = cfg.seconds })
+					if b.beat == Protocol.EndingBeat.MapCrack then
+						finishEnding(p)
+					end
+				end
+			end
+		end)
+	end
+	task.delay(cfg.seconds, function()
+		for _, p in viewers do
+			if watching(p) then
+				finishEnding(p) -- also covers a config without a MapCrack beat
+				call("CombatService", "setHubMode", p, false)
+				StateEvents.send(p, SE.LumiLine, { key = "climbOpen", text = Climb.LumiLine })
+			end
+		end
+		run.ending = false
+		openPortals(run)
+	end)
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Prism Climb: the Crack Keeper is down
+
+-- Yields (the leaderboard write). The clear time is measured here, on the server; the
+-- LeaderboardService validates it (minimum time per Floor, AFK) before it is ranked.
+-- Returns ranked, newBest.
+local function submitClimbClear(player: Player, floor: number, seconds: number, since: number): (boolean, boolean)
+	local profile = profileOf(player)
+	if profile == nil then
+		return false, false
+	end
+	local c = climbSave(profile)
+	local beforeFloor, beforeTime = c.bestFloor, c.bestTime
+	local afk = call("AntiCheatService", "wasAfkSince", player, since) == true
+	local ranked = false
+	local Board = svc("LeaderboardService")
+	if Board and Board.submitClear then
+		local ok, result = pcall(Board.submitClear, player, floor, seconds, afk)
+		if ok then
+			ranked = result == true
+		else
+			warn("[ZoneService] LeaderboardService.submitClear failed:", result)
+		end
+	elseif floor > c.bestFloor or (floor == c.bestFloor and (c.bestTime == 0 or seconds < c.bestTime)) then
+		-- Fallback while LeaderboardService lands: a clear still opens the next Floor (unranked).
+		c.bestFloor = floor
+		c.bestTime = seconds
+		profile.world.highestFloor = math.max(profile.world.highestFloor, floor)
+		markDirty(player, "climb")
+	end
+	return ranked, c.bestFloor ~= beforeFloor or c.bestTime ~= beforeTime
+end
+
+-- Floors 5 and 10: a one-time look (04 §8.3).
+local function grantMilestone(player: Player, c: Types.ClimbSave, floor: number)
+	local id = ClimbScaling.milestoneFor(floor, Climb.Milestones, c.milestones)
+	local Shop = svc("ShopService")
+	if id == nil or Shop == nil or Shop.grantCosmetic == nil then
+		return -- without ShopService the milestone waits for the next clear of this Floor
+	end
+	local ok, granted = pcall(Shop.grantCosmetic, player, id, "milestone")
+	if not ok then
+		warn("[ZoneService] ShopService.grantCosmetic failed:", granted)
+		return
+	end
+	c.milestones[tostring(floor)] = true
+	markDirty(player, "climb")
+	if granted ~= false then
+		toast(player, "milestone", UIConfig.Toasts.milestone)
+	end
+end
+
+local function climbCleared(run: Run, players: { Player }, lootX: number, lootZ: number)
+	local climb = run.climb :: ClimbRun
+	local floor = climb.floor
+	local since = climb.timerStart or run.startedAt
+	local seconds = math.ceil(os.clock() - since)
+	local nextFloor = if floor < Climb.MaxFloor then floor + 1 else nil
+	local LootSvc = svc("LootService")
+	for _, p in players do
+		if LootSvc and LootSvc.dropKeeper then
+			LootSvc.dropKeeper(p, floor, climb.twistId, lootX, lootZ)
+		else
+			chestFor(p, "boss", lootLevelFor(run, p), lootX, lootZ)
+		end
+		dailyReport(p, Protocol.DailyKey.BossKill, 1)
+		-- The server-timed value; AnalyticsService ignores its own onZoneCleared report as the repeat.
+		call("AnalyticsService", "climbClear", p, floor, seconds)
+		-- Callbacks must not yield (§1.2): the board write runs in its own thread.
+		task.spawn(function()
+			local ranked, newBest = submitClimbClear(p, floor, seconds, since)
+			local profile = profileOf(p)
+			if p.Parent ~= Players or profile == nil then
+				return
+			end
+			local c = climbSave(profile)
+			grantMilestone(p, c, floor)
+			StateEvents.send(p, SE.FloorClear, {
+				floor = floor,
+				seconds = seconds,
+				bestFloor = c.bestFloor,
+				newBest = newBest,
+				ranked = ranked,
+				nextFloor = nextFloor,
+			})
+			StateEvents.send(
+				p,
+				SE.ClimbState,
+				{ unlocked = c.unlocked, bestFloor = c.bestFloor, bestTime = c.bestTime }
+			)
+			toast(p, "floorCleared", string.format(UIConfig.Toasts.floorCleared, floor))
+		end)
+	end
+end
+
+local function onRunBossDefeated(run: Run, record: Record)
+	if run.cleared then
+		return
+	end
+	lanternWin(run) -- before `cleared`: it still knows the attempt was lit
+	run.cleared = true
+	run.boss = nil
+	local index = #run.rooms
+	local arena = run.rooms[index]
+	arena.waveActive = false
+	local players = table.clone(run.players)
+	local lf = run.cfg.Arena.lootFountain
+	local lootX, lootZ = arena.plan.cx + lf[1], arena.plan.cz + lf[2]
+
+	if run.climb then
+		climbCleared(run, players, lootX, lootZ)
+	else
+		zoneBossCleared(run, record, players, lootX, lootZ)
+	end
 
 	runRoomCleared(run, index)
 	sendTrail(run, arena.liveId, {})
-	openPortals(run)
-	fire(zoneClearedListeners, "onZoneCleared", players, zoneId)
+	if run.climb == nil and isStoryEnd(record.key) then
+		playEnding(run)
+	else
+		openPortals(run)
+	end
+	fire(zoneClearedListeners, "onZoneCleared", players, run.zoneId)
 end
 
 local function travelNext(run: Run)
-	local nextZoneId = run.zone.next
-	if nextZoneId == nil then
+	if not hasNextPortal(run) then
 		return
 	end
+	local climb = run.climb
 	run.leaving = true
+	local function rearm()
+		task.delay(PORTAL_RETRY_SECONDS, function()
+			run.leaving = false
+		end)
+	end
+	if climb and isKilled("climb") then
+		-- Kill switch flipped mid-climb: this Floor still counts, the next one waits (§0).
+		for _, p in run.players do
+			toast(p, "featureOff", UIConfig.Toasts.featureOff)
+		end
+		rearm()
+		return
+	end
 	local players = table.clone(run.players)
 	task.spawn(function()
 		local Travel = svc("TravelService")
-		if Travel and Travel.toNextZone then
-			local ok, err = pcall(Travel.toNextZone, players, nextZoneId)
+		local fn: any = if climb then (Travel and Travel.toClimb) else (Travel and Travel.toNextZone)
+		if fn then
+			local ok, err
+			if climb then
+				ok, err = pcall(fn, players, climb.floor + 1, run.handoff.partyId)
+			else
+				ok, err = pcall(fn, players, run.zone.next)
+			end
 			if not ok then
-				warn("[ZoneService] TravelService.toNextZone failed:", err)
+				warn("[ZoneService] TravelService next trip failed:", err)
 			end
 			-- Still here (TravelFailed): re-arm the portals after a short pause, never in a loop.
-			task.delay(PORTAL_RETRY_SECONDS, function()
-				run.leaving = false
-			end)
+			rearm()
 			return
 		end
 		-- No TravelService: restart in place with a fresh seed (what the Run place does anyway).
+		local seed = Random.new():NextInteger(1, 2 ^ 31 - 1)
 		local handoff: Types.PartyHandoff = {
 			runId = run.handoff.runId .. ":next",
 			partyId = run.handoff.partyId,
-			zoneId = nextZoneId,
+			zoneId = if climb then Climb.ZoneId else run.zone.next,
 			leaderUserId = run.leaderUserId,
 			members = run.handoff.members,
-			seed = Random.new():NextInteger(1, 2 ^ 31 - 1),
+			seed = seed,
 			createdAt = os.time(),
 		}
+		if climb then
+			local floor = climb.floor + 1
+			handoff.floor = floor
+			handoff.biome = ClimbScaling.pickBiome(seed, Climb.Biomes)
+			handoff.twist = Twists.pick(floor, seed, Climb.TwistOrder, Climb.TwistFromFloor)
+		end
 		ZoneService.startRun(players, handoff)
 	end)
 end
@@ -1731,7 +2144,7 @@ function runRoomCleared(run: Run, index: number)
 	table.clear(room.queue)
 	local p = room.plan
 	if p.kind ~= "arena" then
-		call("GlimmerwoodBuilder", "setDoorOpen", run.slot, room.liveId, true)
+		call(run.builder, "setDoorOpen", run.slot, room.liveId, true)
 	end
 	for _, hero in heroesInRoom(run, room.liveId) do
 		StateEvents.send(hero, SE.Room, { roomId = room.liveId, state = "cleared" })
@@ -1745,7 +2158,7 @@ function runRoomCleared(run: Run, index: number)
 	end
 	-- Room chest for the fights (fight and Elite rooms; bonus rooms pay out on their own).
 	if p.kind == "fight" or p.kind == "elite" then
-		local chestX, chestZ = p.exitX, p.exitZ + GwRun.doorWidth
+		local chestX, chestZ = p.exitX, p.exitZ + run.cfg.Run.doorWidth
 		for _, hero in run.players do
 			chestFor(hero, "chest", lootLevelFor(run, hero), chestX, chestZ)
 		end
@@ -1753,6 +2166,14 @@ function runRoomCleared(run: Run, index: number)
 	for _, hero in run.players do
 		markDirty(hero, "roomClear")
 	end
+	-- [v3] Loot Sweep (GDD 3.1): a moment later, so the last kill's loot (and the room chest or the
+	-- loot fountain) has landed. LootService decides per player (tutorial flag, setting, kill switch).
+	local liveRoomId = room.liveId
+	task.delay(Loot.Sweep.delayAfterClear, function()
+		for _, hero in run.players do
+			call("LootService", "sweepRoom", hero, liveRoomId)
+		end
+	end)
 	fire(roomClearedListeners, "onRoomCleared", table.clone(run.players), room.liveId, p.kind)
 end
 
@@ -1762,6 +2183,10 @@ local function activateRunRoom(run: Run, index: number)
 		return
 	end
 	room.state = "fighting"
+	local climb = run.climb
+	if climb and climb.timerStart == nil then
+		climb.timerStart = os.clock() -- the clear time runs from room 1 (04 §8.5)
+	end
 	for _, hero in heroesInRoom(run, room.liveId) do
 		StateEvents.send(hero, SE.Room, { roomId = room.liveId, state = "fighting" })
 	end
@@ -1874,11 +2299,11 @@ local function tickRun(run: Run, dt: number)
 		end
 	end
 
-	-- End portals: Hub for anyone; Next Zone is the leader's step (04 §7.1).
+	-- End portals: Hub for anyone; Next Zone / Next Floor is the leader's step (04 §7.1).
 	if run.portalsOpen and not run.leaving then
 		local arena = run.rooms[#run.rooms]
-		local portals = GwArena.portals
-		local r = GwArena.portalRadius
+		local portals = run.cfg.Arena.portals
+		local r = run.cfg.Arena.portalRadius
 		for _, p in heroesInRoom(run, arena.liveId) do
 			local ps = playerState(p)
 			if ps == nil then
@@ -1889,7 +2314,7 @@ local function tickRun(run: Run, dt: number)
 			if Shapes2D.distSq(ps.x, ps.z, hx, hz) <= r * r then
 				travelHub(run)
 				return
-			elseif run.zone.next and p == runLeader(run) and Shapes2D.distSq(ps.x, ps.z, nx, nz) <= r * r then
+			elseif hasNextPortal(run) and p == runLeader(run) and Shapes2D.distSq(ps.x, ps.z, nx, nz) <= r * r then
 				travelNext(run)
 				return
 			end
@@ -1932,6 +2357,9 @@ local function endRun(run: Run)
 			Entity.despawnRoom(room.liveId)
 		end
 		runByLive[room.liveId] = nil
+		if #run.pools > 0 then
+			call("CombatService", "setTidePools", room.liveId, nil)
+		end
 	end
 	if runsBySlot[run.slot] == run then
 		runsBySlot[run.slot] = nil
@@ -1939,9 +2367,10 @@ local function endRun(run: Run)
 	-- Heroes may still stand on it behind the travel screen; a new run in this slot rebuilds it
 	-- at once anyway (GlimmerwoodBuilder.build destroys the old copy first).
 	local slot = run.slot
+	local builder = run.builder
 	task.delay(GEOMETRY_LINGER, function()
 		if runsBySlot[slot] == nil then
-			call("GlimmerwoodBuilder", "destroy", slot)
+			call(builder, "destroy", slot)
 		end
 	end)
 end
@@ -1966,6 +2395,16 @@ local function detach(st: ZoneState)
 	end
 	call("CombatService", "setCombatLevel", player, nil)
 	call("EntityService", "despawnSummons", player)
+	-- [v3] Run-only buffs end with the run: the Lantern, Zoomies, and a half-watched ending.
+	if run.lanternOn then
+		setLantern(run, player, false)
+	end
+	if run.climb then
+		call("CombatService", "setSpeedMult", player, 1)
+	end
+	if run.ending then
+		call("CombatService", "setHubMode", player, false)
+	end
 	if #run.players == 0 then
 		endRun(run)
 	elseif run.leaderUserId == player.UserId then
@@ -1981,33 +2420,61 @@ local function placeAtStart(st: ZoneState, run: Run, k: number)
 	moveHero(player, runCFrame(run.startX + o[1], run.startZ + o[2]))
 end
 
+-- ZoneStart (v2 fields) plus [v3] biome, floor and twistId for the HUD and the Map.
+local function zoneStartPayload(run: Run, outlines: { any }): { [string]: any }
+	local climb = run.climb
+	return {
+		zoneId = run.zoneId,
+		name = run.zone.name,
+		level = run.plan.level,
+		rooms = outlines,
+		lumiLine = if climb then Lumi.ClimbFloor else (Lumi.Zones :: any)[run.zoneId],
+		biome = run.biome,
+		floor = if climb then climb.floor else nil,
+		twistId = if climb then climb.twistId else nil,
+	}
+end
+
 local function beginRun(run: Run)
 	local first = run.rooms[1]
-	local zoneName = run.zone.name
 	local outlines = {}
 	for i, room in run.rooms do
 		outlines[i] = roomOutline(room)
 	end
-	local lumiText = (Lumi.Zones :: any)[run.zoneId]
+	-- Tide pools (04 §3.1): CombatService owns the hazard (Slow only, throttled Status events).
+	-- Pools are world circles, so every room gets the run's list; only the hero's room counts.
+	if #run.pools > 0 then
+		for _, room in run.rooms do
+			call("CombatService", "setTidePools", room.liveId, run.pools)
+		end
+	end
+	local climb = run.climb
+	-- A climb has its own per-floor bark; the zone's unlock line is for the story zones.
+	local lumiText = if climb then Lumi.ClimbFloor else (Lumi.Zones :: any)[run.zoneId]
 	for _, p in run.players do
 		local st = states[p]
 		if st then
 			changeRoom(st, first.liveId)
 		end
-		StateEvents.send(p, SE.ZoneStart, {
-			zoneId = run.zoneId,
-			name = zoneName,
-			level = run.plan.level,
-			rooms = outlines,
-			lumiLine = lumiText,
-		})
+		StateEvents.send(p, SE.ZoneStart, zoneStartPayload(run, outlines))
 		if lumiText then
 			StateEvents.send(p, SE.LumiLine, { key = "zone:" .. run.zoneId, text = lumiText })
+		end
+		if climb then
+			-- The one Twist of this climb, before the first room (no Twist below TwistFromFloor).
+			local twist = climb.twist
+			StateEvents.send(p, SE.Twist, {
+				twistId = climb.twistId,
+				name = if twist then twist.name else nil,
+				icon = if twist then twist.icon else nil,
+				floor = climb.floor,
+			})
 		end
 	end
 	sendTrail(run, first.liveId, first.plan.trail)
 	fire(runStartedListeners, "onRunStarted", table.clone(run.players), run.zoneId)
-	task.delay(FIRST_WAVE_DELAY, function()
+	local delay = FIRST_WAVE_DELAY + (if climb and climb.twistId then TWIST_BANNER_SECONDS else 0)
+	task.delay(delay, function()
 		activateRunRoom(run, 1)
 	end)
 end
@@ -2193,8 +2660,14 @@ local function onPartyWiped(roomId: string)
 		return
 	end
 	local index = run.byLive[roomId] or 1
-	if run.boss and run.rooms[index].plan.kind == "arena" then
+	local inBossFight = run.rooms[index].plan.kind == "arena"
+		and run.rooms[index].state == "fighting"
+		and not run.cleared
+	if run.boss and inBossFight then
 		call("AIService", "resetBossPhase", run.boss)
+	end
+	if inBossFight then
+		countLanternWipe(run) -- [v3] Lumi's Lantern counts wipes in a row on this story boss
 	end
 	task.delay(CombatConfig.Respawn.wipeRespawnDelay, function()
 		if not run.alive then
@@ -2204,6 +2677,9 @@ local function onPartyWiped(roomId: string)
 		for k, p in run.players do
 			local o = (k - 1) * 2 - (#run.players - 1)
 			call("CombatService", "respawnAt", p, x + o, z)
+		end
+		if inBossFight then
+			maybeLightLantern(run) -- the next attempt starts now: light it if the party earned it
 		end
 	end)
 end
@@ -2326,6 +2802,14 @@ local function onTutorialAck(player: Player, arg: any)
 		return
 	end
 	local t = profile.tutorial
+	if arg == Protocol.TutorialAck.EquipBestSeen then
+		if not t.equipBestSeen then
+			t.equipBestSeen = true
+			markDirty(player, "tutorial")
+			StateEvents.send(player, SE.TutorialFlag, { key = "equipBestSeen", value = true })
+		end
+		return
+	end
 	if arg == Protocol.TutorialAck.SparkCardSeen then
 		if not t.sparkTaught then
 			t.sparkTaught = true
@@ -2703,6 +3187,13 @@ function ZoneService.getLootLevel(player: Player): number
 	return ZoneService.getZoneLevel(player)
 end
 
+-- Where this hero belongs right now (hub spawn, run room entrance, prologue room); nil while
+-- travelling. AntiCheatService moves a hero with no trusted anchor here.
+function ZoneService.getHomeCFrame(player: Player): CFrame?
+	local st = states[player]
+	return if st then homeCFrame(st) else nil
+end
+
 function ZoneService.getRespawnPoint(player: Player): (number, number)
 	local st = states[player]
 	if st == nil then
@@ -2746,7 +3237,24 @@ function enterRun(st: ZoneState, run: Run)
 	end
 	call("HeroRigService", "setJumpEnabled", p, CombatConfig.JumpInZones)
 	setCeiling(p, Progression.MaxLevel)
-	lighting(p, Glimmerwood.Biome.lighting)
+	local climb = run.climb
+	if climb then
+		lighting(p, CLIMB_LIGHTING)
+		-- Zoomies speeds up heroes too (and tells AntiCheat); 1 = no Twist.
+		call("CombatService", "setSpeedMult", p, Twists.speedMult(climb.twist))
+		funnel(p, Protocol.Funnel.FirstClimb)
+		if climb.twistId then
+			analytics(p, "twist:" .. (climb.twistId :: string))
+		end
+	else
+		lighting(p, run.cfg.Biome.lighting)
+		if run.biome == Coralcrest.Biome.id then
+			funnel(p, Protocol.Funnel.CoralcrestReached)
+		end
+	end
+	if run.lanternOn then
+		setLantern(run, p, true) -- a late joiner shares the party's Lantern
+	end
 	analytics(p, "zoneStart:" .. run.zoneId)
 	analytics(p, "partySize", #run.players)
 	-- The first zone ever: the guided part of the game is over.
@@ -2758,12 +3266,112 @@ function enterRun(st: ZoneState, run: Run)
 	funnel(p, Protocol.Funnel.FirstZoneStarted)
 end
 
+-- What a hand-off asks for: the biome-shaped Config to plan from, the zone, the builder and (for a
+-- Prism Climb floor) the climb facts. nil = not a run this server knows.
+type RunSource = {
+	biome: string,
+	cfg: any,
+	zone: any,
+	builder: string,
+	climb: ClimbRun?,
+	levelCap: number,
+}
+
+local function resolveSource(handoff: Types.PartyHandoff): RunSource?
+	if handoff.zoneId == Climb.ZoneId then
+		-- The biome and Twist were picked from the seed when the climb was booked (TravelService);
+		-- a missing or unknown value is picked again the same way, so a floor always builds.
+		local biome = handoff.biome
+		if biome == nil or BIOMES[biome] == nil then
+			biome = ClimbScaling.pickBiome(handoff.seed, Climb.Biomes)
+		end
+		local b = BIOMES[biome :: string]
+		local keeper = (Climb.Keepers :: any)[biome]
+		if b == nil or keeper == nil then
+			return nil
+		end
+		local floor = math.clamp(math.floor(tonumber(handoff.floor) or Climb.MinFloor), Climb.MinFloor, Climb.MaxFloor)
+		local twistId = handoff.twist
+		local twist = if twistId then (Climb.Twists :: any)[twistId] else nil
+		if twist == nil then
+			twistId = nil
+		end
+		local source = ClimbScaling.planSource(b.cfg, Climb, keeper)
+		return {
+			biome = biome :: string,
+			cfg = source,
+			zone = source.Zones[Climb.ZoneId],
+			builder = CLIMB_BUILDER,
+			climb = {
+				floor = floor,
+				twistId = twistId,
+				twist = twist,
+				mult = ClimbScaling.mult(floor, Climb.PerFloor),
+				timerStart = nil,
+			},
+			levelCap = Climb.BaseLevel,
+		}
+	end
+	for id, b in BIOMES do
+		local zone = (b.cfg.Zones :: any)[handoff.zoneId]
+		if zone then
+			return {
+				biome = id,
+				cfg = b.cfg,
+				zone = zone,
+				builder = b.builder,
+				climb = nil,
+				levelCap = b.cfg.Biome.levelCap,
+			}
+		end
+	end
+	return nil
+end
+
+-- Builds the run's rooms with its builder (yield-free). false = the builder is missing or failed.
+local function buildRun(run: Run): boolean
+	local Builder = svc(run.builder)
+	if Builder == nil or Builder.build == nil then
+		warn("[ZoneService] missing builder:", run.builder)
+		return false
+	end
+	local slot = run.slot
+	local function live(planId: string): string
+		return liveId(slot, planId)
+	end
+	local ok, err
+	local climb = run.climb
+	if climb then
+		ok, err = pcall(Builder.build, run.plan, slot, live, run.biome, {
+			hasNext = climb.floor < Climb.MaxFloor,
+			floor = climb.floor,
+		})
+	else
+		ok, err = pcall(Builder.build, run.plan, slot, live)
+	end
+	if not ok then
+		warn("[ZoneService] " .. run.builder .. ".build failed:", err)
+		pcall(Builder.destroy, slot)
+		return false
+	end
+	if Builder.getStartPoint then
+		run.startX, run.startZ = Builder.getStartPoint(slot)
+	end
+	if Builder.getFountains then
+		run.fountains = Builder.getFountains(slot)
+	end
+	if Builder.getTidePools then
+		run.pools = Builder.getTidePools(slot)
+	end
+	return true
+end
+
 function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff): (boolean, string?)
 	if not PlaceKind.hosts("run") then
 		return false, "unavailable"
 	end
-	local zone = (Glimmerwood.Zones :: any)[handoff.zoneId]
-	if zone == nil then
+	local source = resolveSource(handoff)
+	if source == nil then
 		return false, "badArgs"
 	end
 	-- Only heroes still on this server and known to us.
@@ -2775,6 +3383,16 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 	end
 	if #party == 0 then
 		return false, "unavailable"
+	end
+	if source.climb and isKilled("climb") then
+		-- Kill switch (§0): refuse politely. On a Run server nothing else can happen: go home.
+		for _, p in party do
+			toast(p, "featureOff", UIConfig.Toasts.featureOff)
+		end
+		if PlaceKind.get() == "Run" then
+			task.spawn(travelToHub, party)
+		end
+		return false, "featureOff"
 	end
 	-- Anyone still in a run or the prologue leaves it first (Run place "Next Zone" restarts here).
 	for _, p in party do
@@ -2789,13 +3407,20 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 		endRun(stale)
 	end
 
-	local highest = 1
-	for _, p in party do
-		highest = math.max(highest, heroLevel(p))
+	local zone = source.zone
+	local climb = source.climb
+	local level: number
+	if climb then
+		level = Climb.BaseLevel -- every climb room is the launch cap (04 §8.3)
+	else
+		local highest = 1
+		for _, p in party do
+			highest = math.max(highest, heroLevel(p))
+		end
+		level = PartyScaling.zoneLevel(highest, zone.baseLevel, source.levelCap)
 	end
-	local level = PartyScaling.zoneLevel(highest, zone.baseLevel, Glimmerwood.Biome.levelCap)
 	local originX, originZ = slotOrigin(slot)
-	local plan = RoomPlan.plan(Rng.new(handoff.seed) :: any, Glimmerwood, Enemies, handoff.zoneId, {
+	local plan = RoomPlan.plan(Rng.new(handoff.seed) :: any, source.cfg, Enemies, handoff.zoneId, {
 		seed = handoff.seed,
 		level = level,
 		partySize = #party,
@@ -2806,16 +3431,35 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 
 	local rooms: { RunRoom } = {}
 	local byLive: { [string]: number } = {}
-	local bossKey = zone.boss
 	for i, roomPlan in plan.rooms do
 		local id = liveId(slot, roomPlan.id)
 		rooms[i] = { plan = roomPlan, liveId = id, state = "idle", wave = 0, waveActive = false, queue = {} }
 		byLive[id] = i
 	end
+	local spawnMods: Types.SpawnOpts? = nil
+	if climb then
+		local twist = climb.twist
+		spawnMods = {
+			roomId = "",
+			hpMult = climb.mult * Twists.enemyHp(1, twist),
+			damageMult = climb.mult,
+			speedMult = Twists.speedMult(twist),
+			scale = Twists.enemyScale(twist),
+			popOnDeath = Twists.popsOnDeath(twist),
+		}
+	end
 	local run: Run = {
 		slot = slot,
 		zoneId = handoff.zoneId,
 		zone = zone,
+		biome = source.biome,
+		cfg = source.cfg,
+		builder = source.builder,
+		climb = climb,
+		spawnMods = spawnMods,
+		pools = {},
+		lanternOn = false,
+		ending = false,
 		plan = plan,
 		handoff = handoff,
 		players = party,
@@ -2827,7 +3471,7 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 		startedAt = os.clock(),
 		rng = Rng.new(handoff.seed + 7919),
 		boss = nil,
-		bossKey = bossKey,
+		bossKey = zone.boss,
 		cleared = false,
 		portalsOpen = false,
 		leaving = false,
@@ -2838,23 +3482,8 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 		startZ = originZ,
 	}
 
-	local Builder = svc("GlimmerwoodBuilder")
-	if Builder == nil then
+	if not buildRun(run) then
 		return false, "unavailable"
-	end
-	local ok, err = pcall(Builder.build, plan, slot, function(planId: string): string
-		return liveId(slot, planId)
-	end)
-	if not ok then
-		warn("[ZoneService] GlimmerwoodBuilder.build failed:", err)
-		Builder.destroy(slot)
-		return false, "unavailable"
-	end
-	if Builder.getStartPoint then
-		run.startX, run.startZ = Builder.getStartPoint(slot)
-	end
-	if Builder.getFountains then
-		run.fountains = Builder.getFountains(slot)
 	end
 	runsBySlot[slot] = run
 	for id in byLive do
@@ -2937,13 +3566,7 @@ function ZoneService.joinRun(player: Player, handoff: Types.PartyHandoff): boole
 		for i, room in run.rooms do
 			outlines[i] = roomOutline(room)
 		end
-		StateEvents.send(player, SE.ZoneStart, {
-			zoneId = run.zoneId,
-			name = run.zone.name,
-			level = run.plan.level,
-			rooms = outlines,
-			lumiLine = (Lumi.Zones :: any)[run.zoneId],
-		})
+		StateEvents.send(player, SE.ZoneStart, zoneStartPayload(run, outlines))
 		changeRoom(st, target.liveId)
 		StateEvents.send(player, SE.GoldenTrail, { roomId = target.liveId, points = target.plan.trail })
 		flushPendingMove(st)
@@ -3033,9 +3656,19 @@ function ZoneService.getRoomMap(player: Player): { [string]: any }?
 		entry.current = i == current
 		rooms[i] = entry
 	end
-	return { zoneId = run.zoneId, name = run.zone.name, level = run.plan.level, rooms = rooms }
+	local climb = run.climb
+	return {
+		zoneId = run.zoneId,
+		name = run.zone.name,
+		level = run.plan.level,
+		rooms = rooms,
+		biome = run.biome, -- [v3]
+		floor = if climb then climb.floor else nil,
+		twistId = if climb then climb.twistId else nil,
+	}
 end
 
+-- Rocks live in the shared run kit, so the Glimmerwood builder answers for any biome's slot.
 function ZoneService.getCrystalRocks(roomId: string): { { number } }
 	local run = runByLive[roomId]
 	if run == nil or run.rooms[run.byLive[roomId]].plan.kind ~= "arena" then
@@ -3043,6 +3676,44 @@ function ZoneService.getCrystalRocks(roomId: string): { { number } }
 	end
 	local rocks = call("GlimmerwoodBuilder", "getCrystalRocks", run.slot)
 	return if type(rocks) == "table" then rocks else {}
+end
+
+-- [v3] The Queen's (or her Crack Keeper's) sandbars, world { x, z, r }; empty anywhere else.
+function ZoneService.getSandbars(roomId: string): { { number } }
+	local run = runByLive[roomId]
+	if run == nil or run.rooms[run.byLive[roomId]].plan.kind ~= "arena" then
+		return {}
+	end
+	local bars = call("CoralcrestBuilder", "getSandbars", run.slot)
+	return if type(bars) == "table" then bars else {}
+end
+
+local function runOf(player: Player): Run?
+	local st = states[player]
+	return if st then st.run else nil
+end
+
+function ZoneService.isClimb(player: Player): boolean
+	local run = runOf(player)
+	return run ~= nil and run.climb ~= nil
+end
+
+function ZoneService.getClimbFloor(player: Player): number?
+	local run = runOf(player)
+	local climb = if run then run.climb else nil
+	return if climb then climb.floor else nil
+end
+
+function ZoneService.getTwist(player: Player): string?
+	local run = runOf(player)
+	local climb = if run then run.climb else nil
+	return if climb then climb.twistId else nil
+end
+
+-- "Glimmerwood" | "Coralcrest" in a run (a climb: the biome its rooms come from); nil elsewhere.
+function ZoneService.getBiome(player: Player): string?
+	local run = runOf(player)
+	return if run then run.biome else nil
 end
 
 function ZoneService.onRoomChanged(fn: (Player, string) -> ()): () -> ()

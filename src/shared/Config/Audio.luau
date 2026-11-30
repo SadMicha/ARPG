@@ -26,7 +26,10 @@ local Audio = {
 		LumenSquare = { explore = "LumenSquareExplore" }, -- no Fight stem in the hub
 		Glimmerwood = { explore = "GlimmerwoodExplore", fight = "GlimmerwoodFight" },
 		Boss = { explore = "BossTheme" }, -- shared boss theme (bosses and mini-bosses)
+		-- [v3] the 5th launch track (B3): steel drum + slide guitar, 124 BPM (06 §11)
+		Coralcrest = { explore = "CoralcrestExplore", fight = "CoralcrestFight" },
 	},
+	-- [v3] Prism Climb plays the floor's biome track (Climb.Biomes), the boss theme on the Keeper.
 	BarkCooldown = 8,
 	PitchVariants = 3,
 }

@@ -6,9 +6,13 @@
 -- (addMarker), and the bad-luck meter as orange segments under it. Hidden in the hub and the
 -- prologue. A long-press on the map reports a world point (onLongPress) so Quick Chat can ping.
 --
+-- [v3] Coralcrest tide pools show as pale rings (TidePool-tagged parts, PoolRadius) and a Prism Climb
+-- run shows its Floor (and the Twist glyph) in a chip in the map's corner.
+--
 -- Everything drawn here is pooled: dots and outlines are created once and only moved, so the
 -- 20 Hz refresh allocates nothing.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -20,6 +24,7 @@ local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local UI = require(Shared.Config.UI)
 local Palette = require(Shared.Config.Palette)
+local Climb = require(Shared.Config.Climb)
 local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
@@ -46,6 +51,10 @@ local DOT_BOSS = 11
 local DOT_SELF = 10
 local DOT_ALLY = 9
 local MARKER_PX = 20
+local MAX_POOL_RINGS = 16
+local FLOOR_CHIP_W = 96
+local FLOOR_CHIP_H = 26
+local TWIST_GLYPH: { [string]: string } = { bigOnes = "🐘", zoomies = "💨", popcorn = "🍿" }
 
 local MinimapController = {}
 
@@ -71,12 +80,15 @@ local enemyDots: { Frame } = {}
 local allyDots: { Frame } = {}
 local trailDots: { Frame } = {}
 local markerPool: { TextLabel } = {}
+local poolRings: { Frame } = {}
+local floorChip: TextLabel
 
 local rooms: { Room } = {}
 local currentRoomIndex = 0
 local trailPoints: { number } = {} -- flat x1, z1, x2, z2 ... (world)
 local markers: { [string]: Marker } = {}
 local entities: { Entity } = {}
+local tidePools: { [Instance]: { number } } = {} -- part -> { x, z, radius } (anchored: read once)
 local longPressListeners: { (number, number) -> () } = {}
 local accumulator = 0
 local inRun = false
@@ -243,6 +255,9 @@ local function hideAll()
 	for _, d in trailDots do
 		d.Visible = false
 	end
+	for _, d in poolRings do
+		d.Visible = false
+	end
 end
 
 local function drawTrail(hx: number, hz: number)
@@ -332,6 +347,47 @@ local function drawEnemies(hx: number, hz: number)
 	end
 end
 
+local function drawPools(hx: number, hz: number)
+	local used = 0
+	local k = zoom()
+	for _, pool in tidePools do
+		if used >= MAX_POOL_RINGS then
+			break
+		end
+		used += 1
+		local ring = poolRings[used]
+		local px = pool[3] * 2 * k
+		ring.Size = UDim2.fromOffset(px, px)
+		ring.Visible = place(ring, pool[1], pool[2], hx, hz, false)
+	end
+	for j = used + 1, #poolRings do
+		poolRings[j].Visible = false
+	end
+end
+
+local function trackPool(part: Instance)
+	if not part:IsA("BasePart") then
+		return
+	end
+	local r = part:GetAttribute(Protocol.Attr.PoolRadius)
+	local radius = if type(r) == "number" and r == r then r else part.Size.X / 2
+	tidePools[part] = { part.Position.X, part.Position.Z, radius }
+end
+
+local function refreshFloorChip()
+	local zone = ClientState.zone()
+	local twist = ClientState.twist()
+	local floor = twist and tonumber(twist.floor)
+	if zone == nil or zone.zoneId ~= Climb.ZoneId or floor == nil then
+		floorChip.Visible = false
+		return
+	end
+	local id = twist and twist.twistId
+	local glyph = if type(id) == "string" then (TWIST_GLYPH[id] or "🌀") .. " " else ""
+	floorChip.Text = string.format("%sFloor %d", glyph, floor)
+	floorChip.Visible = true
+end
+
 local function drawMarkers(hx: number, hz: number, now: number)
 	for id, m in markers do
 		if m.expiresAt and now >= m.expiresAt then
@@ -349,6 +405,7 @@ local function redraw()
 	end
 	placeRoom(outlineCurrent, rooms[currentRoomIndex], hx, hz)
 	placeRoom(outlineNext, rooms[currentRoomIndex + 1], hx, hz)
+	drawPools(hx, hz)
 	drawTrail(hx, hz)
 	drawAllies(hx, hz)
 	drawEnemies(hx, hz)
@@ -458,6 +515,12 @@ local function build()
 	outlineNext = outline("NextRoom", 0.6, 1)
 	outlineCurrent = outline("CurrentRoom", 0.1, 2)
 
+	for i = 1, MAX_POOL_RINGS do
+		local ring = dot("Pool" .. i, 8, Theme.White, 2)
+		ring.BackgroundTransparency = 1
+		Widgets.stroke(ring, 1.5, Color.fromHex(Palette.FrostBlue), 0.35)
+		poolRings[i] = ring
+	end
 	for i = 1, MAX_TRAIL_DOTS do
 		trailDots[i] = dot("Trail" .. i, 4, trailColor, 3)
 	end
@@ -482,6 +545,21 @@ local function build()
 	selfArrow.TextColor3 = Theme.Cyan
 	selfArrow.TextTransparency = 0.3
 	selfArrow.ZIndex = 6
+
+	floorChip = Widgets.label(
+		mapFrame,
+		"Floor",
+		"",
+		16,
+		UDim2.fromOffset(FLOOR_CHIP_W, FLOOR_CHIP_H),
+		UDim2.fromOffset(4, 4),
+		true
+	)
+	floorChip.BackgroundColor3 = Color.fromHex(Palette.PrismClimb.Dominant)
+	floorChip.BackgroundTransparency = 0.15
+	floorChip.ZIndex = 10
+	floorChip.Visible = false
+	Widgets.corner(floorChip, 0.4)
 
 	-- Transparent hit area over the map for the long-press ping.
 	local hit = Instance.new("TextButton")
@@ -595,9 +673,19 @@ function MinimapController.Start()
 				releaseMarker(id)
 			end
 		end
+		-- Pools stream in with their rooms; take what is here and listen for the rest.
+		table.clear(tidePools)
+		for _, part in CollectionService:GetTagged(Protocol.Tag.TidePool) do
+			trackPool(part)
+		end
 		refreshMeter()
 		refreshVisibility()
+		refreshFloorChip()
 	end))
+	trove:Connect(CollectionService:GetInstanceAddedSignal(Protocol.Tag.TidePool), trackPool)
+	trove:Connect(CollectionService:GetInstanceRemovedSignal(Protocol.Tag.TidePool), function(part: Instance)
+		tidePools[part] = nil
+	end)
 	trove:Add(StateEvents.on(E.Room, function(ev)
 		if type(ev.roomId) ~= "string" then
 			return
@@ -632,6 +720,9 @@ function MinimapController.Start()
 	trove:Add(ClientState.onChanged(function(what: string)
 		if what == "zone" or what == "room" then
 			refreshVisibility()
+			refreshFloorChip()
+		elseif what == "twist" then
+			refreshFloorChip()
 		elseif what == "world" or what == "profile" then
 			refreshMeter()
 		end

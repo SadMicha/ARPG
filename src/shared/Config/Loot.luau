@@ -37,6 +37,16 @@ local Loot = {
 			goldChance = 1,
 			gold = "big",
 		},
+		-- [v3] Prism Climb Crack Keeper: 4 items + 1 per 2 Floors (Config/Climb.Loot, Logic/ClimbScaling)
+		keeper = {
+			itemChance = 1,
+			minItems = 4,
+			maxItems = 4,
+			minRarity = 1,
+			guaranteeRarity = 3,
+			goldChance = 1,
+			gold = "big",
+		},
 	},
 
 	-- Prologue: a little more loot so the first minutes feel like a piñata.
@@ -46,7 +56,7 @@ local Loot = {
 	BadLuckPityAt = 8, -- empty boss kills before a guaranteed Legendary (world.badLuckMeter)
 	LegendariesEnabled = true, -- Alpha: Config/Legendaries powers are live
 	-- Which kills count as "boss kills" for the meter and the 10% roll. Mini-bosses do not.
-	BossSources = { boss = true },
+	BossSources = { boss = true, keeper = true }, -- [v3] Crack Keepers count too
 	-- The first Old Thornhorn kill guarantees a Legendary while world.legendariesFound == 0.
 	FirstLegendaryBoss = "thornhorn",
 	-- A normal-roll Legendary (0.5% weight) outside a boss: still gets a power from the pool.
@@ -69,6 +79,18 @@ local Loot = {
 	WalkOverHz = 5, -- walk-over pickup + expiry loop
 	MaxGroundPerPlayer = 60, -- safety cap; the oldest normal drop expires first
 
+	-- [v3] Loot Sweep (GDD 3.1, Logic/LootSweep): when a room is clear, every item that dropped for
+	-- you in that room and still lies there flies into your Bag (junk still auto-sells). Bag full:
+	-- the item stays on the ground with the "Bag full" bubble. Never in the prologue before the
+	-- first equip beat (tutorial.equipTaught), never another player's loot.
+	Sweep = {
+		enabled = true, -- LiveConfig kill switch "lootSweep" and the player setting can turn it off
+		delayAfterClear = 0.6, -- seconds after the room-clear moment, so the last kill's loot lands
+		flySeconds = 0.5, -- client flight to the Bag icon
+		needsTutorialFlag = "equipTaught",
+		bagFullBubble = "Bag full",
+	},
+
 	-- Scripted prologue drops. Each sets tutorial.scriptedLootGranted[key] so a rejoin never
 	-- re-rolls it. `stats` fixed = exact lines; otherwise rolled at `rarity`/`itemLevel`.
 	Scripted = {
@@ -76,7 +98,7 @@ local Loot = {
 		firstWeapon = {
 			key = "firstWeapon",
 			base = 2, -- Sunsteel Hammer (Brann); other heroes use baseByHero
-			baseByHero = { brann = 2, mox = 16 }, -- Glowbolt Wrench for Mox
+			baseByHero = { brann = 2, mox = 16, vela = 25 }, -- Glowbolt Wrench, Starglass Crossbow
 			rarity = 2,
 			itemLevel = 1,
 			stats = { { 1, 36 }, { 4, 6 } }, -- 36 Damage + 6% Cooldown = 60 Power (starter = 20)

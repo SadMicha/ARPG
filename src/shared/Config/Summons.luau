@@ -6,7 +6,8 @@
 -- is hit Logic/SummonBudget picks who goes (oldest non-Gizmo first). Zero requires.
 
 local Summons = {
-	TypeIdToKey = { [20] = "gizmo", [21] = "turret", [22] = "anvilWall" },
+	-- typeIds 20-29 are reserved for summons; enemies use 1-19 and 30+ (Config/Enemies).
+	TypeIdToKey = { [20] = "gizmo", [21] = "turret", [22] = "anvilWall", [23] = "decoy" },
 
 	-- Mox's Buddy Bot (his Special). Rebuilds Heroes.mox.special.rebuildSeconds after breaking.
 	gizmo = {
@@ -56,6 +57,23 @@ local Summons = {
 		duration = 6,
 		taunt = true,
 		tauntRadius = 14, -- enemies within this pick the wall as their target
+	},
+
+	-- Vela's Decoy Spark (Hop Back A): a star-glass copy left where she hopped from; enemies chase it.
+	decoy = {
+		key = "decoy",
+		typeId = 23,
+		name = "Decoy",
+		isGizmo = false,
+		hpOfOwner = 0.4,
+		radius = 1.2,
+		speed = 0,
+		coef = 0,
+		attacksPerSecond = 0,
+		range = 0,
+		duration = 4,
+		taunt = true,
+		tauntRadius = 14,
 	},
 }
 

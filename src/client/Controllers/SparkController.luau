@@ -5,6 +5,8 @@
 -- one guided moment (Sparks.CardPrompt + a ghost hand) and acks "sparkCardSeen"; the Special Spark
 -- (L16) uses Sparks.SpecialPrompt. In the hub a picked Spark can be changed for free (Respec of
 -- that slot, then the new pick). Keeps the HUD's ✦ / "!" skill badges in sync.
+-- [v3] Vela's cards are data (Config/Sparks.vela); card words go through UI/Text so Roblox
+-- auto-translation reaches them.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -27,6 +29,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local Scale = require(UIFolder.Scale)
 
@@ -230,8 +233,8 @@ local function paintCard(card: CardView, option: Types.SparkOption, picked: bool
 	card.image.Image = image or ""
 	card.image.Visible = image ~= nil
 	card.icon.Visible = image == nil
-	card.name.Text = option.name
-	card.text.Text = option.text
+	card.name.Text = Text.tr(option.name)
+	card.text.Text = Text.tr(option.text)
 	card.ribbon.Visible = picked
 	card.toy.stroke.Color = if picked then Theme.Cyan else Theme.Ink
 	card.toy.stroke.Thickness = if picked then 5 else Theme.StrokePx
@@ -257,12 +260,12 @@ local function fill(slot: string): boolean
 	end
 	currentSlot = slot
 	local pick = currentPick(slot)
-	menu.title.Text = if slot == "special" then SparksConfig.SpecialPrompt else SparksConfig.CardPrompt
+	menu.title.Text = Text.tr(if slot == "special" then SparksConfig.SpecialPrompt else SparksConfig.CardPrompt)
 	subtitle.Text = string.format("%s  %s", Glyphs.ActionIcon.spark, slotName(slot))
 	paintCard(cards[1], def.A, pick == "A")
 	paintCard(cards[2], def.B, pick == "B")
 	local canChange = pick == nil or ClientState.inHub()
-	footer.Text = if canChange then SparksConfig.Footer else UI.Toasts.sparkHubOnly
+	footer.Text = Text.tr(if canChange then SparksConfig.Footer else UI.Toasts.sparkHubOnly)
 	endGuide()
 	if not sparkTaught() and pick == nil then
 		-- The one guided card moment (05 §2): a ghost hand and both cards glowing.

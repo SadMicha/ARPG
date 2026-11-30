@@ -11,6 +11,11 @@
 -- hero; boss kills in a run roll the 10% chance with bad-luck protection (Logic/BadLuck), and the
 -- first Old Thornhorn kill guarantees the first one. Every Legendary is "the Legendary moment":
 -- LegendaryFound to the finder and their party, the meter empties, the save is marked soon.
+--
+-- [v3] Beta: all 12 Legendaries drop (hero-specific ones only for that active hero, via
+-- Legendary.pickDrop), Coralcrest bosses and first clears, Crack Keeper fountains (dropKeeper:
+-- more items and a higher Legendary chance per Floor), Twists' loot bonus on climb chests, Loot
+-- Sweep on every room clear (sweepRoom), and Welcome Gift items into the weakest slot.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,11 +29,16 @@ local Loot = require(Shared.Config.Loot)
 local Enemies = require(Shared.Config.Enemies)
 local Legendaries = require(Shared.Config.Legendaries)
 local Glimmerwood = require(Shared.Config.Glimmerwood)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local Climb = require(Shared.Config.Climb)
 local LootRoll = require(Shared.Logic.LootRoll)
 local Legendary = require(Shared.Logic.Legendary)
 local BadLuck = require(Shared.Logic.BadLuck)
 local Rng = require(Shared.Logic.Rng)
 local Shapes2D = require(Shared.Logic.Shapes2D)
+local ClimbScaling = require(Shared.Logic.ClimbScaling)
+local Twists = require(Shared.Logic.Twists)
+local LootSweep = require(Shared.Logic.LootSweep)
 
 type Item = Types.Item
 type Rolled = { b: number, r: number, il: number, s: { { number } }, lp: number? }
@@ -96,9 +106,19 @@ local function markDirty(player: Player, reason: string)
 	end
 end
 
+-- A live, saving session: lazy state is only created for these, so a late call for a leaving
+-- player cannot recreate an entry after PlayerRemoving cleaned it up (it would never be freed).
+local function isActive(player: Player): boolean
+	local Data = services().DataService
+	if Data and Data.isActive then
+		return Data.isActive(player)
+	end
+	return player.Parent == Players and getProfile(player) ~= nil
+end
+
 local function getState(player: Player): PlayerLoot?
 	local state = states[player]
-	if state == nil and getProfile(player) ~= nil then
+	if state == nil and isActive(player) then
 		state = {
 			rng = Rng.new(Random.new():NextInteger(1, 2 ^ 31 - 1)),
 			ground = {},
@@ -479,15 +499,47 @@ local function dropGold(
 	end
 end
 
+-- Zone config by id across both islands (nil for the climb and unknown ids).
+local function zoneDef(zoneId: string?): any
+	if zoneId == nil then
+		return nil
+	end
+	return (Glimmerwood.Zones :: any)[zoneId] or (Coralcrest.Zones :: any)[zoneId]
+end
+
+local function runZoneId(player: Player): string?
+	local Zone = services().ZoneService
+	local run = Zone and Zone.getRun and Zone.getRun(player)
+	return if run and run.plan then run.plan.zoneId else nil
+end
+
 -- The boss whose loot this is: the one that just died in this player's run, else the zone's boss.
 local function bossKeyFor(player: Player, state: PlayerLoot): string?
 	if state.lastBossKey then
 		return state.lastBossKey
 	end
-	local Zone = services().ZoneService
-	local run = Zone and Zone.getRun and Zone.getRun(player)
-	local zone = if run then (Glimmerwood.Zones :: any)[run.plan.zoneId] else nil
+	local zone = zoneDef(runZoneId(player))
 	return if zone then zone.boss else nil
+end
+
+-- The Twist of this player's climb (nil outside a climb or below Climb.TwistFromFloor).
+local function currentTwist(player: Player): Twists.Twist?
+	local Zone = services().ZoneService
+	if Zone == nil or Zone.isClimb == nil or not Zone.isClimb(player) then
+		return nil
+	end
+	local id = if Zone.getTwist then Zone.getTwist(player) else nil
+	return if type(id) == "string" then (Climb.Twists :: any)[id] else nil
+end
+
+-- count × mult with the fraction as a chance, so +15% loot is +15% on average, never rounded away.
+local function scaleCount(rng: any, count: number, mult: number): number
+	if mult <= 1 or count <= 0 then
+		return count
+	end
+	local exact = count * mult
+	local whole = math.floor(exact)
+	return whole + (if rng:chance(exact - whole) then 1 else 0)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -581,6 +633,12 @@ function LootService.dropChest(player: Player, sourceKey: string, level: number,
 	end
 	local rng = state.rng
 	local count = LootRoll.rollSource(rng, source, Loot.RarityWeights, rarityScratch)
+	-- Twists pay a little extra in the climb (04 §8.4); extra items roll like the source's first.
+	local scaled = scaleCount(rng, count, Twists.lootMult(currentTwist(player)))
+	for i = count + 1, scaled do
+		rarityScratch[i] = LootRoll.rollRarity(rng, Loot.RarityWeights, source.minRarity or 1)
+	end
+	count = scaled
 	local isBoss = (Loot.BossSources :: any)[sourceKey] == true and Loot.LegendariesEnabled and not isPrologue(player)
 	if isBoss then
 		local world = profile.world
@@ -629,7 +687,7 @@ function LootService.dropFirstClear(player: Player, zoneId: string, level: numbe
 		return
 	end
 	state.firstClears[zoneId] = true
-	local cfg = Glimmerwood.FirstClear
+	local cfg = if (Coralcrest.Zones :: any)[zoneId] then Coralcrest.FirstClear else Glimmerwood.FirstClear
 	local rolled = rollGear(player, state, cfg.rarity, level, nil)
 	if rolled then
 		dropTracked(player, state, rolled, x, z, nil)
@@ -639,7 +697,8 @@ function LootService.dropFirstClear(player: Player, zoneId: string, level: numbe
 end
 
 -- Straight into the inventory (Daily rewards): random unlocked slot, active hero's weapon type.
-function LootService.grantItem(player: Player, rarity: number, level: number, reason: string): Item?
+-- `slot` (optional) forces the gear slot; a Welcome Gift without one takes the weakest slot.
+function LootService.grantItem(player: Player, rarity: number, level: number, reason: string, slot: string?): Item?
 	local state = getState(player)
 	local Inventory = services().InventoryService
 	if
@@ -651,7 +710,12 @@ function LootService.grantItem(player: Player, rarity: number, level: number, re
 		return nil
 	end
 	local r = math.clamp(math.floor(rarity), 1, LEGENDARY)
-	local rolled = rollGear(player, state, r, level, nil)
+	-- Welcome Gift items fill the weakest slot so the gift is felt at once (07 §2.3).
+	local forced: string? = if type(slot) == "string" and table.find(Items.Slots, slot) then slot else nil
+	if forced == nil and reason == "gift" then
+		forced = Inventory.weakestSlot(player)
+	end
+	local rolled = rollGear(player, state, r, level, forced)
 	local item = if rolled then makeItem(player, rolled) else nil
 	if item == nil then
 		return nil
@@ -777,6 +841,108 @@ function LootService.leaveRoom(player: Player, roomId: string)
 				stashed += 1
 			end
 		end
+	end
+end
+
+-- [v3] Crack Keeper fountain (04 §8.3): ClimbScaling.lootItems items (× the Twist bonus) at
+-- Climb.Loot.itemLevel, one guaranteed Rare, and the Floor's Legendary chance on top of the
+-- bad-luck meter (Keepers count as boss kills).
+function LootService.dropKeeper(player: Player, floor: number, twistId: string?, x: number, z: number)
+	local state = getState(player)
+	local profile = getProfile(player)
+	if state == nil or profile == nil then
+		return
+	end
+	if not Shapes2D.isFiniteNumber(floor) or not Shapes2D.isFiniteNumber(x) or not Shapes2D.isFiniteNumber(z) then
+		return
+	end
+	local cfg = Climb.Loot
+	local source = (Loot.Sources :: any)[cfg.source] or Loot.Sources.keeper
+	local f = math.clamp(math.floor(floor), 1, Climb.MaxFloor)
+	local twist: Twists.Twist? = if type(twistId) == "string" then (Climb.Twists :: any)[twistId] else nil
+	local rng = state.rng
+	local count =
+		scaleCount(rng, ClimbScaling.lootItems(f, cfg.baseItems, cfg.floorsPerExtraItem), Twists.lootMult(twist))
+	local rarities: { number } = table.create(count, 1)
+	for i = 1, count do
+		rarities[i] = LootRoll.rollRarity(rng, Loot.RarityWeights, source.minRarity or 1)
+	end
+	if source.guaranteeRarity and count > 0 then
+		rarities[1] = math.max(rarities[1], source.guaranteeRarity)
+	end
+	if Loot.LegendariesEnabled and count > 0 then
+		local world = profile.world
+		local chance = ClimbScaling.legendaryChance(f, cfg.legendaryBase, cfg.legendaryPerFloor)
+		local hit, meter = BadLuck.rollBoss(rng, chance, world.badLuckMeter, Loot.BadLuckPityAt, false)
+		world.badLuckMeter = meter
+		if hit then
+			rarities[count] = LEGENDARY
+		end
+	end
+	local level = cfg.itemLevel
+	for i = 1, count do
+		local rolled = rollGear(player, state, rarities[i], level, nil)
+		if rolled then
+			dropTracked(player, state, rolled, x, z, nil)
+		end
+	end
+	dropGold(player, state, source.gold, source.goldChance or 1, level, x, z)
+	sendBadLuck(player, profile)
+	state.lastBossKey = nil
+	markDirty(player, "bossKill")
+	dailyReport(player, Protocol.DailyKey.ChestOpened)
+end
+
+-- [v3] Loot Sweep (GDD 3.1): this player's loot still lying in the cleared room flies to the Bag
+-- (junk auto-sells as usual); with the Bag full it stays on the ground with the "Bag full" bubble.
+function LootService.sweepRoom(player: Player, roomId: string)
+	local state = states[player]
+	local profile = getProfile(player)
+	if state == nil or profile == nil or type(roomId) ~= "string" or state.count == 0 then
+		return
+	end
+	local Live = services().LiveConfigService
+	local killed = not Loot.Sweep.enabled or (Live ~= nil and Live.isKilled("lootSweep") == true)
+	local settingOn = profile.settings.lootSweep ~= false
+	if not LootSweep.allowed(isPrologue(player), profile.tutorial.equipTaught, settingOn, killed) then
+		return
+	end
+	local Inventory = services().InventoryService
+	if Inventory == nil then
+		return
+	end
+	local rows: { LootSweep.Drop } = {}
+	for id, g in state.ground do
+		if g.roomId == roomId and not state.locks[id] then
+			local isUp = (Inventory.isUpgrade(player, g.item))
+			table.insert(rows, {
+				itemId = id,
+				ownerUserId = player.UserId,
+				roomId = roomId,
+				rarity = g.item.r,
+				junk = profile.settings.autoSell and g.item.r == Protocol.Rarity.Common and not isUp,
+			})
+		end
+	end
+	if #rows == 0 then
+		return
+	end
+	local plan = LootSweep.sweep(rows, player.UserId, roomId, Items.BagSize - #profile.bag)
+	local flown: { number } = {}
+	local function take(ids: { number })
+		for _, id in ids do
+			local g = state.ground[id]
+			if g and grant(player, state, id, g) then
+				table.insert(flown, id)
+			end
+		end
+	end
+	take(plan.toBag)
+	take(plan.sold)
+	StateEvents.send(player, SE.LootSweep, { roomId = roomId, itemIds = flown, leftIds = plan.left })
+	local Analytics = services().AnalyticsService
+	if Analytics and #flown > 0 then
+		Analytics.event(player, "lootSweep", #flown)
 	end
 end
 

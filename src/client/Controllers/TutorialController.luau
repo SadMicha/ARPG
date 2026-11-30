@@ -11,6 +11,10 @@
 -- never opened gets one ≤ 8-word prompt worded for the device (UI/UnlockHints), a golden trail and
 -- a glow on its hub station, and the ghost hint on the right control. It ends for good with that
 -- system's Simple Mode first open (tutorial.firstOpens). The travel screen moved to the HUD.
+--
+-- [v3] Vela's statue is playable (★★, no ribbon: data in Config/Heroes). The Queen Clatterclaw
+-- ending scene is wordless: while it runs no prompt, ghost or trail shows. The Shop (L15) gets the
+-- same one-line station guide as the other hub systems (UI/UnlockHints). Words come from UI/Text.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -42,6 +46,7 @@ local Scale = require(UIFolder.Scale)
 local Glyphs = require(UIFolder.Glyphs)
 local HeroCard = require(UIFolder.HeroCard)
 local UnlockHints = require(UIFolder.UnlockHints)
+local Text = require(UIFolder.Text)
 
 -- Local feel constants (not in Config; reported as contract gaps).
 local TRAIL_SPACING = 3 -- studs between golden chevrons
@@ -96,6 +101,7 @@ local statueHighlight: Highlight? = nil
 
 -- Active beat
 local beat = 0
+local cinematicUntil = 0 -- the wordless ending scene runs until this os.clock()
 local beatPrompt: string? = nil
 local beatGhost: string? = nil
 local targetX: number? = nil
@@ -246,7 +252,7 @@ local function buildBubble()
 	bubble.Position = UDim2.fromScale(0.5, 0.42)
 	bubble.BackgroundColor3 = Theme.Parchment
 	bubble.BackgroundTransparency = 0
-	local text = Widgets.label(bubble, "Text", "Still there? 👋", 24, UDim2.fromScale(1, 1), nil, true)
+	local text = Widgets.label(bubble, "Text", Text.get("stillThere"), 24, UDim2.fromScale(1, 1), nil, true)
 	text.TextColor3 = Theme.TextOnParchment
 	local st = text:FindFirstChildOfClass("UIStroke")
 	if st then
@@ -292,7 +298,7 @@ local function menuOpen(): boolean
 end
 
 local function activeHint(): UnlockHints.Hint?
-	if beat ~= 0 then
+	if beat ~= 0 or cinematicUntil > os.clock() then
 		return nil
 	end
 	if skillHint and os.clock() < skillHintUntil then
@@ -1003,12 +1009,27 @@ local function listen()
 		end
 		if not eliteSeen then
 			eliteSeen = true
-			HUD.toast("Crown = strong enemy!", "crown")
+			HUD.toast(Text.get("crownStrong"), "crown")
 		elseif type(ev.modifier) == "string" and ev.modifier ~= "" then
-			HUD.toast(string.format("Elite: %s!", ev.modifier), "crown")
+			HUD.toast(Text.f("eliteNamed", Text.tr(ev.modifier)), "crown")
 		end
 	end))
+	trove:Add(StateEvents.on(E.EndingScene, function(ev)
+		-- Wordless (04 §5): hide the prompt and trail until the Done beat.
+		local beatId = tonumber(ev.beat) or 0
+		if beatId == Protocol.EndingBeat.Done then
+			cinematicUntil = 0
+			refreshGuide()
+			return
+		end
+		local seconds = tonumber(ev.seconds) or 15
+		cinematicUntil = os.clock() + seconds + 2
+		hidePrompt(false)
+		ghost.Visible = false
+		clearTrail()
+	end))
 	trove:Add(StateEvents.on(E.Teleport, function()
+		cinematicUntil = 0
 		-- The HUD shows the travel screen; the statue card must not stay up behind it.
 		heroCard.hide()
 	end))

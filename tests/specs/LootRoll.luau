@@ -37,7 +37,10 @@ return function(t)
 				local b = LootRoll.pickBase(r, Items, "Weapon", "hammer")
 				expect(Items.Bases[b].weaponType).toBe("hammer")
 			end
-			expect(LootRoll.pickBase(r, Items, "Weapon", "crossbow")).toBe(0)
+			-- [v3] Vela's crossbows exist now; an unknown weapon type still finds nothing.
+			local c = LootRoll.pickBase(r, Items, "Weapon", "crossbow")
+			expect(Items.Bases[c].weaponType).toBe("crossbow")
+			expect(LootRoll.pickBase(r, Items, "Weapon", "slingshot")).toBe(0)
 			local h = LootRoll.pickBase(r, Items, "Helmet", "hammer")
 			expect(Items.Bases[h].slot).toBe("Helmet")
 		end)

@@ -76,6 +76,22 @@ local UI = {
 		stillThere = "Still there?",
 		heroCreated = "New hero ready at level %d!",
 		travelling = "Off we go!",
+		-- [v3] Beta
+		welcomeGift = "A gift for you!",
+		giftTomorrow = "Come back tomorrow for another gift!",
+		equipBest = "Wearing your best gear!",
+		equipBestNone = "You already wear your best!",
+		lanternOn = "Lumi's Lantern makes you stronger!",
+		shopGranted = "Thanks! It's yours.",
+		stashTabAdded = "New Stash tab!",
+		climbUnlocked = "The crack is open. Climb!",
+		floorCleared = "Floor %d cleared!",
+		newBest = "New best!",
+		founder = "Founder nameplate unlocked!",
+		featureOff = "Back soon!",
+		cosmeticEquipped = "Looking good!",
+		milestone = "New look unlocked!",
+		coralcrestUnlocked = "New island unlocked!",
 	},
 	-- Request error keys (RequestResult.err) -> player text. Unknown keys show "Try again".
 	Errors = {
@@ -88,6 +104,16 @@ local UI = {
 		notInHub = "Do this in the hub.",
 		zoneLocked = "Beat the zone before first!",
 		busy = "One moment…",
+		-- [v3]
+		featureOff = "Back soon!",
+		owned = "You already have this.",
+		maxReached = "You have the most already.",
+		notEnoughGold = "Not enough Gold yet.",
+		floorLocked = "Clear the floor below first!",
+		notForSale = "Not for sale yet.",
+		notFound = "That player left.",
+		alreadyClaimed = "Come back tomorrow!",
+		tooFar = "Get closer to inspect.",
 	},
 
 	-- Bonus room banner (04 §3.5): top-centre goal, progress and timer; one short line at the end.
@@ -116,7 +142,83 @@ local UI = {
 		volumeSteps = { 0, 0.25, 0.5, 0.75, 1 },
 		uiScaleSteps = { 0.9, 1, 1.15, 1.3 }, -- multiplier on the automatic scale
 		uiScaleRange = { 0.85, 1.3 }, -- server clamp for Intent SetSetting uiScale
+		-- [v3] Complete Settings (05 §5.5): max 4 tabs.
+		Tabs = { "Controls", "Display", "Accessibility", "Loot" },
+		-- Allowed string values per key (DataService rejects anything else).
+		Choices = {
+			shake = { "off", "low", "full" },
+			numbers = { "all", "mine", "off" },
+			colorBlind = { "off", "protanopia", "deuteranopia", "tritanopia" },
+			buttonSize = { "S", "M", "L" },
+		},
+		-- Numeric clamps per key (volumes and uiScale keep their rules above).
+		Ranges = {
+			music = { 0, 1 },
+			sfx = { 0, 1 },
+			ui = { 0, 1 },
+			uiScale = { 0.85, 1.3 },
+			buttonOpacity = { 0.3, 1 },
+			allyVfx = { 0, 1 },
+		},
+		opacitySteps = { 0.4, 0.6, 0.8, 1 },
+		buttonScale = { S = 0.85, M = 1, L = 1.2 }, -- touch button size multiplier
+		-- New-profile values and what SaveMigration v2 -> v3 fills for missing keys.
+		-- batterySaver stays nil = decide from the device (06 §5.3).
+		Defaults = {
+			shake = "full",
+			numbers = "mine",
+			autoSell = true,
+			slowMotion = true,
+			music = 0.5,
+			sfx = 0.8,
+			ui = 0.6,
+			uiScale = 1,
+			colorBlind = "off",
+			reduceFlashes = false,
+			buttonSize = "M",
+			buttonOpacity = 1,
+			leftHanded = false,
+			autoAttack = false,
+			allyVfx = 1,
+			lootSweep = true,
+		},
 	},
+
+	-- [v3] Glossary (GDD §8): every player-facing word, shown behind the ⓘ in Settings > Accessibility.
+	-- Each line <= 15 words.
+	Glossary = {
+		{ word = "Attack", text = "Your main button. Hold it to keep hitting." },
+		{ word = "Skill", text = "One of your two cooldown buttons." },
+		{ word = "Super", text = "Your biggest move; it glows when ready." },
+		{ word = "Dodge", text = "Roll away; you can't be hit while rolling." },
+		{ word = "Special", text = "Your hero's own trick that is always on." },
+		{ word = "Spark", text = "An upgrade card: pick 1 of 2. Change it free in the hub." },
+		{ word = "Level / XP", text = "Fill the XP bar by beating monsters to get stronger." },
+		{ word = "Power", text = "One number for how strong you or an item is." },
+		{ word = "▲ / ▼", text = "Green ▲ is better than what you wear. Red ▼ is worse." },
+		{ word = "Rarity", text = "White, blue, yellow, orange. Brighter is better." },
+		{ word = "Legendary power", text = "The special orange line on a Legendary item." },
+		{ word = "Gold", text = "The only money in the game." },
+		{ word = "Bag", text = "Your 30 item slots, shared by all your heroes." },
+		{ word = "Stash", text = "The big chest in the hub for extra items." },
+		{ word = "Equip Best", text = "One tap wears your best gear." },
+		{ word = "Lock", text = "Keeps an item safe from selling." },
+		{ word = "Sell junk", text = "Turns weak items into Gold." },
+		{ word = "Forge", text = "Spend Gold to make one item stronger." },
+		{ word = "Elite", text = "A stronger enemy with a purple name and a crown." },
+		{ word = "Lantern", text = "Lumi's help after two tries against a boss." },
+		{ word = "Party", text = "Up to 4 players together." },
+		{ word = "Daily Goals", text = "3 small goals a day for bonus loot." },
+		{ word = "Welcome Gifts", text = "A free gift on each of your first 7 play days." },
+		{ word = "Show-off Stage", text = "Stand on the stage so everyone sees your hero." },
+		{ word = "Prism Climb / Floor", text = "The endgame: climb numbered floors." },
+		{ word = "Twist", text = "One rule change for a climb, shown as a big icon." },
+		{ word = "Crack Keeper", text = "The boss at the top of each Prism Climb floor." },
+		{ word = "Shop", text = "Looks for Gold or Robux. Never strength." },
+	},
+
+	-- [v3] Beta label in the HUD corner (Config/Beta.Label).
+	BetaLabel = { corner = "topRight", textPx = 14 },
 
 	MenuCloseButton = 56,
 	EnemyNearWarning = 20, -- studs: red menu edge in zones

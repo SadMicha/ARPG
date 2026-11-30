@@ -5,6 +5,11 @@
 --
 --   DailyService.report(player, key, amount)   Protocol.DailyKey counter; ignored before L10
 --   DailyService.refresh(player)               UTC rollover check (load, L10, hub arrival, every minute)
+--   DailyService.welcomeState(player)          [v3] Welcome Gifts view (nil before L11)
+--
+-- [v3] Welcome Gifts (07 §2.3): from L11 one gift per UTC day played, 7 in all, tomorrow's always
+-- previewed; Request ClaimWelcomeGift in the hub. Double Goals (LiveConfig doubleGoals) multiplies
+-- Daily Goal rewards. Kill switches: "daily" (Goal claims), "welcomeGifts".
 --
 -- Logic/DailyGoals does the day math and banking (3 days, max 9 waiting); this module only feeds
 -- it, rewards claims and tells the client. Counters arrive from:
@@ -25,7 +30,9 @@ local Daily = require(Shared.Config.Daily)
 local Enemies = require(Shared.Config.Enemies)
 local Loot = require(Shared.Config.Loot)
 local UIConfig = require(Shared.Config.UI)
+local WelcomeGiftsCfg = require(Shared.Config.WelcomeGifts)
 local DailyGoals = require(Shared.Logic.DailyGoals)
+local WelcomeGifts = require(Shared.Logic.WelcomeGifts)
 local LootRoll = require(Shared.Logic.LootRoll)
 local Rng = require(Shared.Logic.Rng)
 local Shapes2D = require(Shared.Logic.Shapes2D)
@@ -39,6 +46,8 @@ local DailyKey = Protocol.DailyKey
 local ROLLOVER_CHECK_SECONDS = 60
 local PICK_SEED_MULT = 7919
 local SWARMER_ARCHETYPE = "Swarmer"
+local DAILY_KILL = "daily"
+local WELCOME_KILL = "welcomeGifts"
 
 local DailyService = {}
 
@@ -47,6 +56,8 @@ local trove = Trove.new()
 -- Whether this server already sent the full goal list to the player (ClientState needs one
 -- DailyGoals event per session for bonusReady, even when nothing rolled over).
 local sentOnce: { [Player]: boolean } = {}
+-- [v3] The UTC day of the last WelcomeGift event per player: a new day means a new gift to show.
+local welcomeSentDay: { [Player]: number } = {}
 
 local RULES: DailyGoals.Rules = {
 	perDay = Daily.GoalsPerDay,
@@ -87,6 +98,22 @@ end
 
 local function toast(player: Player, key: string, text: string)
 	StateEvents.send(player, SE.Toast, { key = key, text = text })
+end
+
+local function liveService(): any
+	return svc("LiveConfigService")
+end
+
+local function isKilled(feature: string): boolean
+	local Live = liveService()
+	return Live ~= nil and Live.isKilled(feature) == true
+end
+
+-- Double Goals (LiveConfig doubleGoals): 1 when off.
+local function rewardMult(): number
+	local Live = liveService()
+	local mult = if Live and Live.dailyRewardMult then Live.dailyRewardMult() else 1
+	return if type(mult) == "number" and mult >= 1 then mult else 1
 end
 
 local function today(): number
@@ -165,9 +192,13 @@ local function claimGoal(player: Player, daily: Types.DailySave, index: number)
 	end
 	local level = heroLevel(player)
 	local reward = Daily.Reward
-	local gold = reward.goldBase + reward.goldPerLevel * level
+	local mult = rewardMult()
+	local gold = math.floor((reward.goldBase + reward.goldPerLevel * level) * mult)
 	addGold(player, gold)
 	local itemId = grant(player, reward.itemRarity, level)
+	for _ = 2, math.floor(mult) do
+		grant(player, reward.itemRarity, level) -- Double Goals: one more item per whole multiple
+	end
 	StateEvents.send(player, SE.DailyClaimed, { index = index, gold = gold, itemId = itemId })
 	markDirty(player)
 	sendGoals(player, daily)
@@ -181,14 +212,15 @@ local function claimBonus(player: Player, daily: Types.DailySave)
 	end
 	local level = heroLevel(player)
 	local chest = Daily.BonusChest
+	local mult = rewardMult()
 	local firstItemId: number? = nil
-	for _ = 1, chest.items do
+	for _ = 1, chest.items * math.floor(mult) do
 		local id = grant(player, chest.itemRarity, level)
 		firstItemId = firstItemId or id
 	end
 	local pile = (Loot.Gold :: any)[chest.gold] or Loot.Gold.big
 	local rng = Rng.new(math.abs(player.UserId) + os.time())
-	local gold = LootRoll.goldAmount(rng :: any, pile, level, Loot.GoldJitter)
+	local gold = math.floor(LootRoll.goldAmount(rng :: any, pile, level, Loot.GoldJitter) * mult)
 	addGold(player, gold)
 	StateEvents.send(player, SE.DailyClaimed, { index = 0, gold = gold, itemId = firstItemId })
 	markDirty(player)
@@ -201,6 +233,10 @@ local function onClaimIntent(player: Player, arg: any)
 		return
 	end
 	if not isUnlocked(player) then
+		return
+	end
+	if isKilled(DAILY_KILL) then
+		toast(player, "featureOff", UIConfig.Toasts.featureOff)
 		return
 	end
 	local Hub = svc("HubService")
@@ -218,6 +254,121 @@ local function onClaimIntent(player: Player, arg: any)
 		claimBonus(player, daily)
 	else
 		claimGoal(player, daily, arg)
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Welcome Gifts (Request ClaimWelcomeGift, hub gift box)
+
+local function welcomeToday(): number
+	return WelcomeGifts.dayNumber(os.time(), WelcomeGiftsCfg.SecondsPerDay)
+end
+
+local function welcomeUnlocked(player: Player): boolean
+	local Prog = svc("ProgressionService")
+	return Prog ~= nil and Prog.isUnlocked(player, WelcomeGiftsCfg.UnlockId) == true
+end
+
+local function welcomeView(player: Player): WelcomeGifts.View?
+	local profile = getProfile(player)
+	if profile == nil or profile.welcome == nil or not welcomeUnlocked(player) then
+		return nil
+	end
+	return WelcomeGifts.state(profile.welcome :: any, welcomeToday(), WelcomeGiftsCfg.Days)
+end
+
+local function sendWelcome(player: Player, gotIndex: number?)
+	local view = welcomeView(player)
+	if view == nil then
+		return
+	end
+	StateEvents.send(player, SE.WelcomeGift, {
+		claimed = view.claimed,
+		canClaim = view.canClaim,
+		today = view.today,
+		tomorrow = view.tomorrow,
+		done = view.done,
+		gotIndex = gotIndex,
+	})
+	welcomeSentDay[player] = welcomeToday()
+end
+
+-- Gives gift `index`; returns false when a part could not be granted (logged, never retried: the
+-- day is already counted, and a half gift beats a gift that can be claimed twice).
+local function giveGift(player: Player, index: number): boolean
+	local gift = WelcomeGiftsCfg.Gifts[index]
+	if gift == nil then
+		return false
+	end
+	local ok = true
+	if gift.kind == "gold" then
+		local Inventory = svc("InventoryService")
+		if Inventory and gift.amount then
+			Inventory.addGold(player, gift.amount, "gift")
+		else
+			ok = false
+		end
+	elseif gift.kind == "item" then
+		local LootSvc = svc("LootService")
+		local Inventory = svc("InventoryService")
+		local slot = if Inventory and Inventory.weakestSlot then Inventory.weakestSlot(player) else nil
+		local item = if LootSvc and LootSvc.grantItem
+			then LootSvc.grantItem(player, gift.rarity or 3, heroLevel(player), "gift", slot)
+			else nil
+		ok = item ~= nil
+	elseif gift.kind == "cosmetic" then
+		local ShopSvc = svc("ShopService")
+		local ids: { string } = gift.ids or {}
+		for _, id in ids do
+			if ShopSvc == nil or not ShopSvc.grantCosmetic(player, id, "gift") then
+				ok = false
+			end
+		end
+	end
+	if not ok then
+		warn("[DailyService] Welcome Gift", index, "partly failed for", player.UserId)
+	end
+	return ok
+end
+
+local function onClaimWelcome(player: Player, _arg: any): Types.RequestResult
+	if isKilled(WELCOME_KILL) then
+		return { ok = false, err = "featureOff" }
+	end
+	if not welcomeUnlocked(player) then
+		return { ok = false, err = "locked" }
+	end
+	local Hub = svc("HubService")
+	if Hub == nil or not Hub.isInHub(player) then
+		return { ok = false, err = "notInHub" }
+	end
+	local profile = getProfile(player)
+	local save = profile and profile.welcome
+	if save == nil then
+		return { ok = false, err = "unavailable" }
+	end
+	local index = WelcomeGifts.claim(save :: any, welcomeToday(), WelcomeGiftsCfg.Days)
+	if index == nil then
+		return { ok = false, err = "alreadyClaimed" }
+	end
+	giveGift(player, index)
+	local Data = svc("DataService")
+	if Data then
+		Data.markDirty(player, "welcome")
+	end
+	sendWelcome(player, index)
+	toast(player, "welcomeGift", UIConfig.Toasts.welcomeGift)
+	analytics(player, "welcomeGift" .. index)
+	return { ok = true, data = { index = index, gift = WelcomeGiftsCfg.Gifts[index] } }
+end
+
+-- Load, L11 and every rollover: one event per new UTC day (and the first one per session).
+local function refreshWelcome(player: Player)
+	if isKilled(WELCOME_KILL) then
+		return
+	end
+	if welcomeSentDay[player] ~= welcomeToday() then
+		sendWelcome(player, nil)
 	end
 end
 
@@ -272,8 +423,9 @@ function DailyService.Start()
 	local AntiCheat = svc("AntiCheatService")
 	if AntiCheat then
 		AntiCheat.onIntent(Protocol.IntentAction.ClaimDaily, onClaimIntent)
+		AntiCheat.onRequest(Protocol.RequestKind.ClaimWelcomeGift, onClaimWelcome)
 	else
-		warn("[DailyService] AntiCheatService missing: ClaimDaily not registered")
+		warn("[DailyService] AntiCheatService missing: ClaimDaily / ClaimWelcomeGift not registered")
 	end
 
 	local Data = svc("DataService")
@@ -286,7 +438,10 @@ function DailyService.Start()
 	local Prog = svc("ProgressionService")
 	if Prog and Prog.onLevelUp then
 		trove:Add(Prog.onLevelUp(function(player: Player, _level: number, unlocks: { string })
-			if type(unlocks) == "table" and table.find(unlocks, Daily.UnlockId) then
+			if
+				type(unlocks) == "table"
+				and (table.find(unlocks, Daily.UnlockId) or table.find(unlocks, WelcomeGiftsCfg.UnlockId))
+			then
 				task.defer(DailyService.refresh, player)
 			end
 		end))
@@ -306,7 +461,23 @@ function DailyService.Start()
 
 	trove:Connect(Players.PlayerRemoving, function(player: Player)
 		sentOnce[player] = nil
+		welcomeSentDay[player] = nil
 	end)
+
+	-- A kill switch flipped back on: show the gift box again at once.
+	local Live = liveService()
+	if Live and Live.onChanged then
+		trove:Add(Live.onChanged(function(_cfg: { [string]: any })
+			if isKilled(WELCOME_KILL) then
+				return
+			end
+			for _, p in Players:GetPlayers() do
+				if welcomeSentDay[p] == nil then
+					task.spawn(refreshWelcome, p)
+				end
+			end
+		end))
+	end
 
 	-- 00:00 UTC rollover for players who stay online across midnight.
 	local acc = 0
@@ -333,6 +504,12 @@ function DailyService.refresh(player: Player)
 	if daily and not sentOnce[player] then
 		sendGoals(player, daily)
 	end
+	refreshWelcome(player)
+end
+
+function DailyService.welcomeState(player: Player): { [string]: any }?
+	local view = welcomeView(player)
+	return view :: any
 end
 
 function DailyService.report(player: Player, key: string, amount: number)

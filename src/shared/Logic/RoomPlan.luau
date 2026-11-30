@@ -8,7 +8,8 @@
 --   RoomPlan.shuffle(rng, list)                      Fisher-Yates in place, returns list
 --   RoomPlan.trail(points, spacing, out?)            -> flat { x1, z1, ... } every `spacing` studs
 --
--- `biome` is Config/Glimmerwood, `enemies` is Config/Enemies (for archetypes and Elite modifiers).
+-- `biome` is Config/Glimmerwood or Config/Coralcrest (same shape), or a Prism Climb floor view from
+-- Logic/ClimbScaling.planSource; `enemies` is Config/Enemies (for archetypes and Elite modifiers).
 -- Rooms run toward −Z: room 1's +Z edge sits at (originX + its entrance X, originZ).
 
 local RoomPlan = {}
@@ -124,6 +125,7 @@ local function spreadFor(count: number): number
 end
 
 -- Modifier indices an Elite of `archetype` may roll: the random pool plus archetype-only ones.
+-- Mini-boss-only modifiers (Shielded, Splits) are named by a mini-boss record, never rolled here.
 local function modifierChoices(enemies: any, archetype: string): { number }
 	local out: { number } = {}
 	local mods = enemies.Elite.Modifiers
@@ -134,6 +136,9 @@ local function modifierChoices(enemies: any, archetype: string): { number }
 		end
 	end
 	for index, m in mods do
+		if m.miniBossOnly then
+			continue
+		end
 		if m.archetypes and table.find(m.archetypes, archetype) and not table.find(out, index) then
 			table.insert(out, index)
 		end

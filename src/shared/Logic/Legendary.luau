@@ -17,13 +17,25 @@ Legendary.Kind = table.freeze({
 	SummonDuration = "summonDuration", -- { skill, mult }: that skill's summons last longer
 	ExtraProjectiles = "extraProjectiles", -- { tag, add, max }: +add projectiles, never above max
 	CooldownResetOnEliteKill = "cooldownResetOnEliteKill", -- { internalCooldown }
+	-- Beta
+	ChainEveryNth = "chainEveryNth", -- { slot, every, targets, range }: every Nth hit of that slot jumps
+	SlowOnHit = "slowOnHit", -- { slots, seconds }: those slots' hits Slow enemies
+	ExtraMarks = "extraMarks", -- { skill, add }: that skill marks more enemies
+	FollowCaster = "followCaster", -- { skill }: that skill's area follows the hero
+	ShieldOnHit = "shieldOnHit", -- { ofMaxHp, seconds, internalCooldown }: hero hook
+	DodgeTrail = "dodgeTrail", -- { coef, seconds, width, tickInterval }: hero hook
 })
 
 export type Effect = { [string]: any }
 
+export type ShieldHook = { ofMaxHp: number, seconds: number, internalCooldown: number }
+export type TrailHook = { coef: number, seconds: number, width: number, tickInterval: number }
+
 export type Hooks = {
 	summonRebuildSeconds: number?, -- nil = Heroes[hero].special.rebuildSeconds
 	cooldownResetIcd: number?, -- nil = no reset power worn
+	shieldOnHit: ShieldHook?, -- Shellheart Plate (CombatService.damagePlayer)
+	dodgeTrail: TrailHook?, -- Comet Boots (CombatService dodge)
 }
 
 export type LegendaryLike = { hero: string?, slot: string, effect: Effect }
@@ -65,6 +77,16 @@ function Legendary.resolveSkill(def: { [string]: any }, effects: { Effect }): { 
 			local current = out.projectiles or 1
 			-- The power's own cap: it can raise a cast up to `max`, never past it (03 §4.1).
 			out.projectiles = math.max(current, math.min(current + e.add, e.max))
+		elseif kind == K.ChainEveryNth and out.slot == e.slot then
+			out.chainEveryNth = e.every
+			out.chainTargets = math.max(out.chainTargets or 0, e.targets)
+			out.chainRange = math.max(out.chainRange or 0, e.range)
+		elseif kind == K.SlowOnHit and type(e.slots) == "table" and table.find(e.slots, out.slot) then
+			out.slowOnHit = math.max(out.slowOnHit or 0, e.seconds)
+		elseif kind == K.ExtraMarks and e.skill == out.id then
+			out.marks = (out.marks or 0) + e.add
+		elseif kind == K.FollowCaster and e.skill == out.id then
+			out.followCaster = true
 		end
 	end
 	return out
@@ -81,6 +103,13 @@ function Legendary.resolveHooks(effects: { Effect }): Hooks
 			local cur = hooks.cooldownResetIcd
 			-- Two of them never make resets more frequent: keep the longest internal cooldown.
 			hooks.cooldownResetIcd = if cur then math.max(cur, e.internalCooldown) else e.internalCooldown
+		elseif e.kind == K.ShieldOnHit then
+			local cur = hooks.shieldOnHit
+			if cur == nil or e.internalCooldown > cur.internalCooldown then
+				hooks.shieldOnHit = { ofMaxHp = e.ofMaxHp, seconds = e.seconds, internalCooldown = e.internalCooldown }
+			end
+		elseif e.kind == K.DodgeTrail then
+			hooks.dodgeTrail = { coef = e.coef, seconds = e.seconds, width = e.width, tickInterval = e.tickInterval }
 		end
 	end
 	return hooks

@@ -69,6 +69,30 @@ local AssetIds = {
 		DailyDone = 0,
 		Portal = 0,
 		LumiChirp = 0,
+		-- [v3] Vela
+		QuickShotCast = 0,
+		QuickShotImpact = 0,
+		StarBoltCast = 0,
+		ArrowRainCast = 0,
+		ArrowRainTick = 0,
+		HopBackCast = 0,
+		ConstellationCast = 0,
+		ConstellationBeam = 0,
+		-- [v3] Coralcrest, Prism Climb, Beta systems
+		HitShell = 0,
+		TideWarn = 0, -- Queen Clatterclaw's tide (Danger group)
+		TideSplash = 0,
+		PoolSplash = 0, -- stepping into a tide pool
+		BubblePop = 0,
+		CrackOpen = 0, -- ending scene / climb crack
+		TwistReveal = 0,
+		FloorClear = 0,
+		LanternOn = 0,
+		LootSweep = 0,
+		EquipBest = 0,
+		GiftOpen = 0,
+		ShopBuy = 0,
+		StageSpotlight = 0,
 		-- Barks
 		BarkHuh = 0,
 		BarkHup = 0,
@@ -81,11 +105,15 @@ local AssetIds = {
 		GlimmerwoodExplore = 0,
 		GlimmerwoodFight = 0,
 		BossTheme = 0,
+		-- [v3]
+		CoralcrestExplore = 0,
+		CoralcrestFight = 0,
 	},
 	Ambience = {
 		SunfallCove = 0,
 		LumenSquare = 0,
 		Glimmerwood = 0,
+		Coralcrest = 0, -- [v3] waves + gulls
 	},
 	-- Brann animations (R6 joint names). 0 = not uploaded: HeroAnimator falls back to a procedural
 	-- limb swing and bob driven by Humanoid.MoveDirection.
@@ -96,6 +124,13 @@ local AssetIds = {
 		MoxIdle = 0,
 		MoxWalk = 0,
 		MoxThrow = 0,
+		-- [v3]
+		VelaIdle = 0,
+		VelaWalk = 0,
+		VelaShoot = 0,
+		VelaHop = 0,
+		EmoteWave = 0,
+		EmoteSpin = 0,
 	},
 	Images = {
 		LoadingScreen = 0,
@@ -148,6 +183,49 @@ local AssetIds = {
 		SparkStunStomp = 0,
 		SparkBodyguard = 0,
 		SparkFixItBeam = 0,
+		-- [v3] Vela Spark cards
+		SparkSplitShot = 0,
+		SparkThroughShot = 0,
+		SparkLongRain = 0,
+		SparkStickyRain = 0,
+		SparkDecoy = 0,
+		SparkDoubleHop = 0,
+		SparkBigSky = 0,
+		SparkHuntersMark = 0,
+		SparkFasterCount = 0,
+		SparkStarBurst = 0,
+		-- [v3] Beta UI
+		BiomeCoralcrest = 0,
+		BiomePrismClimb = 0,
+		IconLantern = 0,
+		IconGift = 0,
+		IconTrophy = 0, -- leaderboard
+		IconCrack = 0, -- Prism Climb pin on the Map
+		IconEquipBest = 0,
+		IconRobux = 0,
+		IconFounder = 0,
+		IconBeta = 0,
+		TwistBigOnes = 0,
+		TwistZoomies = 0,
+		TwistPopcorn = 0,
+		GiftGold = 0,
+		GiftItem = 0,
+		-- [v3] cosmetic icons (Config/Shop.Cosmetics *.icon)
+		CosSkinBrann = 0,
+		CosSkinMox = 0,
+		CosSkinVela = 0,
+		CosGlowStarlight = 0,
+		CosGlowSeafoam = 0,
+		CosGlowSunbeam = 0,
+		CosEmoteWave = 0,
+		CosEmoteSpin = 0,
+		CosNameplate = 0,
+		CosKite = 0,
+		CosTitle = 0,
+		CosFrame = 0,
+		CosSprite = 0,
+		CosSpotlight = 0,
+		CosBadge = 0,
 	},
 }
 

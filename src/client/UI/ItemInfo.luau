@@ -12,6 +12,7 @@ local Heroes = require(Shared.Config.Heroes)
 local Legendaries = require(Shared.Config.Legendaries)
 local Power = require(Shared.Logic.Power)
 local ClientState = require(Shared.Net.ClientState)
+local Text = require(script.Parent.Text)
 
 type Item = Types.Item
 
@@ -34,10 +35,10 @@ end
 function ItemInfo.name(item: Item): string
 	local legendary = ItemInfo.legendary(item)
 	if legendary then
-		return legendary.name
+		return Text.tr(legendary.name)
 	end
 	local b = base(item)
-	return if b then b.name else "Mystery Item"
+	return if b then Text.tr(b.name) else Text.get("mysteryItem")
 end
 
 function ItemInfo.slot(item: Item): string
@@ -90,7 +91,7 @@ function ItemInfo.canEquip(item: Item): (boolean, string?)
 	local slot = ItemInfo.slot(item)
 	if not ClientState.isUnlocked("slot:" .. slot) then
 		local lvl = (Items.SlotUnlockLevel :: any)[slot] or 1
-		return false, string.format("Lv %d", lvl)
+		return false, Text.f("lvN", lvl)
 	end
 	local b = base(item)
 	if b and b.weaponType then
@@ -98,7 +99,7 @@ function ItemInfo.canEquip(item: Item): (boolean, string?)
 		local heroId = if profile then profile.activeHero else Heroes.Starting
 		local def = (Heroes :: any)[heroId]
 		if def and def.weaponType and def.weaponType ~= b.weaponType then
-			return false, "Wrong hero"
+			return false, Text.get("wrongHero")
 		end
 	end
 	return true, nil

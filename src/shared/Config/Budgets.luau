@@ -11,6 +11,9 @@ local Budgets = {
 	MaxPlayerProjectiles = 20,
 	MaxProjectilesPerCast = 5,
 	CooldownResetLockout = 10,
+	MaxMarksPerCast = 12, -- Constellation 6 + Big Sky 3 + Skywatch Visor 3 (budget test)
+	MaxChainTargets = 3, -- Gleamfork jumps
+	ProjectileHopsMax = 8, -- Logic/ProjectilePath: most hops one resolved path may hold
 
 	-- Network
 	MaxUnreliableBytes = 800, -- Roblox drops unreliable payloads above ~900-1000 B

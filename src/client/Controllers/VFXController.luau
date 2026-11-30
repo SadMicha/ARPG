@@ -14,6 +14,23 @@
 --   glow, Spark and Forge feedback, station sky beams, the Legendary sky beam + Legendary moment.
 -- - Dev place: the per-player lighting preset (Player attribute "LightingPreset", set by
 --   WorldBuilder.applyLightingFor) is applied here, next to the Battery Saver lighting switches.
+--
+-- [v3]
+-- - Vela (cyan/white + pale star glints, HeroAccent.vela): Quick Shot muzzle glint, Arrow Rain ring
+--   with falling streaks for its whole duration (follows her with Stargazer Grips), Hop Back
+--   afterimage + fan flash, Constellation star marks joined by lines and the star beams, the Star
+--   Burst pop where a Star Bolt stops, Comet Boots' lingering cyan dodge trail, Shellheart's shell.
+-- - Coralcrest: Queen Clatterclaw's tide (red flood fill everywhere except the raised sandbar
+--   outlines, then water), Frost Blue ripple rings on tide pools (+ the splash sound on entry).
+-- - Prism Climb: Popcorn pops are normal red circles (a local one is drawn if the server's never
+--   arrives), Zoomies speed lines behind moving heroes.
+-- - Loot Sweep: swept items fly from where they lay into the hero (pooled, capped).
+-- - Lumi's Lantern: a warm glow ring + floating lantern under every hero with the Lantern attribute.
+-- - The wordless ending (EndingScene beats): the Prism glows, the sky cracks, violet light pours out.
+-- - Settings: colorBlind swaps colors from Palette.ColorBlind[preset] and dashes telegraph edges;
+--   reduceFlashes turns screen flashes into soft edge glows; allyVfx scales allies' VFX.
+-- - Battery Saver tiers: 0 = full, 1 = Battery Saver (06 §5.3), 2 = Minimal (auto, when the Saver is
+--   on and the frame rate is still too low): fewer pieces again, no speed lines or ally pops.
 
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
@@ -44,6 +61,14 @@ local Combat = require(Shared.Config.Combat)
 local Enemies = require(Shared.Config.Enemies)
 local Hub = require(Shared.Config.Hub)
 local LightingConfig = require(Shared.Config.Lighting)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local Climb = require(Shared.Config.Climb)
+local Loot = require(Shared.Config.Loot)
+local Legendaries = require(Shared.Config.Legendaries)
+local SparksConfig = require(Shared.Config.Sparks)
+local CameraConfig = require(Shared.Config.Camera)
+local Legendary = require(Shared.Logic.Legendary)
+local Twists = require(Shared.Logic.Twists)
 local Color = require(Shared.Util.Color)
 local Pool = require(Shared.Util.Pool)
 local Trove = require(Shared.Util.Trove)
@@ -83,6 +108,38 @@ local SKY_BEAM_HEIGHT = 200 -- "to the screen top" (VFX.LootBeamHeight[4])
 local LEGENDARY_BANNER_SECONDS = 2.4
 local SUMMON_POP_DELAY = 0.15 -- SummonSpawned can beat the first snapshot; look a moment later
 local LIGHTING_ATTRIBUTE = Protocol.PlayerAttr.LightingPreset -- WorldBuilder.applyLightingFor
+-- [v3]
+local MINIMAL_FPS = 20 -- Battery Saver on and still below this: drop to the Minimal tier
+local MINIMAL_PARTICLE_MULT = 0.5 -- Minimal tier: on top of VFX.BatterySaver.particleMult
+local RAIN_STREAKS = 6
+local RAIN_FALL_SECONDS = 0.22
+local RAIN_FALL_HEIGHT = 12
+local MARK_HEIGHT = 1.5 -- studs above the target's top
+local MARK_LINE_WIDTH = 0.18
+local HOP_AFTERIMAGE_LIFE = 0.35
+local TIDE_SHAPE = 4 -- AIService flags tide circles with `tide = true`; a shape 4 / "tide" also counts
+local TIDE_SANDBAR_RIM = 0.6 -- studs of the white sandbar outline (the shape cue)
+local TIDE_SANDBAR_LIFT = 0.04 -- sandbars draw above the red fill so the fill reads as "around" them
+local POOL_DRAW_RANGE = 90 -- studs from the hero; farther tide pools are not decorated
+local POOL_MAX_DRAWN = 8
+local POOL_RING_SEGMENTS = 12
+local POOL_RIPPLE_SECONDS = 1.6
+local POP_GRACE = 0.2 -- seconds to wait for the server's Popcorn telegraph before drawing our own
+local POP_MATCH_STUDS = 2 -- a server circle this close to a death counts as its pop
+local SPEED_LINES = 16 -- Zoomies: pooled streaks shared by every hero
+local SPEED_LINE_INTERVAL = 0.06
+local SPEED_LINE_LIFE = 0.25
+local SPEED_LINE_MIN_SPEED = 8 -- studs/s before a hero sprouts speed lines
+local SPEED_LINE_RANGE = 60 -- other heroes' lines only this close (same rule as cosmetics, 06 §7.5)
+local SWEEP_MAX_FLY = 12 -- Loot Sweep: at most this many items fly at once; the rest just vanish
+local SWEEP_STAGGER = 0.04
+local LOOT_MEMORY_SECONDS = 2 -- keep a picked item's spot this long for a late LootSweep
+local LANTERN_RING_RADIUS = 2.2
+local ENDING_SKY_DISTANCE = 110 -- the sky crack hangs this far ahead of the camera's view ...
+local ENDING_SKY_HEIGHT = 55 -- ... and this high
+local ENDING_CRACK_BARS = 8
+local ENDING_FADE = 1.5
+local EDGE_GLOW_SECONDS = 0.35 -- reduceFlashes: a screen flash becomes an edge glow this long
 
 local Kind = Protocol.CombatEventKind
 local CFlag = Protocol.CombatFlag
@@ -107,12 +164,45 @@ local TRAIL_GOLD = Color.fromHex(Palette.GoldenTrail)
 local LANTERN_GOLD = Color.fromHex(Palette.Glimmerwood.Accent)
 local EMBER = Color.fromHex(Palette.Ember)
 local RARE_GOLD = Color.fromHex(Palette.Gold)
+-- [v3]
+local FROST = Color.fromHex(Palette.FrostBlue)
+local SHELL = Color.fromHex(Palette.Coralcrest.Shell)
+local WATER = Color.fromHex(Coralcrest.Tide.waterHex or Palette.Coralcrest.Water)
+local VIOLET = Color.fromHex(Palette.PrismClimb.Accent)
+local PRISM = Color.fromHex(Palette.PrismCrystal)
+local VELA = Color.fromHex(Palette.HeroAccent.vela)
 
 local folder: Folder
 local numberAnchor: Part
 local isMobile = false
 local batterySaver = false
 local batterySaverForced = false -- the player chose explicitly; auto-detect must not override
+-- [v3] 0 = full, 1 = Battery Saver, 2 = Minimal (auto only).
+local qualityTier = 0
+local colorBlindPreset = "off"
+local reduceFlashes = false
+local allyVfx = 1 -- settings.allyVfx: 0..1 multiplier on allies' VFX opacity
+local playerList: { Player } = {} -- kept by PlayerAdded/Removing so per-frame loops never allocate
+
+-- [v3] Color-blind presets (05 §7): Palette.ColorBlind[preset][key] replaces a reserved color.
+local function swapHex(key: string, fallback: string): string
+	local preset = (Palette.ColorBlind :: any)[colorBlindPreset]
+	local hex = if type(preset) == "table" then preset[key] else nil
+	return if type(hex) == "string" then hex else fallback
+end
+
+local function rarityColor(rarity: number): Color3
+	local preset = (Palette.ColorBlind :: any)[colorBlindPreset]
+	local swapped = if type(preset) == "table" and type(preset.Rarity) == "table" then preset.Rarity[rarity] else nil
+	return Color.fromHex(swapped or Palette.Rarity[rarity] or Palette.Rarity[1])
+end
+
+local function applyColorBlind()
+	MINT = Color.fromHex(swapHex("MintGreen", Palette.MintGreen))
+	FROST = Color.fromHex(swapHex("FrostBlue", Palette.FrostBlue))
+	RED = Color.fromHex(swapHex("DangerRed", Palette.DangerRed))
+	CYAN = Color.fromHex(swapHex("PlayerCyan", Palette.PlayerCyan))
+end
 local timeScale = 1
 local lastLocalDodgeAt = -math.huge
 local lastDodgeCharges = Skills.Dodge.charges
@@ -161,14 +251,24 @@ local wedgePool: Pool.Pool<BasePart>
 local discPool: Pool.Pool<BasePart>
 local ballPool: Pool.Pool<BasePart>
 
+-- Budget multiplier per quality tier (06 §5.3: Battery Saver = particles × 0.5).
+local function tierMult(): number
+	if qualityTier >= 2 then
+		return VFX.BatterySaver.particleMult * MINIMAL_PARTICLE_MULT
+	elseif qualityTier == 1 then
+		return VFX.BatterySaver.particleMult
+	end
+	return 1
+end
+
 local function particleBudget(): number
 	local base = if isMobile then Budgets.Particles.mobile else Budgets.Particles.desktop
-	return if batterySaver then base * VFX.BatterySaver.particleMult else base
+	return base * tierMult()
 end
 
 local function shardBudget(): number
 	local base = if isMobile then Budgets.DeathBurstPool.mobile else Budgets.DeathBurstPool.desktop
-	return if batterySaver then base * VFX.BatterySaver.particleMult else base
+	return base * tierMult()
 end
 
 -- Drop order (06 §7.3): ally skills, enemy deaths, loot beams, own skills; telegraphs never.
@@ -764,10 +864,57 @@ local function playAura(skill: any)
 	end
 end
 
+-- [v3] The local hero's Legendary hooks (Comet Boots, Shellheart Plate): rebuilt on gear changes.
+local hooksCache: { [string]: any }? = nil
+
+local function currentHooks(): { [string]: any }
+	local cached = hooksCache
+	if cached then
+		return cached
+	end
+	local save = ClientState.hero()
+	local lps: { number } = {}
+	if save and save.gear then
+		for _, item in save.gear do
+			if type(item.lp) == "number" and item.lp > 0 then
+				table.insert(lps, item.lp)
+			end
+		end
+	end
+	local effects = Legendary.effectsFor(activeHeroId(), lps, Legendaries.List :: any)
+	local hooks = Legendary.resolveHooks(effects) :: any
+	hooksCache = hooks
+	return hooks
+end
+
+-- Comet Boots (Legendary): the dodge leaves a glowing cyan lane that hurts enemies (never red).
+local function cometTrail(x: number, z: number, ex: number, ez: number, trail: { [string]: any })
+	local seconds = tonumber(trail.seconds) or 1.5
+	local width = (tonumber(trail.width) or 2) * 2
+	if not canSpend("own", 2) then
+		return
+	end
+	local fx = newEffect("own", seconds, function(e, t)
+		local pulse = 0.5 + 0.5 * math.sin(t * seconds * 12)
+		e.pieces[1].Transparency = 0.35 + 0.2 * pulse + 0.45 * t * t
+		e.pieces[2].Transparency = 0.15 + 0.85 * t * t
+	end)
+	addPieces(fx, flatPool, 2)
+	placeBar(fx.pieces[1], x, z, ex, ez, Y_OWN, width)
+	placeBar(fx.pieces[2], x, z, ex, ez, Y_OWN + 0.01, width * 0.3)
+	fx.pieces[1].Color = CYAN
+	fx.pieces[2].Color = WHITE
+	start(fx)
+end
+
 local function playDodge(x: number, z: number, dirX: number, dirZ: number)
 	lastLocalDodgeAt = os.clock()
 	local dist = Skills.Dodge.distance
 	local ex, ez = x + dirX * dist, z + dirZ * dist
+	local trail = currentHooks().dodgeTrail
+	if type(trail) == "table" then
+		cometTrail(x, z, ex, ez, trail)
+	end
 	if not canSpend("own", 3) then
 		return
 	end
@@ -787,6 +934,251 @@ local function playDodge(x: number, z: number, dirX: number, dirZ: number)
 	fx.pieces[3].CFrame = CFrame.new(x + dirX * dist * 0.5, 2.5, z + dirZ * dist * 0.5) * look.Rotation
 	fx.pieces[3].Color = CYAN
 	start(fx)
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Vela (cyan/white with pale star glints)
+
+-- Quick Shot: a small star glint at the crossbow; the bolt itself is a server projectile.
+local function playShot(x: number, z: number, dirX: number, dirZ: number)
+	local hx, hz = x + dirX * 1.4, z + dirZ * 1.4
+	ringBurst("own", hx, hz, Y_OWN, 0.2, 1.1, VELA, 0.14)
+	shardBurst("own", Vector3.new(hx, 2.4, hz), 2, 0.25, 6, CYAN, VELA, 0.18)
+end
+
+-- Arrow Rain: the ring holds for the whole duration while bolts streak down inside it; each tick
+-- flashes softly. With Stargazer Grips (followCaster) the whole thing follows the hero.
+local function playRain(skill: any, x: number, z: number)
+	local r = skill.radius or 6
+	local delay = skill.delay or 0.3
+	local duration = skill.duration or 2
+	local tick = math.max(skill.tickInterval or 0.25, 0.05)
+	local follow = skill.followCaster == true
+	local sticky = (tonumber(skill.slowOnHit) or 0) > 0
+	local streaks = if qualityTier >= 1 then RAIN_STREAKS // 2 else RAIN_STREAKS
+	local count = SMALL_RING_SEGMENTS + streaks + 1
+	if not canSpend("own", count) then
+		return
+	end
+	local life = delay + duration
+	local sx: { number }, sz: { number }, born: { number } = {}, {}, {}
+	for i = 1, streaks do
+		local a, d = rng:NextNumber(0, 2 * math.pi), r * math.sqrt(rng:NextNumber(0, 1))
+		sx[i], sz[i] = math.cos(a) * d, math.sin(a) * d
+		-- Staggered so they never land together; the first lands on the first tick.
+		born[i] = delay - RAIN_FALL_SECONDS + (i - 1) * RAIN_FALL_SECONDS / streaks
+	end
+	local lastTick = -1
+	local fx = newEffect("own", life, function(e, t)
+		local now = t * life
+		local cx, cz = x, z
+		if follow then
+			local p = heroRootPos()
+			if p then
+				cx, cz = p.X, p.Z
+			end
+		end
+		local fade = if now > life - 0.25 then (now - (life - 0.25)) / 0.25 else 0
+		placeRing(e.pieces, 1, SMALL_RING_SEGMENTS, cx, cz, Y_OWN, r, EDGE_WIDTH)
+		colorAll(e.pieces, 1, SMALL_RING_SEGMENTS, CYAN, 0.15 + 0.85 * fade)
+		local fill = e.pieces[count]
+		placeDisc(fill, cx, cz, Y_OWN - 0.01, r)
+		fill.Color = if sticky then FROST else CYAN
+		local k = if now >= delay then ((now - delay) % tick) / tick else 1
+		fill.Transparency = 0.75 + 0.2 * k + 0.05 * fade
+		if now >= delay then
+			local n = math.floor((now - delay) / tick)
+			if n ~= lastTick then
+				lastTick = n
+				sound("ArrowRainTick", Vector3.new(cx, 1, cz))
+			end
+		end
+		for i = 1, streaks do
+			local part = e.pieces[SMALL_RING_SEGMENTS + i]
+			local age = now - born[i]
+			if age >= RAIN_FALL_SECONDS then
+				-- Landed: re-roll a spot inside the circle and fall again.
+				local a, d = rng:NextNumber(0, 2 * math.pi), r * math.sqrt(rng:NextNumber(0, 1))
+				sx[i], sz[i] = math.cos(a) * d, math.sin(a) * d
+				born[i] += RAIN_FALL_SECONDS * math.floor(age / RAIN_FALL_SECONDS)
+				age = now - born[i]
+			end
+			if age < 0 or fade >= 1 then
+				part.Transparency = 1
+			else
+				local h = RAIN_FALL_HEIGHT * (1 - age / RAIN_FALL_SECONDS)
+				part.Size = Vector3.new(0.18, 2.4, 0.18)
+				part.CFrame = CFrame.new(cx + sx[i], h + 1.2, cz + sz[i])
+				part.Color = if i % 2 == 0 then WHITE else VELA
+				part.Transparency = 0.1 + 0.9 * fade
+			end
+		end
+	end)
+	addPieces(fx, flatPool, SMALL_RING_SEGMENTS + streaks)
+	addPieces(fx, discPool, 1)
+	start(fx)
+end
+
+-- Hop Back: a cyan afterimage where she stood, a streak to where she lands (away from the aim) and
+-- a fan flash toward the aim. The 5 bolts are server projectiles.
+local function playHop(skill: any, x: number, z: number, dirX: number, dirZ: number)
+	local hop = skill.hopStuds or 10
+	local lx, lz = x - dirX * hop, z - dirZ * hop
+	ringBurst("own", x + dirX * 1.5, z + dirZ * 1.5, Y_OWN, 0.3, 2.4, VELA, 0.2)
+	if not canSpend("own", 2) then
+		return
+	end
+	local fx = newEffect("own", HOP_AFTERIMAGE_LIFE, function(e, t)
+		e.pieces[1].Transparency = 0.35 + 0.65 * t
+		e.pieces[2].Transparency = 0.5 + 0.5 * t
+	end)
+	addPieces(fx, flatPool, 2)
+	local look = CFrame.lookAt(Vector3.zero, Vector3.new(dirX, 0, dirZ))
+	fx.pieces[1].Size = Vector3.new(1.8, 4.2, 0.9)
+	fx.pieces[1].CFrame = CFrame.new(x, 2.3, z) * look.Rotation
+	fx.pieces[1].Color = CYAN
+	placeBar(fx.pieces[2], x, z, lx, lz, Y_OWN, 1.2)
+	fx.pieces[2].Color = WHITE
+	start(fx)
+end
+
+-- Constellation: star marks over the nearest enemies (the same pick the server makes: closest
+-- first within castRange), thin star lines between them, then one sky beam per mark per wave.
+local markCandidates: { any } = {}
+
+local function playConstellation(skill: any, x: number, z: number)
+	local Renderer = controller("EntityRenderer")
+	if Renderer == nil or Renderer.getTargets == nil then
+		return
+	end
+	local range = skill.castRange or 30
+	local marks = math.min(math.floor(skill.marks or 6), Budgets.MaxMarksPerCast)
+	local n = Renderer.getTargets(markCandidates)
+	local picked: { { id: number, d: number } } = {}
+	for i = 1, n do
+		local c = markCandidates[i]
+		local dx, dz = c.x - x, c.z - z
+		local d = dx * dx + dz * dz
+		if d <= range * range then
+			table.insert(picked, { id = c.id, d = d })
+		end
+	end
+	table.sort(picked, function(a, b)
+		return a.d < b.d
+	end)
+	while #picked > marks do
+		table.remove(picked)
+	end
+	ringBurst("own", x, z, Y_OWN, 1, 5, VELA, 0.5)
+	local m = #picked
+	if m == 0 then
+		return
+	end
+	local beams = math.max(1, math.floor(skill.beamsPerMark or 4))
+	local interval = math.max(skill.beamInterval or 0.3, 0.05)
+	local life = beams * interval + 0.35
+	local per = 3 -- two star wedges + one beam column
+	local lines = m - 1
+	if not canSpend("own", m * per + lines) then
+		return
+	end
+	local ids: { number } = {}
+	for i, p in picked do
+		ids[i] = p.id
+	end
+	local lastWave = 0
+	local fx = newEffect("own", life, function(e, t)
+		local now = t * life
+		local wave = math.floor(now / interval)
+		local waveT = (now % interval) / interval
+		if wave ~= lastWave and wave <= beams then
+			lastWave = wave
+			sound("ConstellationBeam", heroRootPos())
+		end
+		local prevX, prevZ, prevY = 0, 0, 0
+		for i, id in ids do
+			local pos = Renderer.getPosition(id)
+			local top = if Renderer.getHeight then Renderer.getHeight(id) else nil
+			local base = (i - 1) * per
+			local starA, starB, beam = e.pieces[base + 1], e.pieces[base + 2], e.pieces[base + 3]
+			if pos == nil then
+				starA.Transparency, starB.Transparency, beam.Transparency = 1, 1, 1
+			else
+				local y = (top or pos.Y) + MARK_HEIGHT
+				local spin = now * 4 + i
+				local starT = if t > 0.9 then (t - 0.9) * 10 else 0
+				-- Two wedges back to back make a spinning diamond star (like the Legendary drop star).
+				local at = CFrame.new(pos.X, y, pos.Z) * CFrame.Angles(0, spin, 0)
+				starA.CFrame, starA.Transparency = at, starT
+				starB.CFrame, starB.Transparency = at * CFrame.Angles(0, 0, math.pi), starT
+				-- The beam drops from the sky at the start of each wave and fades over the wave.
+				local h = 40
+				beam.Size = Vector3.new(h, 0.9 - 0.5 * waveT, 0.9 - 0.5 * waveT)
+				beam.CFrame = CFrame.new(pos.X, h / 2, pos.Z) * CFrame.Angles(0, 0, math.pi / 2)
+				beam.Color = if wave % 2 == 0 then WHITE else CYAN
+				beam.Transparency = if wave < beams then 0.2 + 0.8 * waveT else 1
+				if i > 1 then
+					local line = e.pieces[m * per + i - 1]
+					local mid = Vector3.new((prevX + pos.X) / 2, (prevY + y) / 2, (prevZ + pos.Z) / 2)
+					local to = Vector3.new(pos.X, y, pos.Z)
+					local len = (to - mid).Magnitude * 2
+					line.Size = Vector3.new(MARK_LINE_WIDTH, MARK_LINE_WIDTH, math.max(len, 0.05))
+					if len > 1e-3 then
+						line.CFrame = CFrame.lookAt(mid, to)
+					end
+					line.Color = VELA
+					line.Transparency = 0.3 + 0.7 * t
+				end
+				prevX, prevZ, prevY = pos.X, pos.Z, y
+			end
+		end
+	end)
+	for _ = 1, m do
+		addPieces(fx, wedgePool, 2)
+		addPieces(fx, discPool, 1)
+	end
+	addPieces(fx, flatPool, lines)
+	for i = 1, m do
+		for k = 1, 2 do
+			local star = fx.pieces[(i - 1) * per + k]
+			star.Size = Vector3.new(0.15, 1.1, 1.1)
+			star.Color = VELA
+		end
+	end
+	start(fx)
+	shake(skill.shake or "small")
+end
+
+-- Shellheart Plate: a pale shell around the own hero while a shield is up (StateEvent Health shield).
+local shieldShell: BasePart? = nil
+
+local function setShieldShell(on: boolean)
+	local shell = shieldShell
+	if on and shell == nil then
+		local part = take(ballPool)
+		part.Color = SHELL
+		part.Material = Enum.Material.ForceField
+		part.Transparency = 0.4
+		part.Size = Vector3.new(6, 6, 6)
+		shieldShell = part
+	elseif not on and shell then
+		give(ballPool, shell)
+		shieldShell = nil
+	end
+end
+
+local function updateShieldShell()
+	local shell = shieldShell
+	if shell == nil then
+		return
+	end
+	local p = heroRootPos()
+	if p == nil then
+		shell.Transparency = 1
+		return
+	end
+	shell.CFrame = CFrame.new(p)
+	shell.Transparency = 0.4
 end
 
 ---------------------------------------------------------------------------------------------
@@ -810,10 +1202,13 @@ type Telegraph = {
 	followFor: number, -- sim seconds
 	followed: number,
 	fx: Effect,
+	localOnly: boolean, -- [v3] drawn by us (a Popcorn pop the server never showed): ends itself
 }
 
 local telegraphs: { [number]: Telegraph } = {}
 local telegraphCount = 0
+local localTelegraphEnds: { number } = {} -- local telegraphs that finished this frame
+local nextLocalTid = -1 -- local tids are negative so they never collide with the server's
 local Shape = Protocol.TelegraphShape
 local FILL_T = 1 - VFX.Telegraph.fillAlpha
 local EDGE_T = 1 - VFX.Telegraph.edgeAlpha
@@ -903,9 +1298,38 @@ local function updateTelegraph(tg: Telegraph, dt: number)
 		end
 	end
 	drawTelegraph(tg)
+	if tg.localOnly and tg.progress >= 1 then
+		table.insert(localTelegraphEnds, tg.tid) -- ended after the effects loop, never inside it
+	end
+end
+
+-- Color-blind presets: dashed telegraph edges so the danger shape does not rely on red alone (06 §8).
+local function dashEdges(pieces: { BasePart }, first: number, last: number)
+	if colorBlindPreset == "off" then
+		return
+	end
+	for i = first, last, 2 do
+		pieces[i].Transparency = 1
+	end
+end
+
+-- [v3] Defined with the Coralcrest tide below.
+local startTide: (ev: { [string]: any }) -> ()
+local endTide: (tid: number, hit: boolean) -> boolean
+
+-- [v3] Recent server circles, so a Popcorn death knows whether the server already showed its pop.
+type RecentCircle = { x: number, z: number, at: number }
+local recentCircles: { RecentCircle } = {}
+local recentHead = 0
+local RECENT_CIRCLES = 16
+for i = 1, RECENT_CIRCLES do
+	recentCircles[i] = { x = 0, z = 0, at = -math.huge }
 end
 
 local function endTelegraph(tid: number, hit: boolean)
+	if endTide(tid, hit) then
+		return
+	end
 	local tg = telegraphs[tid]
 	if tg == nil then
 		return
@@ -931,6 +1355,10 @@ end
 local function startTelegraph(ev: { [string]: any })
 	local tid = ev.tid
 	if type(tid) ~= "number" then
+		return
+	end
+	if ev.shape == TIDE_SHAPE or ev.shape == "tide" or ev.tide == true then
+		startTide(ev)
 		return
 	end
 	if telegraphs[tid] then
@@ -963,6 +1391,7 @@ local function startTelegraph(ev: { [string]: any })
 		followFor = tonumber(ev.followFor) or 0,
 		followed = 0,
 		fx = nil :: any,
+		localOnly = ev.localOnly == true,
 	}
 	-- Duration of the visual is open-ended: TelegraphEnd closes it (time scale can pause it).
 	local fx = newEffect("telegraph", math.huge, function(_e, _t, dt)
@@ -974,6 +1403,7 @@ local function startTelegraph(ev: { [string]: any })
 		addPieces(fx, flatPool, ARC_EDGE_SEGMENTS + 2)
 		colorAll(fx.pieces, 1, FAN_SLICES * 2, RED, FILL_T)
 		colorAll(fx.pieces, FAN_SLICES * 2 + 1, #fx.pieces, RED, EDGE_T)
+		dashEdges(fx.pieces, FAN_SLICES * 2 + 1, FAN_SLICES * 2 + ARC_EDGE_SEGMENTS)
 	elseif shape == Shape.Line then
 		addPieces(fx, flatPool, 5)
 		colorAll(fx.pieces, 1, 1, RED, FILL_T)
@@ -984,6 +1414,12 @@ local function startTelegraph(ev: { [string]: any })
 		addPieces(fx, flatPool, RING_SEGMENTS)
 		colorAll(fx.pieces, 1, 1, RED, FILL_T)
 		colorAll(fx.pieces, 2, #fx.pieces, RED, EDGE_T)
+		dashEdges(fx.pieces, 2, #fx.pieces)
+		if not tg.localOnly then
+			recentHead = recentHead % RECENT_CIRCLES + 1
+			local rc = recentCircles[recentHead]
+			rc.x, rc.z, rc.at = tg.x, tg.z, os.clock()
+		end
 	end
 	telegraphs[tid] = tg
 	telegraphCount += 1
@@ -1179,6 +1615,862 @@ local function updateOrbsAndBeams(now: number)
 end
 
 ---------------------------------------------------------------------------------------------
+-- [v3] Queen Clatterclaw's tide (04 §4): "When the tide rises, stand on the sandbars." AIService
+-- sends one inverted red circle per sandbar (Telegraph with tide = true: "the danger is everywhere
+-- EXCEPT this circle"). They are merged here into one overlay per boss: a red fill over the whole
+-- arena that grows to full over the wind-up, with the sandbars drawn ABOVE it as sand discs ringed
+-- in white (the shape cue: safe = round islands). On TelegraphEnd water floods in for
+-- Tide.floodSeconds and recedes. Never dropped, like every telegraph.
+
+type Tide = {
+	key: number, -- the boss entity id (one tide per boss)
+	tids: { number },
+	cx: number,
+	cz: number,
+	sizeX: number,
+	sizeZ: number,
+	bars: { { number } }, -- { x, z, r } from the events
+	duration: number,
+	progress: number,
+	phase: string, -- "warn" | "flood" | "recede"
+	phaseAt: number,
+	fx: Effect,
+}
+local tides: { [number]: Tide } = {} -- by boss entity id
+local tideByTid: { [number]: Tide } = {}
+local Tide = Coralcrest.Tide
+
+-- Mean of the Config sandbars in arena-local space: the arena centre is the events' sandbar mean
+-- minus this (mirroring only flips X, whose local mean is 0 for the launch spots).
+local SANDBAR_LOCAL_X, SANDBAR_LOCAL_Z = 0, 0
+for _, s in Coralcrest.Arena.sandbars do
+	SANDBAR_LOCAL_X += s[1] / #Coralcrest.Arena.sandbars
+	SANDBAR_LOCAL_Z += s[2] / #Coralcrest.Arena.sandbars
+end
+
+local function recentreTide(tg: Tide)
+	local sx, sz = 0, 0
+	for _, bar in tg.bars do
+		sx += bar[1]
+		sz += bar[2]
+	end
+	local n = #tg.bars
+	if #tg.bars == #Coralcrest.Arena.sandbars then
+		tg.cx, tg.cz = sx / n - SANDBAR_LOCAL_X, sz / n - SANDBAR_LOCAL_Z
+	else
+		tg.cx, tg.cz = sx / n, sz / n -- a custom arena: centre on what we were given
+	end
+end
+
+local function freeTide(tg: Tide)
+	if tides[tg.key] == tg then
+		tides[tg.key] = nil
+	end
+	for _, tid in tg.tids do
+		if tideByTid[tid] == tg then
+			tideByTid[tid] = nil
+		end
+	end
+	local idx = table.find(effects, tg.fx)
+	if idx then
+		table.remove(effects, idx)
+	end
+	freeEffect(tg.fx)
+end
+
+local function drawTide(tg: Tide, now: number)
+	local pieces = tg.fx.pieces
+	local fill = pieces[1]
+	local p = math.clamp(tg.progress, 0, 1)
+	local fillT, color, scale = FILL_T, RED, p
+	if tg.phase == "flood" then
+		fillT, color, scale = 0.35, WATER, 1
+	elseif tg.phase == "recede" then
+		local k = math.clamp((now - tg.phaseAt) / math.max(Tide.recedeSeconds, 0.05), 0, 1)
+		fillT, color, scale = 0.35 + 0.65 * k, WATER, 1 - 0.3 * k
+	end
+	fill.Size = Vector3.new(math.max(tg.sizeX * scale, 0.05), PIECE_THICKNESS, math.max(tg.sizeZ * scale, 0.05))
+	fill.CFrame = CFrame.new(tg.cx, Y_TELE_FILL, tg.cz)
+	fill.Color = color
+	fill.Transparency = fillT
+	-- Square edge (4 bars), red while warning.
+	local hx, hz = tg.sizeX / 2, tg.sizeZ / 2
+	local edgeT = if tg.phase == "warn" then EDGE_T else 1
+	placeBar(pieces[2], tg.cx - hx, tg.cz - hz, tg.cx + hx, tg.cz - hz, Y_TELE_EDGE, EDGE_WIDTH)
+	placeBar(pieces[3], tg.cx + hx, tg.cz - hz, tg.cx + hx, tg.cz + hz, Y_TELE_EDGE, EDGE_WIDTH)
+	placeBar(pieces[4], tg.cx + hx, tg.cz + hz, tg.cx - hx, tg.cz + hz, Y_TELE_EDGE, EDGE_WIDTH)
+	placeBar(pieces[5], tg.cx - hx, tg.cz + hz, tg.cx - hx, tg.cz - hz, Y_TELE_EDGE, EDGE_WIDTH)
+	for i = 2, 5 do
+		pieces[i].Color = RED
+		pieces[i].Transparency = edgeT
+	end
+	-- Sandbars: a white rim disc with the sand disc on top (the safe islands), above the fill.
+	local pulse = 0.5 + 0.5 * math.sin(now * 6)
+	for i, bar in tg.bars do
+		local rim: BasePart?, sand: BasePart? = pieces[5 + i * 2 - 1], pieces[5 + i * 2]
+		if not rim or not sand then
+			break
+		end
+		placeDisc(rim, bar[1], bar[2], Y_TELE_EDGE + TIDE_SANDBAR_LIFT, bar[3] + TIDE_SANDBAR_RIM)
+		rim.Color = WHITE
+		rim.Transparency = if tg.phase == "warn" then 0.1 * pulse else 0.3
+		placeDisc(sand, bar[1], bar[2], Y_TELE_EDGE + TIDE_SANDBAR_LIFT * 2, bar[3])
+		sand.Color = SHELL
+		sand.Transparency = 0.15
+	end
+end
+
+local function newTide(key: number, duration: number): Tide
+	local tg: Tide = {
+		key = key,
+		tids = {},
+		cx = 0,
+		cz = 0,
+		sizeX = Coralcrest.Arena.size[1],
+		sizeZ = Coralcrest.Arena.size[2],
+		bars = {},
+		duration = duration,
+		progress = 0,
+		phase = "warn",
+		phaseAt = os.clock(),
+		fx = nil :: any,
+	}
+	local fx = newEffect("telegraph", math.huge, function(_e, _t, dt)
+		local now = os.clock()
+		if tg.phase == "warn" and tg.progress >= 1 and now - tg.phaseAt > tg.duration + 1 then
+			-- The server's TelegraphEnd went missing: flood anyway so the warning never sticks.
+			tg.phase, tg.phaseAt = "flood", now
+		elseif tg.phase == "warn" then
+			tg.progress += dt * timeScale / tg.duration
+		elseif tg.phase == "flood" and now - tg.phaseAt >= Tide.floodSeconds then
+			tg.phase, tg.phaseAt = "recede", now
+		elseif tg.phase == "recede" and now - tg.phaseAt >= Tide.recedeSeconds then
+			table.insert(localTelegraphEnds, tg.tids[1]) -- removed after the effects loop
+			return
+		end
+		drawTide(tg, now)
+	end)
+	tg.fx = fx
+	addPieces(fx, flatPool, 5)
+	setTransparency(fx.pieces, 1)
+	return tg
+end
+
+-- One event per sandbar: the first opens the overlay, the others add their island to it.
+startTide = function(ev: { [string]: any })
+	local tid = ev.tid :: number
+	local key = tonumber(ev.entityId) or 0
+	local x, z = tonumber(ev.x), tonumber(ev.z)
+	local r = tonumber(ev.radius)
+	local tg: Tide? = tides[key]
+	if tg and tg.phase ~= "warn" then
+		freeTide(tg) -- a new tide while the last one still recedes: start fresh
+		tg = nil
+	end
+	local fresh = tg == nil
+	if tg == nil then
+		local created = newTide(key, math.max(tonumber(ev.duration) or Tide.warnSeconds, 0.05))
+		tides[key] = created
+		tg = created
+	end
+	assert(tg ~= nil, "unreachable")
+	table.insert(tg.tids, tid)
+	tideByTid[tid] = tg
+	if x and z and r then
+		table.insert(tg.bars, { x, z, r })
+		addPieces(tg.fx, discPool, 2)
+		recentreTide(tg)
+	end
+	if fresh then
+		start(tg.fx)
+	end
+end
+
+-- TelegraphEnd of a tide (the first of its sandbar circles): the water rolls in. The damage ticks
+-- are the server's; the other sandbar circles' ends are absorbed here.
+endTide = function(tid: number, _hit: boolean): boolean
+	local tg = tideByTid[tid]
+	if tg == nil then
+		return false
+	end
+	if tg.phase == "warn" then
+		tg.phase, tg.phaseAt = "flood", os.clock()
+		sound("TideSplash", Vector3.new(tg.cx, 1, tg.cz))
+		shake("small")
+	elseif tg.phase == "recede" and os.clock() - tg.phaseAt >= Tide.recedeSeconds then
+		freeTide(tg) -- the effect finished its recede: clean up for real
+	end
+	return true
+end
+
+local function clearTides()
+	for _, tg in tides do
+		freeTide(tg)
+	end
+	table.clear(tideByTid)
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Tide pools: a Frost Blue outline + a soft ripple on every TidePool near the hero (the Slow
+-- color plus a ring shape, 06 §2.3), and a splash when the hero steps in.
+
+type PoolView = { part: BasePart, pieces: { BasePart }, pools: { Pool.Pool<BasePart> }, phase: number }
+local tidePools: { [BasePart]: boolean } = {}
+local poolViews: { [BasePart]: PoolView } = {}
+local poolViewCount = 0
+local poolCheckAccumulator = 0
+local inPool = false
+
+local function poolRadius(part: BasePart): number
+	return tonumber(part:GetAttribute(Protocol.Attr.PoolRadius)) or math.max(part.Size.X, part.Size.Z) / 2
+end
+
+local function releasePoolView(part: BasePart)
+	local view = poolViews[part]
+	if view == nil then
+		return
+	end
+	poolViews[part] = nil
+	poolViewCount -= 1
+	for i, piece in view.pieces do
+		give(view.pools[i], piece)
+	end
+end
+
+local function claimPoolView(part: BasePart)
+	if poolViews[part] or poolViewCount >= POOL_MAX_DRAWN then
+		return
+	end
+	local segments = if qualityTier >= 1 then POOL_RING_SEGMENTS // 2 else POOL_RING_SEGMENTS
+	local view: PoolView = { part = part, pieces = {}, pools = {}, phase = rng:NextNumber(0, 1) }
+	for _ = 1, segments do
+		table.insert(view.pieces, take(flatPool))
+		table.insert(view.pools, flatPool)
+	end
+	if qualityTier < 2 then
+		table.insert(view.pieces, take(discPool)) -- the ripple
+		table.insert(view.pools, discPool)
+	end
+	poolViews[part] = view
+	poolViewCount += 1
+end
+
+-- 4 Hz: which pools are close enough to decorate, and is the hero standing in one?
+local function refreshPools(root: BasePart?)
+	local p = if root then root.Position else nil
+	for part in poolViews do
+		if part.Parent == nil or p == nil or (part.Position - p).Magnitude > POOL_DRAW_RANGE then
+			releasePoolView(part)
+		end
+	end
+	local nowIn = false
+	if p then
+		for part in tidePools do
+			local d = Vector3.new(part.Position.X - p.X, 0, part.Position.Z - p.Z).Magnitude
+			if d <= POOL_DRAW_RANGE then
+				claimPoolView(part)
+			end
+			if d <= poolRadius(part) then
+				nowIn = true
+			end
+		end
+	end
+	if nowIn and not inPool and p then
+		sound("PoolSplash", p)
+		ringBurst("ui", p.X, p.Z, Y_OWN, 0.5, 2.5, FROST, 0.35)
+	end
+	inPool = nowIn
+end
+
+local function updatePools(now: number, dt: number)
+	poolCheckAccumulator += dt
+	if poolCheckAccumulator >= 0.25 then
+		poolCheckAccumulator = 0
+		refreshPools(heroRoot())
+	end
+	for part, view in poolViews do
+		local pos = part.Position
+		local r = poolRadius(part)
+		-- Pools sit a little under the floor top (04 §3.1): draw on whichever is higher.
+		local y = math.max(pos.Y + part.Size.Y / 2, 0) + Y_OWN
+		local hasRipple = view.pools[#view.pieces] == discPool
+		local segments = if hasRipple then #view.pieces - 1 else #view.pieces
+		placeRing(view.pieces, 1, segments, pos.X, pos.Z, y, r, EDGE_WIDTH)
+		colorAll(view.pieces, 1, segments, FROST, 0.25)
+		if hasRipple then
+			local k = ((now / POOL_RIPPLE_SECONDS) + view.phase) % 1
+			local ripple = view.pieces[#view.pieces]
+			placeDisc(ripple, pos.X, pos.Z, y - 0.01, math.max(r * k, 0.05))
+			ripple.Color = FROST
+			ripple.Transparency = 0.6 + 0.4 * k
+		end
+	end
+end
+
+local function clearPools()
+	for part in poolViews do
+		releasePoolView(part)
+	end
+	inPool = false
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Prism Climb Twists: Popcorn pops and Zoomies speed lines.
+
+local function currentTwist(): any
+	local ev = ClientState.twist()
+	local id = if ev then ev.twistId else nil
+	return if type(id) == "string" then (Climb.Twists :: any)[id] else nil
+end
+
+type PendingPop = { x: number, z: number, at: number }
+local pendingPops: { PendingPop } = {}
+
+-- A Popcorn death: wait a moment for the server's red circle; if none came, draw the same one.
+local function onPopcornDeath(x: number, z: number)
+	if not Twists.popsOnDeath(currentTwist()) then
+		return
+	end
+	table.insert(pendingPops, { x = x, z = z, at = os.clock() })
+end
+
+local function updatePops(now: number)
+	local i = 1
+	while i <= #pendingPops do
+		local pop = pendingPops[i]
+		if now - pop.at < POP_GRACE then
+			i += 1
+			continue
+		end
+		table.remove(pendingPops, i)
+		local shown = false
+		for _, rc in recentCircles do
+			if
+				math.abs(rc.at - pop.at) <= POP_GRACE * 2
+				and (rc.x - pop.x) ^ 2 + (rc.z - pop.z) ^ 2 <= POP_MATCH_STUDS ^ 2
+			then
+				shown = true
+				break
+			end
+		end
+		if not shown then
+			local tid = nextLocalTid
+			nextLocalTid -= 1
+			startTelegraph({
+				tid = tid,
+				shape = Shape.Circle,
+				x = pop.x,
+				z = pop.z,
+				radius = Climb.Popcorn.radius,
+				duration = math.max(Climb.Popcorn.telegraph - POP_GRACE, 0.1),
+				localOnly = true,
+			})
+		end
+	end
+end
+
+type SpeedLine = { part: BasePart?, born: number }
+local speedLines: { SpeedLine } = {}
+for i = 1, SPEED_LINES do
+	speedLines[i] = { part = nil, born = -math.huge }
+end
+local speedHead = 0
+local speedAccumulator = 0
+
+local function emitSpeedLine(root: BasePart, mine: boolean)
+	local v = root.AssemblyLinearVelocity
+	local speed = Vector3.new(v.X, 0, v.Z).Magnitude
+	if speed < SPEED_LINE_MIN_SPEED then
+		return
+	end
+	speedHead = speedHead % SPEED_LINES + 1
+	local line = speedLines[speedHead]
+	local part = line.part
+	if part == nil then
+		part = take(flatPool)
+		line.part = part
+	end
+	assert(part ~= nil, "unreachable")
+	local p = root.Position
+	local dx, dz = -v.X / speed, -v.Z / speed
+	local side = rng:NextNumber(-1.2, 1.2)
+	local sx, sz = p.X + dz * side + dx * 1.2, p.Z - dx * side + dz * 1.2
+	placeBar(part, sx, sz, sx + dx * 3, sz + dz * 3, p.Y + rng:NextNumber(-1.5, 1.5), 0.14)
+	part.Color = WHITE
+	part.Transparency = if mine then 0.2 else 1 - (1 - 0.2) * VFX.AllyOpacity * allyVfx
+	line.born = os.clock()
+end
+
+local function releaseSpeedLines()
+	for _, line in speedLines do
+		local part = line.part
+		if part then
+			give(flatPool, part)
+			line.part = nil
+		end
+	end
+end
+
+local function updateSpeedLines(now: number, dt: number)
+	local twist = currentTwist()
+	local active = qualityTier < 2 and Twists.speedMult(twist) > 1 and ClientState.zone() ~= nil
+	if not active then
+		if speedLines[1].part ~= nil or speedLines[SPEED_LINES].part ~= nil then
+			releaseSpeedLines()
+		end
+		return
+	end
+	for _, line in speedLines do
+		local part = line.part
+		if part then
+			local t = (now - line.born) / SPEED_LINE_LIFE
+			part.Transparency = if t >= 1 then 1 else math.max(part.Transparency, 0.2 + 0.8 * t)
+		end
+	end
+	speedAccumulator += dt
+	if speedAccumulator < SPEED_LINE_INTERVAL then
+		return
+	end
+	speedAccumulator = 0
+	local own = heroRoot()
+	if own then
+		emitSpeedLine(own, true)
+	end
+	if allyVfx <= 0 then
+		return
+	end
+	for _, player in playerList do
+		if player ~= localPlayer then
+			local character = player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if
+				root
+				and root:IsA("BasePart")
+				and own
+				and (root.Position - own.Position).Magnitude <= SPEED_LINE_RANGE
+			then
+				emitSpeedLine(root, false)
+			end
+		end
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Loot Sweep (GDD 3.1): swept items fly from where they lay into the hero.
+
+type LootSpot = { x: number, z: number, rarity: number, goneAt: number }
+local lootSpots: { [number]: LootSpot } = {}
+local lootPurgeAccumulator = 0
+
+local function onLootDropped(ev: { [string]: any })
+	local id, x, z = tonumber(ev.itemId), tonumber(ev.x), tonumber(ev.z)
+	if id == nil or x == nil or z == nil then
+		return
+	end
+	local item = ev.item
+	local rarity = if type(item) == "table" then tonumber(item.r) or 1 else 1
+	lootSpots[id] = { x = x, z = z, rarity = rarity, goneAt = 0 }
+end
+
+local function onLootGone(ev: { [string]: any })
+	local spot = lootSpots[tonumber(ev.itemId) or 0]
+	if spot and spot.goneAt == 0 then
+		spot.goneAt = os.clock() -- kept a moment: the LootSweep event may come right after
+	end
+end
+
+local function purgeLootSpots(now: number, dt: number)
+	lootPurgeAccumulator += dt
+	if lootPurgeAccumulator < 1 then
+		return
+	end
+	lootPurgeAccumulator = 0
+	for id, spot in lootSpots do
+		if spot.goneAt > 0 and now - spot.goneAt > LOOT_MEMORY_SECONDS then
+			lootSpots[id] = nil
+		end
+	end
+end
+
+local function flyToHero(x: number, z: number, color: Color3, delay: number)
+	if not canSpend("loot", 1) then
+		return
+	end
+	local fly = math.max(Loot.Sweep.flySeconds, 0.1)
+	local life = delay + fly
+	local from = Vector3.new(x, 1, z)
+	local fx = newEffect("loot", life, function(e, t)
+		local part = e.pieces[1]
+		local now = t * life
+		if now < delay then
+			part.CFrame = CFrame.new(from)
+			part.Transparency = 0.2
+			return
+		end
+		local k = (now - delay) / fly
+		local target = heroRootPos() or from
+		local pos = from:Lerp(target, k * k) + Vector3.new(0, math.sin(k * math.pi) * 4, 0)
+		local size = 0.9 * (1 - 0.6 * k)
+		part.Size = Vector3.new(size, size, size)
+		part.CFrame = CFrame.new(pos)
+		part.Transparency = 0.1 + 0.6 * k * k
+	end)
+	addPieces(fx, ballPool, 1)
+	fx.pieces[1].Color = color
+	fx.onDone = function()
+		local p = heroRootPos()
+		if p then
+			ringBurst("loot", p.X, p.Z, p.Y - 2.6, 0.4, 2, color, 0.25)
+		end
+	end
+	start(fx)
+end
+
+local function onLootSweep(ev: { [string]: any })
+	local ids = ev.itemIds
+	if type(ids) ~= "table" then
+		return
+	end
+	local flown = 0
+	for _, id in ids do
+		if type(id) ~= "number" then
+			continue
+		end
+		local spot = lootSpots[id]
+		VFXController.clearLootBeam(id)
+		if spot and flown < SWEEP_MAX_FLY then
+			flown += 1
+			flyToHero(spot.x, spot.z, rarityColor(spot.rarity), (flown - 1) * SWEEP_STAGGER)
+		end
+		lootSpots[id] = nil
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Lumi's Lantern: a warm ring and a small floating lantern under every hero with the Lantern
+-- player attribute (party portraits show the icon; this is what you see in the world).
+
+type LanternView = { ring: { BasePart }, lamp: BasePart }
+local lanternViews: { [Player]: LanternView } = {}
+
+local function releaseLantern(player: Player)
+	local view = lanternViews[player]
+	if view == nil then
+		return
+	end
+	lanternViews[player] = nil
+	for _, part in view.ring do
+		give(flatPool, part)
+	end
+	give(ballPool, view.lamp)
+end
+
+local function updateLanterns(now: number)
+	for _, player in playerList do
+		local on = player:GetAttribute(Protocol.PlayerAttr.Lantern) == true
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local view = lanternViews[player]
+		if on and root and root:IsA("BasePart") then
+			if view == nil then
+				local ring: { BasePart } = {}
+				for i = 1, SMALL_RING_SEGMENTS do
+					ring[i] = take(flatPool)
+				end
+				local lamp = take(ballPool)
+				lamp.Size = Vector3.new(0.7, 0.7, 0.7)
+				view = { ring = ring, lamp = lamp }
+				lanternViews[player] = view
+			end
+			assert(view ~= nil, "unreachable")
+			local p = root.Position
+			local floorY = p.Y - 2.9
+			local breathe = 0.5 + 0.5 * math.sin(now * 2.4)
+			placeRing(
+				view.ring,
+				1,
+				SMALL_RING_SEGMENTS,
+				p.X,
+				p.Z,
+				floorY,
+				LANTERN_RING_RADIUS + 0.2 * breathe,
+				EDGE_WIDTH
+			)
+			colorAll(view.ring, 1, SMALL_RING_SEGMENTS, LANTERN_GOLD, 0.25 + 0.25 * breathe)
+			local a = now * 1.5
+			view.lamp.CFrame =
+				CFrame.new(p.X + math.cos(a) * 1.6, p.Y + 2 + math.sin(now * 3) * 0.25, p.Z + math.sin(a) * 1.6)
+			view.lamp.Color = LANTERN_GOLD
+			view.lamp.Transparency = 0.05
+		elseif view then
+			releaseLantern(player)
+		end
+	end
+	for player in lanternViews do
+		if player.Parent == nil then
+			releaseLantern(player)
+		end
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] Screen flashes. With Reduce Flashes (05 §7) they become a soft glow on the screen edges.
+
+local glowGui: ScreenGui? = nil
+local glowEdges: { Frame } = {}
+local glowToken = 0
+
+local function ensureGlowGui(): ScreenGui?
+	if glowGui and glowGui.Parent then
+		return glowGui
+	end
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui == nil then
+		return nil
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "EdgeGlow"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 49
+	gui.Enabled = false
+	table.clear(glowEdges)
+	local function edge(anchor: Vector2, pos: UDim2, size: UDim2, rotation: number)
+		local f = Instance.new("Frame")
+		f.AnchorPoint = anchor
+		f.Position = pos
+		f.Size = size
+		f.BorderSizePixel = 0
+		f.BackgroundTransparency = 1
+		local grad = Instance.new("UIGradient")
+		grad.Rotation = rotation
+		grad.Transparency = NumberSequence.new(0, 1)
+		grad.Parent = f
+		f.Parent = gui
+		table.insert(glowEdges, f)
+	end
+	edge(Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.14), 90)
+	edge(Vector2.new(0, 1), UDim2.fromScale(0, 1), UDim2.fromScale(1, 0.14), -90)
+	edge(Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(0.08, 1), 0)
+	edge(Vector2.new(1, 0), UDim2.fromScale(1, 0), UDim2.fromScale(0.08, 1), 180)
+	gui.Parent = playerGui
+	trove:Add(gui)
+	glowGui = gui
+	return gui
+end
+
+local function edgeGlow(color: Color3, seconds: number)
+	local gui = ensureGlowGui()
+	if gui == nil then
+		return
+	end
+	glowToken += 1
+	local token = glowToken
+	gui.Enabled = true
+	for _, edge in glowEdges do
+		edge.BackgroundColor3 = color
+		edge.BackgroundTransparency = 0.35
+		TweenService:Create(edge, TweenInfo.new(seconds, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 }):Play()
+	end
+	task.delay(seconds, function()
+		if token == glowToken then
+			gui.Enabled = false
+		end
+	end)
+end
+
+-- A full-screen-ish flash on the ground (perfect dodge): an edge glow instead when reduceFlashes.
+local function heroFlash(color: Color3, seconds: number)
+	if reduceFlashes then
+		edgeGlow(color, EDGE_GLOW_SECONDS)
+		return
+	end
+	local p = heroRootPos()
+	if p then
+		discFlash("ui", p.X, p.Z, p.Y - 2.6, 1, 4, color, 0.3, seconds)
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- [v3] The wordless ending (04 §5, Coralcrest.Ending): beats come as EndingScene events. The scene
+-- hangs in the sky ahead of the camera (CameraController tilts up to it).
+
+local syncLightingAttribute: () -> () -- defined with the lighting presets below
+
+type Ending = {
+	fx: Effect,
+	beat: number,
+	beatAt: { number },
+	cx: number,
+	cy: number,
+	cz: number,
+	rx: number,
+	rz: number,
+	doneAt: number,
+}
+local ending: Ending? = nil
+
+-- Zig-zag of the crack in its own plane: { right, up } offsets, top to bottom.
+local CRACK_POINTS = {
+	{ -2, 22 },
+	{ 3, 15 },
+	{ -3, 8 },
+	{ 4, 1 },
+	{ -2, -6 },
+	{ 3, -12 },
+	{ -1, -18 },
+	{ 2, -24 },
+	{ 0, -30 },
+}
+
+local function endingPoint(e: Ending, right: number, up: number): Vector3
+	return Vector3.new(e.cx + e.rx * right, e.cy + up, e.cz + e.rz * right)
+end
+
+local function drawEnding(e: Ending, now: number)
+	local pieces = e.fx.pieces
+	local crackAt = e.beatAt[Protocol.EndingBeat.SkyCrack]
+	local openAt = e.beatAt[Protocol.EndingBeat.CrackOpens]
+	local fade = if e.doneAt > 0 then math.clamp((now - e.doneAt) / ENDING_FADE, 0, 1) else 0
+	-- 1: the Prism's glow, a pale column far behind the crack.
+	local glowAt = e.beatAt[Protocol.EndingBeat.PrismGlow]
+	local column = pieces[1]
+	if glowAt > 0 then
+		local k = math.clamp((now - glowAt) / 1.5, 0, 1)
+		local h = 260
+		local w = 10 * (0.9 + 0.1 * math.sin(now * 2))
+		column.Size = Vector3.new(h, w, w)
+		column.CFrame = CFrame.new(e.cx - e.rx * 30, h / 2, e.cz - e.rz * 30) * CFrame.Angles(0, 0, math.pi / 2)
+		column.Color = PRISM
+		column.Transparency = 1 - 0.6 * k + 0.6 * fade
+	end
+	-- 2-3: the crack draws top to bottom, dark; then it glows violet and widens.
+	for i = 1, ENDING_CRACK_BARS do
+		local bar = pieces[1 + i]
+		local grow = if crackAt > 0 then math.clamp((now - crackAt) * ENDING_CRACK_BARS / 1.5 - (i - 1), 0, 1) else 0
+		if grow <= 0 then
+			bar.Transparency = 1
+			continue
+		end
+		local a, b = CRACK_POINTS[i], CRACK_POINTS[i + 1]
+		local pa = endingPoint(e, a[1], a[2])
+		local pb = pa:Lerp(endingPoint(e, b[1], b[2]), grow)
+		local open = if openAt > 0 then math.clamp((now - openAt) / 1.2, 0, 1) else 0
+		local width = 0.8 + 2.2 * open
+		local len = (pb - pa).Magnitude
+		bar.Size = Vector3.new(width, width, math.max(len, 0.05))
+		if len > 1e-3 then
+			bar.CFrame = CFrame.lookAt((pa + pb) / 2, pb)
+		end
+		bar.Material = if open > 0 then Enum.Material.Neon else Enum.Material.SmoothPlastic
+		bar.Color = INK:Lerp(VIOLET, open)
+		bar.Transparency = fade
+	end
+	-- 3: violet light pours down from the crack in three shafts.
+	for i = 1, 3 do
+		local shaft = pieces[1 + ENDING_CRACK_BARS + i]
+		local k = if openAt > 0 then math.clamp((now - openAt - i * 0.3) / 1.2, 0, 1) else 0
+		if k <= 0 then
+			shaft.Transparency = 1
+			continue
+		end
+		local top = endingPoint(e, (i - 2) * 4, 0)
+		local h = top.Y * k
+		shaft.Size = Vector3.new(h, 3, 3)
+		shaft.CFrame = CFrame.new(top.X, top.Y - h / 2, top.Z) * CFrame.Angles(0, 0, math.pi / 2)
+		shaft.Color = VIOLET
+		shaft.Transparency = 0.45 + 0.1 * math.sin(now * 5 + i) + 0.5 * fade
+	end
+end
+
+local function startEnding(): Ending?
+	local p = heroRootPos()
+	if p == nil then
+		return nil
+	end
+	-- The camera looks along -OFFSET (yaw 45°): the crack sits straight ahead of it, high up.
+	local yaw = math.rad(CameraConfig.YawDeg)
+	local fx, fz = -math.sin(yaw), -math.cos(yaw)
+	local e: Ending = {
+		fx = nil :: any,
+		beat = 0,
+		beatAt = { 0, 0, 0, 0, 0 },
+		cx = p.X + fx * ENDING_SKY_DISTANCE,
+		cy = ENDING_SKY_HEIGHT,
+		cz = p.Z + fz * ENDING_SKY_DISTANCE,
+		rx = -fz, -- right-hand side of the view, along the ground
+		rz = fx,
+		doneAt = 0,
+	}
+	local total = (Coralcrest.Ending.seconds or 15) + ENDING_FADE + 5 -- a safety end if Done never comes
+	local fxEffect = newEffect("ui", total, function(_fx, _t)
+		local cur = ending
+		if cur then
+			drawEnding(cur, os.clock())
+		end
+	end)
+	addPieces(fxEffect, discPool, 1)
+	addPieces(fxEffect, flatPool, ENDING_CRACK_BARS)
+	addPieces(fxEffect, discPool, 3)
+	setTransparency(fxEffect.pieces, 1)
+	e.fx = fxEffect
+	fxEffect.onDone = function()
+		if ending == e then
+			ending = nil
+			syncLightingAttribute()
+		end
+	end
+	ending = e
+	start(fxEffect)
+	return e
+end
+
+local function tintLighting(color: Color3, seconds: number)
+	local cc = Lighting:FindFirstChildOfClass("ColorCorrectionEffect")
+	if cc then
+		TweenService:Create(cc, TweenInfo.new(seconds, Enum.EasingStyle.Sine), { TintColor = color }):Play()
+	end
+end
+
+local function onEndingScene(ev: { [string]: any })
+	local beat = tonumber(ev.beat)
+	if beat == nil then
+		return
+	end
+	local e = ending or startEnding()
+	if e == nil then
+		return
+	end
+	local now = os.clock()
+	e.beat = beat
+	if beat <= #e.beatAt and e.beatAt[beat] == 0 then
+		e.beatAt[beat] = now
+	end
+	local B = Protocol.EndingBeat
+	if beat == B.PrismGlow then
+		tintLighting(PRISM, 1.5)
+	elseif beat == B.SkyCrack then
+		shake("small")
+	elseif beat == B.CrackOpens then
+		tintLighting(VIOLET:Lerp(WHITE, 0.6), 1.2)
+		if reduceFlashes then
+			edgeGlow(VIOLET, 0.8)
+		end
+		shake("medium")
+	elseif beat == B.MapCrack then
+		local p = heroRootPos()
+		if p then
+			ringBurst("ui", p.X, p.Z, p.Y - 2.6, 1, 10, VIOLET, 0.8)
+		end
+	elseif beat == B.Done then
+		e.doneAt = now
+		-- Fade out, then end the effect and give the area its own lighting back.
+		local fxEffect = e.fx
+		fxEffect.life = math.min(fxEffect.life, now - fxEffect.born + ENDING_FADE)
+	end
+end
+
+---------------------------------------------------------------------------------------------
 -- Main loop
 
 -- [v2] Defined further down with the features they animate.
@@ -1210,6 +2502,19 @@ local function onHeartbeat(dt: number)
 	updateReviveRings(now)
 	updateLinkBeams(now)
 	updateTrail(now)
+	-- [v3]
+	if #localTelegraphEnds > 0 then
+		for _, tid in localTelegraphEnds do
+			endTelegraph(tid, false)
+		end
+		table.clear(localTelegraphEnds)
+	end
+	updatePools(now, dt)
+	updatePops(now)
+	updateSpeedLines(now, dt)
+	updateLanterns(now)
+	updateShieldShell()
+	purgeLootSpots(now, dt)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1269,7 +2574,9 @@ function VFXController.playSkill(slotKey: string, x: number, z: number, dirX: nu
 		playArc(skill, x, z, dirX, dirZ)
 	elseif skill.shape == "circle" then
 		local impacts = math.max(1, math.floor(tonumber(skill.count) or 1))
-		if impacts > 1 and skill.pattern == "line" then
+		if skill.duration and skill.tickInterval then
+			playRain(skill, x, z) -- Arrow Rain: a lasting area with ticks
+		elseif impacts > 1 and skill.pattern == "line" then
 			-- Triple Drop: the same spacing CombatService uses, centred on the aim point.
 			local spacing = (skill.radius or 5) * LINE_IMPACT_SPACING
 			for i = 1, impacts do
@@ -1280,7 +2587,15 @@ function VFXController.playSkill(slotKey: string, x: number, z: number, dirX: nu
 			playCircle(skill, x, z)
 		end
 	elseif skill.shape == "projectile" then
-		playToss(x, z, dirX, dirZ)
+		if skill.hopStuds then
+			playHop(skill, x, z, dirX, dirZ) -- Hop Back
+		elseif activeHeroId() == "vela" then
+			playShot(x, z, dirX, dirZ) -- Quick Shot
+		else
+			playToss(x, z, dirX, dirZ) -- Bolt Wrench
+		end
+	elseif skill.shape == "mark" then
+		playConstellation(skill, x, z)
 	elseif skill.shape == "summon" then
 		playSummonDrop(skill, x, z)
 	elseif skill.shape == "buff" then
@@ -1342,7 +2657,9 @@ function VFXController.deathBurst(position: Vector3, scale: number, body: Color3
 	local s = math.max(scale, 0.5)
 	local min, max = VFX.DeathBurst.shardsMin, VFX.DeathBurst.shardsMax
 	local count = math.clamp(min + (max - min) * (s - 1) / 4, min, max)
-	if batterySaver then
+	if qualityTier >= 2 then
+		count = 0 -- Minimal tier: the ring alone says "gone"
+	elseif batterySaver then
 		count *= VFX.BatterySaver.particleMult
 	end
 	shardBurst("death", position, count, 0.5 + 0.25 * s, 6 + s, MAGENTA, body or ENEMY_BODY, VFX.DeathBurst.seconds)
@@ -1361,8 +2678,7 @@ function VFXController.lootBeam(itemId: number, position: Vector3, rarity: numbe
 	end
 	local beam: Beam = { pieces = {}, pools = {}, rarity = rarity, x = position.X, z = position.Z, born = os.clock() }
 	local legendary = rarity >= Protocol.Rarity.Legendary
-	local hex = if legendary then Palette.LegendarySkyBeam else Palette.Rarity[rarity]
-	local color = Color.fromHex(hex or Palette.Rarity[1])
+	local color = if legendary then SKY else rarityColor(rarity)
 	local core = take(discPool)
 	core.Size =
 		Vector3.new(height, BEAM_WIDTH * (if legendary then 2 else 1), BEAM_WIDTH * (if legendary then 2 else 1))
@@ -1374,7 +2690,7 @@ function VFXController.lootBeam(itemId: number, position: Vector3, rarity: numbe
 	for _ = 1, sparkles do
 		local spark = take(ballPool)
 		spark.Size = Vector3.new(0.35, 0.35, 0.35)
-		spark.Color = Color.fromHex(Palette.Rarity[rarity] or Palette.Gold)
+		spark.Color = rarityColor(rarity)
 		spark.Transparency = 0
 		table.insert(beam.pieces, spark)
 		table.insert(beam.pools, ballPool)
@@ -1450,6 +2766,7 @@ end
 
 function VFXController.setBatterySaver(on: boolean)
 	batterySaver = on
+	qualityTier = if on then math.max(qualityTier, 1) else 0
 	applyLightingSaver(on)
 	while #activeNumbers > numberCap() do
 		releaseNumberAt(1)
@@ -1460,15 +2777,46 @@ function VFXController.isBatterySaver(): boolean
 	return batterySaver
 end
 
+-- Extension (contract gap): 0 = full, 1 = Battery Saver, 2 = Minimal (auto). HeroAnimator trims
+-- cosmetics with it.
+function VFXController.getQualityTier(): number
+	return qualityTier
+end
+
 ---------------------------------------------------------------------------------------------
 -- [v2] Projectile hits (EntityRenderer flies the bolts; this is the spark where one lands)
 
-function VFXController.projectileHit(position: Vector3, enemy: boolean)
-	if enemy then
+-- [v3] kind (optional, Protocol.ProjectileKind) picks the look: bubbles pop, Vela's bolts glint.
+function VFXController.projectileHit(position: Vector3, enemy: boolean, kind: number?)
+	local PK = Protocol.ProjectileKind
+	if kind == PK.Bubble then
+		ringBurst("telegraph", position.X, position.Z, Y_TELE_FILL, 0.4, 2.4, RED, 0.2)
+	elseif enemy then
 		discFlash("telegraph", position.X, position.Z, Y_TELE_FILL, 0.5, 2, EMBER, 0.3, 0.15)
+	elseif kind == PK.StarBolt or kind == PK.BigStarBolt or kind == PK.HopBolt then
+		shardBurst("own", position, if kind == PK.BigStarBolt then 6 else 3, 0.3, 6, CYAN, VELA, 0.2)
 	else
 		shardBurst("own", position, 3, 0.3, 6, CYAN, WHITE, 0.2)
 	end
+end
+
+-- Extension (contract gap): EntityRenderer reports where every projectile stopped. Star Burst
+-- (Vela's Special Spark B): your Star Bolts pop in a circle where they stop.
+function VFXController.projectileEnd(kind: number, ownerUserId: number, position: Vector3)
+	if kind ~= Protocol.ProjectileKind.BigStarBolt or ownerUserId ~= localPlayer.UserId then
+		return
+	end
+	local save = ClientState.hero()
+	local pick = save and save.sparks and save.sparks.special
+	local spark = (SparksConfig :: any).vela and (SparksConfig :: any).vela.special
+	local option = if spark and pick then spark[pick] else nil
+	local r = option and option.set and tonumber(option.set.burstRadius)
+	if r == nil or activeHeroId() ~= "vela" then
+		return
+	end
+	discFlash("own", position.X, position.Z, Y_OWN, r * 0.3, r, WHITE, 0.25, IMPACT_LIFE)
+	ringBurst("own", position.X, position.Z, Y_OWN + 0.01, r * 0.7, r * 1.2, VELA, IMPACT_LIFE)
+	shardBurst("own", position, 6, 0.4, 8, CYAN, VELA, 0.4)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1851,6 +3199,9 @@ local function onSummonSpawned(ev: { [string]: any })
 		return
 	end
 	local mine = owner == localPlayer.UserId
+	if not mine and (allyVfx <= 0 or qualityTier >= 2) then
+		return -- allies' pops are the first thing to go (06 §7.3) and the player may turn them off
+	end
 	task.delay(SUMMON_POP_DELAY, function()
 		local Renderer = controller("EntityRenderer")
 		local pos = Renderer and Renderer.getPosition(id)
@@ -1860,9 +3211,11 @@ local function onSummonSpawned(ev: { [string]: any })
 		local def = (Summons :: any)[kind]
 		local r = if def then def.radius else 1.5
 		local category = if mine then "own" else "ally"
-		local base = if mine then 0 else 1 - VFX.AllyOpacity
+		local base = if mine then 0 else 1 - VFX.AllyOpacity * allyVfx
 		local tint = Color.fromHex(Palette.HeroAccent.mox)
-		if kind == "anvilWall" then
+		if kind == "decoy" then
+			tint = VELA
+		elseif kind == "anvilWall" then
 			tint = Color.fromHex(Palette.HeroAccent.brann)
 			if mine then
 				shake("small")
@@ -1949,7 +3302,7 @@ function VFXController.applyLightingPreset(name: string)
 	end
 end
 
-local function syncLightingAttribute()
+function syncLightingAttribute()
 	local name = localPlayer:GetAttribute(LIGHTING_ATTRIBUTE)
 	if type(name) == "string" then
 		VFXController.applyLightingPreset(name)
@@ -1987,6 +3340,19 @@ local HIT_SOUND: { [string]: string } = {
 	bristleback = "HitWood",
 	puffcapMother = "HitGoo",
 	thornhorn = "HitWood",
+	-- [v3] Coralcrest Shellfolk: shells "clack", jellies and polyps "splat"; Keepers sound like their boss.
+	hermitCrab = "HitShell",
+	crabKnight = "HitShell",
+	coralPolyp = "HitCrystal",
+	shellTortoise = "HitShell",
+	pufferUrchin = "HitGoo",
+	jellyLantern = "HitGoo",
+	coralNest = "HitCrystal",
+	sirPinchington = "HitShell",
+	grandPuffer = "HitGoo",
+	queenClatterclaw = "HitShell",
+	keeperThornhorn = "HitWood",
+	keeperClatterclaw = "HitShell",
 }
 
 local function hitSoundFor(id: number): string
@@ -2037,7 +3403,7 @@ local function onCombatEvents(packet: any)
 			if root then
 				local p = root.Position
 				ringBurst("ui", p.X, p.Z, p.Y - 2.5, 1, 6, CYAN, VFX.PerfectDodgeFlash * 2)
-				discFlash("ui", p.X, p.Z, p.Y - 2.6, 1, 4, CYAN, 0.3, VFX.PerfectDodgeFlash)
+				heroFlash(CYAN, VFX.PerfectDodgeFlash)
 			end
 			sound("PerfectDodge", nil)
 		end
@@ -2079,6 +3445,8 @@ end
 
 -- Battery Saver default (06 §5.3): on when the first minute averages under 28 FPS and the
 -- player never chose. We cannot read device memory, so frame rate is the only signal.
+-- [v3] A second window with the Saver on: still under MINIMAL_FPS drops to the Minimal tier (also
+-- when the player turned the Saver on themselves: they asked for speed, Minimal only adds to it).
 local function autoDetectBatterySaver()
 	local frames, elapsed = 0, 0
 	local conn: RBXScriptConnection? = nil
@@ -2086,11 +3454,19 @@ local function autoDetectBatterySaver()
 		frames += 1
 		elapsed += dt
 		if elapsed >= FPS_SAMPLE_SECONDS then
-			if conn then
+			local fps = frames / elapsed
+			frames, elapsed = 0, 0
+			if batterySaver then
+				if fps < MINIMAL_FPS then
+					qualityTier = 2
+				end
+				if conn then
+					conn:Disconnect() -- nothing lower to fall back to
+				end
+			elseif not batterySaverForced and fps < FPS_LOW then
+				VFXController.setBatterySaver(true) -- then sample once more for the Minimal tier
+			elseif conn then
 				conn:Disconnect()
-			end
-			if not batterySaverForced and frames / elapsed < FPS_LOW then
-				VFXController.setBatterySaver(true)
 			end
 		end
 	end)
@@ -2109,6 +3485,14 @@ local function syncSettings()
 			VFXController.setBatterySaver(s.batterySaver)
 		end
 	end
+	-- [v3] Accessibility (05 §7).
+	local preset = if s and type(s.colorBlind) == "string" then s.colorBlind else "off"
+	if preset ~= colorBlindPreset then
+		colorBlindPreset = preset
+		applyColorBlind() -- new effects use the new colors; running ones finish in the old
+	end
+	reduceFlashes = s ~= nil and s.reduceFlashes == true
+	allyVfx = if s and type(s.allyVfx) == "number" then math.clamp(s.allyVfx, 0, 1) else 1
 end
 
 ---------------------------------------------------------------------------------------------
@@ -2226,6 +3610,13 @@ function VFXController.Start()
 			removeLinkBeam(fromId)
 		end
 		VFXController.clearTrail()
+		-- [v3]
+		clearTides()
+		clearPools()
+		table.clear(pendingPops)
+		releaseSpeedLines()
+		setShieldShell(false)
+		table.clear(lootSpots)
 	end
 	trove:Add(StateEvents.on(E.Teleport, function()
 		timeScale = 1 -- per-room on the server: a slowed room we leave may never send its reset
@@ -2287,12 +3678,82 @@ function VFXController.Start()
 	syncLightingAttribute()
 
 	trove:Add(ClientState.onChanged(function(what)
-		if what == "profile" then
+		if what == "profile" or what == "settings" then
 			syncSettings()
+		end
+		if what == "profile" or what == "gear" or what == "hero" or what == "sparks" then
+			hooksCache = nil -- Comet Boots / Shellheart may have come or gone
 		end
 	end))
 	syncSettings()
 	autoDetectBatterySaver()
+
+	-- [v3] ------------------------------------------------------------------------------------
+	for _, player in Players:GetPlayers() do
+		table.insert(playerList, player)
+	end
+	trove:Connect(Players.PlayerAdded, function(player: Player)
+		table.insert(playerList, player)
+	end)
+	trove:Connect(Players.PlayerRemoving, function(player: Player)
+		local i = table.find(playerList, player)
+		if i then
+			table.remove(playerList, i)
+		end
+		releaseLantern(player)
+	end)
+	for _, inst in CollectionService:GetTagged(Protocol.Tag.TidePool) do
+		if inst:IsA("BasePart") then
+			tidePools[inst] = true
+		end
+	end
+	trove:Connect(CollectionService:GetInstanceAddedSignal(Protocol.Tag.TidePool), function(inst: Instance)
+		if inst:IsA("BasePart") then
+			tidePools[inst] = true
+		end
+	end)
+	trove:Connect(CollectionService:GetInstanceRemovedSignal(Protocol.Tag.TidePool), function(inst: Instance)
+		if inst:IsA("BasePart") then
+			tidePools[inst] = nil
+			releasePoolView(inst)
+		end
+	end)
+	trove:Add(StateEvents.on(E.Health, function(ev)
+		-- Shellheart Plate: the shell shows while the hero carries a shield.
+		setShieldShell((tonumber(ev.shield) or 0) > 0)
+	end))
+	trove:Add(StateEvents.on(E.Died, function()
+		setShieldShell(false)
+	end))
+	trove:Add(StateEvents.on(E.Lantern, function(ev)
+		if ev.on == true then
+			local p = heroRootPos()
+			if p then
+				ringBurst("ui", p.X, p.Z, p.Y - 2.6, 0.5, 6, LANTERN_GOLD, 0.7)
+				shardBurst("ui", p + Vector3.new(0, 1.5, 0), 8, 0.35, 6, LANTERN_GOLD, WHITE, 0.6)
+			end
+		end
+	end))
+	trove:Add(StateEvents.on(E.LootDropped, onLootDropped))
+	trove:Add(StateEvents.on(E.LootPicked, onLootGone))
+	trove:Add(StateEvents.on(E.LootExpired, onLootGone))
+	trove:Add(StateEvents.on(E.LootSweep, onLootSweep))
+	trove:Add(StateEvents.on(E.EntityDied, function(ev)
+		local x, z = tonumber(ev.x), tonumber(ev.z)
+		if x and z then
+			onPopcornDeath(x, z)
+		end
+	end))
+	trove:Add(StateEvents.on(E.EndingScene, onEndingScene))
+	trove:Add(StateEvents.on(E.Twist, function(ev)
+		if type(ev.twistId) == "string" then
+			-- The Twist banner moment: a ring pulse under the hero in the climb's violet.
+			local p = heroRootPos()
+			if p then
+				ringBurst("ui", p.X, p.Z, p.Y - 2.6, 1, 8, VIOLET, 0.8)
+			end
+		end
+	end))
 
 	trove:Add(function()
 		for tid in telegraphs do
@@ -2312,6 +3773,13 @@ function VFXController.Start()
 			removeLinkBeam(fromId)
 		end
 		VFXController.clearTrail()
+		clearTides()
+		clearPools()
+		releaseSpeedLines()
+		setShieldShell(false)
+		for player in lanternViews do
+			releaseLantern(player)
+		end
 		applyLightingSaver(false)
 		flatPool:Destroy()
 		wedgePool:Destroy()

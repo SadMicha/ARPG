@@ -6,6 +6,11 @@
 -- cheatScore and are logged; only absurd scores kick, because kids on bad Wi-Fi must never be
 -- punished for lag.
 --
+-- Beta: every Beta Request kind (12-19) also has its own small token bucket on top of the shared
+-- Request bucket, so one chatty screen (leaderboard tabs, shop taps) can never starve the others or
+-- hammer a DataStore-backed handler. The AFK rule also feeds leaderboard eligibility
+-- (wasAfkSince): a climb clear only ranks if no AFK warning or trigger happened during it.
+--
 -- Room bounds come from the RoomBounds parts every builder tags (prologue, hub, run rooms with
 -- live ids "1:r3"), indexed here as plain boxes; Config boxes are only the fallback while a
 -- builder has not built yet.
@@ -33,12 +38,23 @@ local ArgCheck = require(Shared.Logic.ArgCheck)
 local Trove = require(Shared.Util.Trove)
 
 -- Not in Config yet (reported as contract gaps).
-local TELEPORT_GRACE_SECONDS = 1.5 -- after allowTeleport, positions are trusted this long
 local FLAG_LOG_COOLDOWN = 10 -- seconds between two warn() lines for the same player
 local PERSIST_SCORE_EVERY = 30 -- seconds between cheatScore writes to the profile
 local NEAR_POINT_SLACK = 2 -- studs added to station/NPC ranges (the client prompt fires at the edge)
 local NEAR_POINT_PING_MULT = 1 -- × allowance × RTT/2: a walking hero is a little ahead of the server
 local KICK_MESSAGE = "Something went wrong with your connection. Please rejoin!"
+-- Per-kind buckets for the Beta Requests (capacity = burst, rate = per second). Keys are
+-- Protocol.RequestKind names; a kind without an entry only uses the shared Request bucket.
+local REQUEST_KIND_RATES: { [string]: { capacity: number, rate: number } } = {
+	EquipBest = { capacity = 2, rate = 1 },
+	ClaimWelcomeGift = { capacity = 2, rate = 0.5 },
+	BuyCosmetic = { capacity = 2, rate = 0.5 }, -- a purchase prompt per 2 s is plenty
+	EquipCosmetic = { capacity = 4, rate = 2 },
+	Inspect = { capacity = 3, rate = 1 },
+	LeaderboardFetch = { capacity = 2, rate = 0.5 }, -- cached server side; tab spam is pointless
+	StartClimb = { capacity = 2, rate = 0.5 },
+	ShowoffStage = { capacity = 2, rate = 0.5 },
+}
 
 local SE = Protocol.StateEvent
 
@@ -53,6 +69,9 @@ type PlayerState = {
 	lastGood: CFrame?, -- last accepted root CFrame
 	lastCheckAt: number,
 	teleportUntil: number,
+	teleportAt: number, -- os.clock() the last server move began
+	teleportTarget: CFrame?, -- where the server put the hero (nil = unknown, e.g. a plain respawn)
+	teleportSeq: number, -- bumped by every allowTeleport, so a late spawn read never overrides it
 	score: number,
 	scoreAt: number, -- os.clock() of the last decay
 	lastLogAt: number,
@@ -64,6 +83,8 @@ type PlayerState = {
 	afkHasAnchor: boolean,
 	afkWarned: boolean,
 	afkFired: boolean,
+	lastAfkAt: number, -- os.clock() of the last AFK warning or trigger (-inf = never)
+	kindBuckets: { [number]: Bucket }, -- per Request kind (Beta kinds)
 	trove: Trove.Trove,
 }
 
@@ -103,6 +124,14 @@ local knownRequest: { [number]: boolean } = {}
 for _, v in Protocol.RequestKind do
 	if type(v) == "number" then
 		knownRequest[v] = true
+	end
+end
+-- RequestKind number -> its bucket rate (only kinds listed in REQUEST_KIND_RATES).
+local kindRates: { [number]: { capacity: number, rate: number } } = {}
+for name, rate in REQUEST_KIND_RATES do
+	local kind = (Protocol.RequestKind :: any)[name]
+	if type(kind) == "number" then
+		kindRates[kind] = rate
 	end
 end
 
@@ -313,6 +342,26 @@ local function takeToken(player: Player, remoteName: string): boolean
 	return true
 end
 
+-- The per-kind bucket of a Beta Request (kinds without a rate always pass).
+local function takeKindToken(player: Player, kind: number): boolean
+	local rate = kindRates[kind]
+	local st = states[player]
+	if rate == nil or st == nil then
+		return true
+	end
+	local now = os.clock()
+	local bucket = st.kindBuckets[kind]
+	if bucket == nil then
+		bucket = TokenBucket.new(rate.capacity, rate.rate, now)
+		st.kindBuckets[kind] = bucket
+	end
+	if not TokenBucket.take(bucket, now) then
+		addScore(player, "rateLimit:Request" .. kind, AntiCheat.Score.rateLimit)
+		return false
+	end
+	return true
+end
+
 ---------------------------------------------------------------------------------------------
 -- AFK (04 §7.1, 06 §20.10)
 
@@ -345,12 +394,14 @@ local function checkAfk(player: Player, st: PlayerState, now: number, x: number?
 	if idle >= AntiCheat.AfkSeconds then
 		if not st.afkFired then
 			st.afkFired = true
+			st.lastAfkAt = now
 			for _, fn in table.clone(afkListeners) do
 				task.spawn(fn, player)
 			end
 		end
 	elseif idle >= AntiCheat.AfkWarnSeconds and not st.afkWarned then
 		st.afkWarned = true
+		st.lastAfkAt = now
 		StateEvents.send(player, SE.AfkWarning, { secondsLeft = math.ceil(AntiCheat.AfkSeconds - idle) })
 	end
 end
@@ -428,6 +479,9 @@ local function onRequest(player: Player, kind: any, arg: any): Types.RequestResu
 		addScore(player, "badArgs:Request", AntiCheat.Score.badArgs)
 		return { ok = false, err = "badArgs" }
 	end
+	if not takeKindToken(player, kind) then
+		return { ok = false, err = "rateLimited" }
+	end
 	local okArg, clean = ArgCheck.check(Protocol.RequestArg[kind], arg, LIMITS)
 	if not okArg then
 		addScore(player, "badArgs:Request", AntiCheat.Score.badArgs)
@@ -452,18 +506,14 @@ end
 ---------------------------------------------------------------------------------------------
 -- Movement checks
 
+local moveTo: (BasePart, CFrame) -> ()
+
 local function snapBack(root: BasePart, st: PlayerState)
 	local good = st.lastGood
 	if good == nil then
 		return
 	end
-	local character = root.Parent
-	if character and character:IsA("Model") then
-		character:PivotTo(good)
-	else
-		root.CFrame = good
-	end
-	root.AssemblyLinearVelocity = Vector3.zero
+	moveTo(root, good)
 end
 
 local function sumBursts(st: PlayerState, now: number): number
@@ -482,6 +532,50 @@ local function sumBursts(st: PlayerState, now: number): number
 	return total
 end
 
+-- Where a hero with no trusted anchor belongs: the last server move target, else ZoneService's
+-- home spot for their mode (hub spawn, run room entrance, prologue room).
+local function safeCFrame(player: Player, st: PlayerState): CFrame?
+	if st.teleportTarget then
+		return st.teleportTarget
+	end
+	local Zone = registry.Services.ZoneService
+	if Zone and Zone.getHomeCFrame then
+		local ok, cf = pcall(Zone.getHomeCFrame, player)
+		if ok and typeof(cf) == "CFrame" then
+			return cf
+		end
+	end
+	return nil
+end
+
+function moveTo(root: BasePart, cf: CFrame)
+	local character = root.Parent
+	if character and character:IsA("Model") then
+		character:PivotTo(cf)
+	else
+		root.CFrame = cf
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
+end
+
+-- Inside the grace window, a position may become the anchor only if it is a legal spot AND (when
+-- the server knows where it put the hero) within walking reach of that spot. Otherwise a grace
+-- window would let an exploiter pick any in-bounds point as the trusted anchor.
+local function acceptableAnchor(st: PlayerState, pos: Vector3, now: number): boolean
+	if not inAnyBounds(pos.X, pos.Z) or pos.Y > AntiCheat.MaxRootHeight then
+		return false
+	end
+	local target = st.teleportTarget
+	if target == nil then
+		return true
+	end
+	local tp = target.Position
+	local reach = st.allowance * math.max(0, now - st.teleportAt) * AntiCheat.SpeedTolerance
+		+ AntiCheat.TeleportAnchorSlack
+		+ sumBursts(st, now)
+	return Shapes2D.distSq(tp.X, tp.Z, pos.X, pos.Z) <= reach * reach
+end
+
 local function checkPlayer(player: Player, st: PlayerState, now: number)
 	local root = rootOf(player)
 	if root == nil then
@@ -495,21 +589,42 @@ local function checkPlayer(player: Player, st: PlayerState, now: number)
 	local elapsed = now - st.lastCheckAt
 	st.lastCheckAt = now
 
-	if good == nil or now < st.teleportUntil then
-		-- Skip only the speed check here: a respawn or teleport window must not let an out-of-bounds
-		-- or high-up spot become the anchor later snap-backs return to.
-		if inAnyBounds(pos.X, pos.Z) and pos.Y <= AntiCheat.MaxRootHeight then
-			st.lastGood = cf
-		else
-			st.lastGood = nil
-		end
+	if now < st.teleportUntil then
+		-- Grace: skip the speed check, but only a legal spot near the server's target may anchor.
+		st.lastGood = if acceptableAnchor(st, pos, now) then cf else nil
 		-- A teleport (travel, respawn) is not the player moving: re-anchor the AFK check.
 		st.afkHasAnchor = false
 		checkAfk(player, st, now, nil, nil)
 		return
 	end
 
-	local gp = good.Position
+	if good == nil then
+		local target = st.teleportTarget
+		if target ~= nil then
+			-- Grace is over without an anchor: judge this position as a move from the server's
+			-- target since the teleport (normal speed/bounds/height checks below).
+			good = target
+			st.lastGood = target
+			elapsed = now - st.teleportAt
+		elseif inAnyBounds(pos.X, pos.Z) and pos.Y <= AntiCheat.MaxRootHeight then
+			st.lastGood = cf
+			st.afkHasAnchor = false
+			checkAfk(player, st, now, nil, nil)
+			return
+		else
+			-- No anchor and an illegal spot after the grace: a violation, not something to wait out.
+			addScore(player, if pos.Y > AntiCheat.MaxRootHeight then "height" else "bounds", AntiCheat.Score.bounds)
+			local home = safeCFrame(player, st)
+			if home then
+				moveTo(root, home)
+				st.lastGood = home
+			end
+			return
+		end
+	end
+	local anchor = good :: CFrame
+
+	local gp = anchor.Position
 	local dist = math.sqrt(Shapes2D.distSq(gp.X, gp.Z, pos.X, pos.Z))
 	-- Bursts stay valid for BurstWindow, so a dodge right before a check still counts.
 	local allowed = st.allowance * elapsed * AntiCheat.SpeedTolerance + sumBursts(st, now)
@@ -530,6 +645,7 @@ local function checkPlayer(player: Player, st: PlayerState, now: number)
 		return
 	end
 	st.lastGood = cf
+	st.teleportTarget = nil -- the move is settled; a later anchor loss falls back to ZoneService's home
 	checkAfk(player, st, now, pos.X, pos.Z)
 end
 
@@ -552,6 +668,9 @@ local function onPlayerAdded(player: Player)
 		lastGood = nil,
 		lastCheckAt = now,
 		teleportUntil = 0,
+		teleportAt = 0,
+		teleportTarget = nil,
+		teleportSeq = 0,
 		score = 0,
 		scoreAt = now,
 		lastLogAt = -math.huge,
@@ -562,13 +681,27 @@ local function onPlayerAdded(player: Player)
 		afkHasAnchor = false,
 		afkWarned = false,
 		afkFired = false,
+		lastAfkAt = -math.huge,
+		kindBuckets = {},
 		trove = Trove.new(),
 	}
 	states[player] = st
-	-- A fresh character spawns wherever Roblox puts it: trust its first position.
-	st.trove:Connect(player.CharacterAdded, function()
+	-- A fresh character spawns where the server puts it: that first server-side position is the
+	-- target, unless a server move (allowTeleport) names a newer one meanwhile.
+	st.trove:Connect(player.CharacterAdded, function(character: Model)
+		local now = os.clock()
 		st.lastGood = nil
-		st.teleportUntil = os.clock() + TELEPORT_GRACE_SECONDS
+		st.teleportUntil = now + AntiCheat.TeleportGraceSeconds
+		st.teleportAt = now
+		st.teleportTarget = nil
+		st.teleportSeq += 1
+		local seq = st.teleportSeq
+		task.spawn(function()
+			local root = character:WaitForChild("HumanoidRootPart", AntiCheat.TeleportGraceSeconds)
+			if root and root:IsA("BasePart") and st.teleportSeq == seq and player.Character == character then
+				st.teleportTarget = root.CFrame
+			end
+		end)
 	end)
 end
 
@@ -716,6 +849,19 @@ function AntiCheatService.onAfk(fn: (Player) -> ()): () -> ()
 	end
 end
 
+-- [v3] Leaderboard eligibility: an AFK warning or trigger happened at or after os.clock() `since`
+-- (a climb's start). Unknown players count as AFK so a clear is never ranked by mistake.
+function AntiCheatService.wasAfkSince(player: Player, since: number): boolean
+	local st = states[player]
+	if st == nil then
+		return true
+	end
+	if not Shapes2D.isFiniteNumber(since) then
+		return st.lastAfkAt > -math.huge
+	end
+	return st.lastAfkAt >= since
+end
+
 function AntiCheatService.grantBurst(player: Player, studs: number)
 	local st = states[player]
 	if st == nil or not Shapes2D.isFiniteNumber(studs) or studs <= 0 then
@@ -732,12 +878,18 @@ function AntiCheatService.setMoveAllowance(player: Player, studsPerSecond: numbe
 	st.allowance = math.max(0, studsPerSecond)
 end
 
-function AntiCheatService.allowTeleport(player: Player)
+-- A server move is about to happen. `target` = where the server puts the hero: only a spot near
+-- it may become the new anchor, and after the grace a hero who never got there is judged from it.
+function AntiCheatService.allowTeleport(player: Player, target: CFrame?)
 	local st = states[player]
 	if st == nil then
 		return
 	end
-	st.teleportUntil = os.clock() + TELEPORT_GRACE_SECONDS
+	local now = os.clock()
+	st.teleportUntil = now + AntiCheat.TeleportGraceSeconds
+	st.teleportAt = now
+	st.teleportTarget = if typeof(target) == "CFrame" then target else nil
+	st.teleportSeq += 1
 	st.lastGood = nil
 	st.afkHasAnchor = false
 end

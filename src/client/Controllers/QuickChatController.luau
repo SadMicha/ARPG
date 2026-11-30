@@ -6,6 +6,7 @@
 -- bubble over the speaker's head for BubbleSeconds; pings become a minimap marker and a cyan ring
 -- on the ground for PingSeconds. The client mirrors the server's cooldown so the button greys out
 -- instead of silently dropping taps.
+-- [v3] Hidden while the "quickChat" kill switch is on (LiveConfig).
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
@@ -101,7 +102,7 @@ end
 
 local function canChat(): boolean
 	-- Lines go to your party (hub) or your run: solo there is nobody to talk to.
-	if ClientState.party() == nil then
+	if ClientState.party() == nil or ClientState.isKilled("quickChat") then
 		return false
 	end
 	return ClientState.inHub() or ClientState.zone() ~= nil
@@ -272,7 +273,7 @@ local function send(index: number)
 end
 
 local function sendPing(x: number, z: number)
-	if onCooldown() or ClientState.zone() == nil or x ~= x or z ~= z then
+	if onCooldown() or ClientState.zone() == nil or ClientState.isKilled("quickChat") or x ~= x or z ~= z then
 		return
 	end
 	startCooldown()
@@ -458,7 +459,7 @@ function QuickChatController.Start()
 		end
 	end))
 	trove:Add(ClientState.onChanged(function(what: string)
-		if what == "party" or what == "room" or what == "zone" or what == "profile" then
+		if what == "party" or what == "room" or what == "zone" or what == "profile" or what == "live" then
 			refreshButton()
 		end
 	end))

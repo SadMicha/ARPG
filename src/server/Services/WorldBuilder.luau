@@ -55,6 +55,8 @@ local DOOR_HEIGHT = 10
 local SPAWN_ROOT_Y = 3.5 -- HumanoidRootPart height for a 2-stud-leg R6 hero, plus a small drop
 local SHADOW_MIN_SIZE = 2 -- props smaller than this do not cast shadows (06 §5.1)
 local PROMPT_DISTANCE = 12 -- statues (matches ZoneService pick range)
+local STARS_OFFSET_Y = 11 -- [v3] difficulty stars above the statue's name
+local RIBBON_OFFSET_Y = 12.4 -- [v3] "Good first pick" above the stars
 local SEA_MARGIN = 120 -- water reaches this far past the outermost island
 local WAITING_GLADE_SIZE = 24 -- Run place arrival glade
 local WAITING_GLADE_OFFSET_Z = 60 -- north of the run origin, clear of the start clearing
@@ -439,7 +441,10 @@ local function scatter(
 end
 
 ---------------------------------------------------------------------------------------------
--- Hero statues (05 §2: Brann playable, Vela/Mox "coming soon")
+-- Hero statues (05 §2). [v3] All three launch heroes are playable (Heroes.Playable): each statue
+-- shows its difficulty stars (Vela ★★) and, where the hero has one, the "Good first pick" ribbon.
+-- Picking stays a one-time prologue choice; the other heroes start at Heroes.SecondHeroStartLevel
+-- from the hub's Hero station. A hero with playable = false still shows "Coming soon!".
 
 local function statueFigure(parent: Instance, heroId: string, base: CFrame, dim: boolean)
 	-- Figures are built facing -Z in local space; `base` turns them toward the player.
@@ -554,6 +559,13 @@ local function buildStatue(parent: Instance, heroId: string, pos: { number })
 	end
 	if not playable then
 		billboardText(pedestal, Heroes.ComingSoonText, 8, Palette.Disabled, true)
+	else
+		if type(def.difficulty) == "number" and def.difficulty > 0 then
+			billboardText(pedestal, string.rep("★", def.difficulty), STARS_OFFSET_Y, Palette.GoldenTrail, false)
+		end
+		if type(def.ribbon) == "string" then
+			billboardText(pedestal, def.ribbon, RIBBON_OFFSET_Y, Palette.Text, false)
+		end
 	end
 
 	interactables[interactId] = pedestal

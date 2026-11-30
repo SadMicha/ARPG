@@ -69,7 +69,9 @@ return function(t)
 			end
 			local charm = Legendary.pickDrop(rng, "brann", "Charm", list)
 			expect(list[charm].id).toBe("PrismcatchCharm")
-			expect(Legendary.pickDrop(rng, "brann", "Helmet", list)).toBe(0)
+			-- Helmet: only the universal Frostlace Hood fits Brann (Skywatch Visor is Vela's).
+			expect(list[Legendary.pickDrop(rng, "brann", "Helmet", list)].id).toBe("FrostlaceHood")
+			expect(Legendary.pickDrop(rng, "brann", "Nope", list)).toBe(0)
 		end)
 
 		it("counts summons per hero including Gizmo", function()

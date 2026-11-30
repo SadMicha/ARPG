@@ -23,6 +23,35 @@ export type ToyButton = {
 }
 
 local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local FIT_MIN_RATIO = 0.6 -- a long translation may shrink to 60% of the designed size, never below
+local FIT_MIN_PX = 10
+
+-- Settings "Fewer flashes" also calms the UI (05 §7 motion): no bounces, wiggles or pulsing rings.
+local reducedMotion = false
+
+function Widgets.setReducedMotion(on: boolean)
+	reducedMotion = on == true
+end
+
+function Widgets.isReducedMotion(): boolean
+	return reducedMotion
+end
+
+-- Keeps `label` at `maxPx` when the text fits and shrinks it (never clips) when a longer
+-- translation does not (05 §7: DE/PT/ES fit). Safe to call again; it only updates the cap.
+function Widgets.fit(label: TextLabel, maxPx: number?)
+	local cap = math.floor(maxPx or label.TextSize)
+	local constraint = label:FindFirstChildOfClass("UITextSizeConstraint")
+	if constraint == nil then
+		local made = Instance.new("UITextSizeConstraint")
+		made.Parent = label
+		constraint = made
+	end
+	assert(constraint, "unreachable")
+	constraint.MaxTextSize = cap
+	constraint.MinTextSize = math.min(cap, math.max(FIT_MIN_PX, math.floor(cap * FIT_MIN_RATIO)))
+	label.TextScaled = true
+end
 
 function Widgets.corner(parent: Instance, radius: number?): UICorner
 	local c = Instance.new("UICorner")
@@ -156,6 +185,11 @@ function Widgets.toyButton(
 
 	local label = Widgets.label(face, "Label", text, textPx, UDim2.fromScale(1, 1), nil, true)
 	label.ZIndex = 3
+	-- Buttons have a fixed size, so a long translation shrinks instead of spilling out.
+	Widgets.fit(label, label.TextSize)
+	local inset = Instance.new("UIPadding")
+	inset.PaddingLeft, inset.PaddingRight = UDim.new(0, 4), UDim.new(0, 4)
+	inset.Parent = label
 
 	local pressed = false
 	local function setPressed(on: boolean)
@@ -165,7 +199,7 @@ function Widgets.toyButton(
 		pressed = on
 		local y = if on then Theme.PressDropPx else 0
 		TweenService:Create(face, QUICK, { Position = UDim2.fromOffset(0, y) }):Play()
-		if not on then
+		if not on and not reducedMotion then
 			bounce.Scale = 1 + Theme.PressBounce
 			TweenService:Create(bounce, TweenInfo.new(Theme.PressBounce, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 		end
@@ -288,6 +322,9 @@ end
 
 -- Short scale "pop" used for wiggles, level-ups and toasts.
 function Widgets.pop(target: GuiObject, amount: number?)
+	if reducedMotion then
+		return
+	end
 	local s = target:FindFirstChild("PopScale")
 	local uiScale: UIScale
 	if s and s:IsA("UIScale") then
@@ -304,6 +341,9 @@ end
 
 -- Left-right wiggle (Bag icon on pickup).
 function Widgets.wiggle(target: GuiObject)
+	if reducedMotion then
+		return
+	end
 	task.spawn(function()
 		for _, r in { -12, 10, -6, 4, 0 } do
 			TweenService:Create(target, TweenInfo.new(0.06), { Rotation = r }):Play()
@@ -340,12 +380,15 @@ function Widgets.glow(target: GuiObject, color: Color3?): () -> ()
 	ring.Transparency = 0
 	ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	ring.Parent = target
+	-- Reduced motion keeps a steady ring: still says "press this", without pulsing.
 	local tween = TweenService:Create(
 		ring,
 		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 		{ Thickness = 9, Transparency = 0.6 }
 	)
-	tween:Play()
+	if not reducedMotion then
+		tween:Play()
+	end
 	local stopped = false
 	return function()
 		if stopped then

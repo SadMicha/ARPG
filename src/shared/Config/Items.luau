@@ -33,6 +33,17 @@ local Bases: { Base } = {
 	{ name = "Vine Wraps", slot = "Gloves", look = "wraps" }, -- 21
 	{ name = "Mossy Treads", slot = "Boots", look = "boots" }, -- 22
 	{ name = "Lantern Charm", slot = "Charm", look = "gem" }, -- 23
+	-- Beta: Vela crossbows and Coralcrest Shores gear
+	{ name = "Twig Crossbow", slot = "Weapon", weaponType = "crossbow", look = "crossbow" }, -- 24 Vela starter
+	{ name = "Starglass Crossbow", slot = "Weapon", weaponType = "crossbow", look = "crossbow" }, -- 25 Vela first drop
+	{ name = "Tidecaller Crossbow", slot = "Weapon", weaponType = "crossbow", look = "crossbow" }, -- 26
+	{ name = "Pearlshell Hammer", slot = "Weapon", weaponType = "hammer", look = "hammer" }, -- 27
+	{ name = "Coralspark Wrench", slot = "Weapon", weaponType = "wrench", look = "wrench" }, -- 28
+	{ name = "Conch Helm", slot = "Helmet", look = "helm" }, -- 29
+	{ name = "Scallop Plate", slot = "Armor", look = "plate" }, -- 30
+	{ name = "Kelp Grips", slot = "Gloves", look = "wraps" }, -- 31
+	{ name = "Surfstep Sandals", slot = "Boots", look = "sandals" }, -- 32
+	{ name = "Pearl Charm", slot = "Charm", look = "gem" }, -- 33
 }
 
 local Items = {
@@ -86,7 +97,16 @@ local Items = {
 	StashTabSize = 30,
 	StashBaseTabs = 2,
 	FreeStashTabLevel = 20, -- ladder "stashTab3"
-	MaxBoughtStashTabs = 4,
+	MaxBoughtStashTabs = 4, -- = Config/Shop.Items.stashTab.max
+	-- [v3] Stash size = (StashBaseTabs + free tab + bought tabs) × StashTabSize (Logic/ShopGrant.stashTabs)
+
+	-- [v3] Equip Best (GDD 3.1): one Bag button wears the highest-Power item per slot for the active
+	-- hero (Logic/EquipBest). Shown only after the first manual equip; never swaps out a worn Legendary.
+	EquipBest = {
+		showAfter = "equipTaught", -- tutorial flag that reveals the button
+		keepLegendary = true,
+		minDelta = 1, -- an item must be at least this much more Power than the worn one
+	},
 	StashHubOnly = true, -- StashMove only in the hub, within AntiCheat.StationRange of the Stash
 	GroundLootLifetime = 90,
 	PickupRange = 12, -- tap a label: server distance check

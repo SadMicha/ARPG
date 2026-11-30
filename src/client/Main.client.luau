@@ -8,6 +8,9 @@
 -- every place and decides with Util/PlaceKind what to build (ARCHITECTURE §1.2 "place gating"), so
 -- a public API is always there for its peers. The bootstrap only resolves the place kind once,
 -- before any controller runs, and tags this script with it for debugging in the Explorer.
+--
+-- [v3] The Beta adds WelcomeGiftController, ShopController, LeaderboardController and
+-- InspectController (§1.4 order). A controller file that has not landed yet is only a warning.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -39,6 +42,11 @@ local CONTROLLER_ORDER = {
 	"MapController",
 	"PartyController",
 	"DailyController",
+	-- [v3] before HubController, which routes station prompts to them (ARCHITECTURE §1.4)
+	"WelcomeGiftController",
+	"ShopController",
+	"LeaderboardController",
+	"InspectController",
 	"HubController",
 	"MinimapController",
 	"QuickChatController",

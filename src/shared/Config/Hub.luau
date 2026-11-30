@@ -20,7 +20,9 @@ local Hub = {
 	lighting = "LumenSquare",
 
 	Prism = { pos = { 400, 0 }, height = 26, glowPerBiome = 0.35 }, -- brightens per biome boss beaten
-	Stage = { pos = { 400, 0 }, radius = 9, height = 1.2 }, -- Show-off Stage (behaviour: Beta)
+	-- Show-off Stage (07 §3.3) [v3]: standing on it shows your card to everyone (StateEvent ShowoffCard);
+	-- behaviour numbers in Config/Social.Showoff.
+	Stage = { pos = { 400, 0 }, radius = 9, height = 1.2 },
 	Lumi = { pos = { 391, -42 }, talkRadius = 12 },
 
 	StationOrder = { "map", "hero", "stash", "board", "forge", "shop" }, -- Protocol.StationId values
@@ -72,7 +74,7 @@ local Hub = {
 			unlock = "shop",
 			keeper = "a tailor",
 			color = "#B69CFF",
-			placeholder = true, -- Alpha: dim "Coming soon!" even when unlocked (Beta builds it)
+			placeholder = false, -- [v3] the Shop is live (Config/Shop)
 		},
 	},
 	FirstArrivalDim = { "board", "forge", "shop" },

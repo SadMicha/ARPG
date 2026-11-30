@@ -1,0 +1,388 @@
+--!strict
+-- Inspect (07 §3.3, ARCHITECTURE §6.25): tap any player in the hub to see their hero and looks.
+-- Read-only: the hero viewport dressed in their looks, the 6 gear cards (UI/ItemInfo; a Legendary's
+-- power line in orange), Power, title and a Founder / Supporter frame. No actions, no trading.
+-- HubController opens it (tap on a character or its "Inspect" prompt); Request Inspect checks that
+-- both players are in the hub and close enough.
+
+local GuiService = game:GetService("GuiService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Types = require(Shared.Types)
+local Protocol = require(Shared.Net.Protocol)
+local Remotes = require(Shared.Net.Remotes)
+local StateEvents = require(Shared.Net.StateEvents)
+local ClientState = require(Shared.Net.ClientState)
+local Heroes = require(Shared.Config.Heroes)
+local Shop = require(Shared.Config.Shop)
+local Palette = require(Shared.Config.Palette)
+local UI = require(Shared.Config.UI)
+local Color = require(Shared.Util.Color)
+local Trove = require(Shared.Util.Trove)
+
+local UIFolder = script.Parent.Parent:WaitForChild("UI")
+local Theme = require(UIFolder.Theme)
+local Widgets = require(UIFolder.Widgets)
+local Glyphs = require(UIFolder.Glyphs)
+local Menu = require(UIFolder.Menu)
+local ItemInfo = require(UIFolder.ItemInfo)
+
+-- Local layout/feel constants (not in Config; reported as contract gaps).
+local MENU_W = 760
+local MENU_H = 520
+local CARD_H = 92
+local GAP = 8
+local SPIN_SPEED = 0.5
+
+local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
+
+local InspectController = {}
+
+type GearCard = { frame: Frame, stroke: UIStroke, icon: TextLabel, name: TextLabel, power: TextLabel, line: TextLabel }
+
+local registry: Types.Registry
+local trove = Trove.new()
+local menu: Menu.Menu
+
+local viewport: ViewportFrame
+local viewCamera: Camera
+local waitLabel: TextLabel
+local nameLabel: TextLabel
+local infoLabel: TextLabel
+local titleLabel: TextLabel
+local frameStroke: UIStroke
+local gearCards: { [string]: GearCard } = {}
+local viewTrove = trove:Extend()
+
+local token = 0
+local model: Model? = nil
+local modelHeight = 0
+local angle = 0
+
+---------------------------------------------------------------------------------------------
+-- Helpers
+
+local function controller(name: string): any
+	return registry and registry.Controllers[name]
+end
+
+local function toast(text: string, icon: string?)
+	local HUD = controller("HUDController")
+	if HUD and HUD.toast then
+		HUD.toast(text, icon)
+	end
+end
+
+local function cosmeticName(id: string?): string?
+	local def = id and (Shop.Cosmetics :: any)[id]
+	return if def then def.name else nil
+end
+
+local function cleanItem(raw: any): Types.Item?
+	if type(raw) ~= "table" or type(raw.b) ~= "number" or type(raw.r) ~= "number" then
+		return nil
+	end
+	local lines: { { number } } = {}
+	if type(raw.s) == "table" then
+		for _, l in raw.s do
+			if type(l) == "table" and type(l[1]) == "number" and type(l[2]) == "number" then
+				table.insert(lines, { l[1], l[2] })
+			end
+		end
+	end
+	return {
+		id = tonumber(raw.id) or 0,
+		b = raw.b,
+		r = raw.r,
+		il = tonumber(raw.il) or 1,
+		s = lines,
+		lp = tonumber(raw.lp),
+	}
+end
+
+---------------------------------------------------------------------------------------------
+-- Drawing
+
+local function showModel(heroId: string, equipped: { [string]: string })
+	viewTrove:Clean()
+	model = nil
+	local Shop_ = controller("ShopController")
+	local m: Model? = if Shop_ and Shop_.cloneDressed then Shop_.cloneDressed(heroId, equipped) else nil
+	if m == nil then
+		waitLabel.Text = HERO_GLYPH[heroId] or Glyphs.ActionIcon.hero
+		waitLabel.Visible = true
+		return
+	end
+	waitLabel.Visible = false
+	local _, box = m:GetBoundingBox()
+	modelHeight = box.Y
+	m:PivotTo(CFrame.new(0, box.Y / 2, 0) * CFrame.Angles(0, angle, 0))
+	m.Parent = viewport
+	viewTrove:Add(m)
+	model = m
+	local dist = math.max(box.Y, box.X) * 1.7 + 2
+	viewCamera.CFrame = CFrame.lookAt(Vector3.new(0, box.Y * 0.6, -dist), Vector3.new(0, box.Y * 0.5, 0))
+end
+
+local function drawGear(gear: { [string]: any })
+	for _, slot in Protocol.GearSlots do
+		local card = gearCards[slot]
+		local item = cleanItem(gear[slot])
+		if item == nil then
+			card.icon.Text = Glyphs.SlotIcon[slot] or "?"
+			card.icon.TextTransparency = 0.6
+			card.name.Text = "Empty"
+			card.name.TextColor3 = Theme.Disabled
+			card.power.Text = ""
+			card.line.Text = ""
+			card.stroke.Color = Theme.Ink
+			continue
+		end
+		local rarityColor = Theme.rarityColor(item.r)
+		card.icon.Text = Glyphs.SlotIcon[slot] or "?"
+		card.icon.TextTransparency = 0
+		card.name.Text = (Theme.RarityMarkerText[item.r] or "") .. " " .. ItemInfo.name(item)
+		card.name.TextColor3 = rarityColor
+		card.power.Text = string.format("%s%d", Glyphs.ActionIcon.power, ItemInfo.power(item))
+		local legendary = ItemInfo.legendary(item)
+		if legendary then
+			card.line.Text = (legendary :: any).text or ""
+			card.line.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
+		else
+			card.line.Text = table.concat(ItemInfo.statLines(item), "  ")
+			card.line.TextColor3 = Theme.Text
+		end
+		card.stroke.Color = rarityColor
+	end
+end
+
+local function drawView(view: { [string]: any })
+	local heroId = if type(view.heroId) == "string" then view.heroId else Heroes.Starting
+	local heroDef = (Heroes :: any)[heroId]
+	local equipped: { [string]: string } = {}
+	if type(view.equipped) == "table" then
+		for k, v in view.equipped do
+			if type(k) == "string" and type(v) == "string" then
+				equipped[k] = v
+			end
+		end
+	end
+	nameLabel.Text = if type(view.name) == "string" then view.name else "?"
+	infoLabel.Text = string.format(
+		"%s %s  ·  Lv %d  ·  %s%d",
+		HERO_GLYPH[heroId] or "",
+		if heroDef then heroDef.name else heroId,
+		tonumber(view.level) or 1,
+		Glyphs.ActionIcon.power,
+		tonumber(view.power) or 0
+	)
+	local badges: { string } = {}
+	local title = cosmeticName(equipped.title)
+	if title then
+		table.insert(badges, "“" .. title .. "”")
+	end
+	if view.founder == true then
+		table.insert(badges, "Founder")
+	end
+	if view.supporter == true then
+		table.insert(badges, "Supporter")
+	end
+	titleLabel.Text = table.concat(badges, "  ·  ")
+	-- Supporter gold wins over Founder lilac; nobody else gets a frame color.
+	frameStroke.Color = if view.supporter == true
+		then Color.fromHex(Palette.Nameplate.supporter)
+		elseif view.founder == true then Color.fromHex(Palette.Nameplate.founder)
+		else Theme.Ink
+	frameStroke.Thickness = if view.supporter == true or view.founder == true then 5 else 3
+	drawGear(if type(view.gear) == "table" then view.gear else {})
+	showModel(heroId, equipped)
+end
+
+local function clearView()
+	nameLabel.Text = "…"
+	infoLabel.Text = ""
+	titleLabel.Text = ""
+	frameStroke.Color = Theme.Ink
+	drawGear({})
+	viewTrove:Clean()
+	model = nil
+	waitLabel.Text = "…"
+	waitLabel.Visible = true
+end
+
+local function step(dt: number)
+	local m = model
+	if m == nil then
+		return
+	end
+	angle = (angle + dt * SPIN_SPEED) % (2 * math.pi)
+	m:PivotTo(CFrame.new(0, modelHeight / 2, 0) * CFrame.Angles(0, angle, 0))
+end
+
+---------------------------------------------------------------------------------------------
+-- Build
+
+local function build()
+	menu = Menu.new({
+		name = "Inspect",
+		title = "HERO",
+		displayOrder = 14,
+		width = MENU_W,
+		height = MENU_H,
+		controller = controller,
+	}, trove)
+
+	local left = Widgets.frame(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, Theme.Ink)
+	left.BackgroundTransparency = 0.5
+	Widgets.corner(left, 0.08)
+	frameStroke = Widgets.stroke(left, 3)
+
+	local vp = Instance.new("ViewportFrame")
+	vp.Name = "Viewport"
+	vp.BackgroundTransparency = 1
+	vp.Size = UDim2.new(1, 0, 1, -96)
+	vp.Ambient = Color3.fromRGB(205, 205, 215)
+	vp.LightColor = Color3.fromRGB(255, 244, 230)
+	vp.Parent = left
+	viewport = vp
+	local cam = Instance.new("Camera")
+	cam.FieldOfView = 40
+	cam.Parent = vp
+	vp.CurrentCamera = cam
+	viewCamera = cam
+	waitLabel = Widgets.label(vp, "Wait", "…", 60, UDim2.fromScale(1, 1), nil, true)
+
+	nameLabel = Widgets.label(left, "Name", "", 24, UDim2.new(1, -12, 0, 30), UDim2.new(0, 6, 1, -94), true)
+	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	nameLabel.TextWrapped = false
+	infoLabel = Widgets.label(left, "Info", "", 18, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -62), false)
+	titleLabel = Widgets.label(left, "Title", "", 16, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -34), false)
+	titleLabel.TextColor3 = Theme.Gold
+
+	local right = Widgets.frame(menu.body, "Gear", UDim2.fromScale(0.64, 1), UDim2.fromScale(0.36, 0))
+	local grid = Instance.new("UIGridLayout")
+	grid.CellSize = UDim2.new(0.5, -GAP, 0, CARD_H)
+	grid.CellPadding = UDim2.fromOffset(GAP, GAP)
+	grid.SortOrder = Enum.SortOrder.LayoutOrder
+	grid.Parent = right
+	for i, slot in Protocol.GearSlots do
+		local card = Widgets.frame(right, "Gear_" .. slot, UDim2.new(), nil, Theme.Panel)
+		card.LayoutOrder = i
+		Widgets.corner(card, 0.12)
+		local stroke = Widgets.stroke(card, 3)
+		local icon = Widgets.label(card, "Icon", "", 28, UDim2.fromOffset(40, 40), UDim2.fromOffset(4, 4), true)
+		local name = Widgets.label(card, "Name", "", 18, UDim2.new(1, -96, 0, 26), UDim2.fromOffset(46, 4), true)
+		name.TextXAlignment = Enum.TextXAlignment.Left
+		name.TextTruncate = Enum.TextTruncate.AtEnd
+		name.TextWrapped = false
+		local power = Widgets.label(card, "Power", "", 18, UDim2.fromOffset(60, 26), UDim2.new(1, -64, 0, 4), true)
+		local line = Widgets.label(card, "Line", "", 15, UDim2.new(1, -12, 0, 44), UDim2.fromOffset(6, 44), false)
+		line.TextXAlignment = Enum.TextXAlignment.Left
+		line.TextYAlignment = Enum.TextYAlignment.Top
+		gearCards[slot] = { frame = card, stroke = stroke, icon = icon, name = name, power = power, line = line }
+	end
+
+	-- Phones: stack the hero above the gear.
+	trove:Add(menu.onLayout(function(compact: boolean)
+		if compact then
+			left.Size = UDim2.new(1, 0, 0.42, -GAP)
+			right.Size = UDim2.fromScale(1, 0.58)
+			right.Position = UDim2.fromScale(0, 0.42)
+			grid.CellSize = UDim2.new(0.5, -GAP, 0, CARD_H - 16)
+		else
+			left.Size = UDim2.new(0.36, -GAP, 1, 0)
+			right.Size = UDim2.fromScale(0.64, 1)
+			right.Position = UDim2.fromScale(0.36, 0)
+			grid.CellSize = UDim2.new(0.5, -GAP, 0, CARD_H)
+		end
+	end))
+	trove:Add(menu.onClosed(function()
+		token += 1
+		viewTrove:Clean()
+		model = nil
+	end))
+end
+
+---------------------------------------------------------------------------------------------
+-- Public API
+
+function InspectController.open(userId: number)
+	if type(userId) ~= "number" or userId ~= userId then
+		return
+	end
+	if ClientState.isKilled("inspect") then
+		toast(UI.Toasts.featureOff)
+		return
+	end
+	if not ClientState.inHub() then
+		return -- hub only (07 §3.3)
+	end
+	-- One menu at a time: a fresh open replaces whatever is showing.
+	if menu.isOpen() then
+		menu.close()
+	end
+	menu.open()
+	clearView()
+	menu.openTrove:Connect(RunService.Heartbeat, step)
+	local Input = controller("InputController")
+	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
+		GuiService.SelectedObject = menu.closeToy.button
+	end
+	token += 1
+	local my = token
+	task.spawn(function()
+		local ok, result = pcall(function()
+			return Remotes.wait().Request:InvokeServer(Protocol.RequestKind.Inspect, userId)
+		end)
+		if my ~= token or not menu.isOpen() then
+			return
+		end
+		if ok and type(result) == "table" and result.ok and type(result.data) == "table" then
+			drawView(result.data)
+		else
+			local err = if ok and type(result) == "table" then result.err else nil
+			toast((err and (UI.Errors :: any)[err]) or "Try again")
+			menu.close()
+		end
+	end)
+end
+
+function InspectController.close()
+	menu.close()
+end
+
+function InspectController.isOpen(): boolean
+	return menu ~= nil and menu.isOpen()
+end
+
+---------------------------------------------------------------------------------------------
+-- Lifecycle
+
+function InspectController.Init(reg: Types.Registry)
+	registry = reg
+	build()
+end
+
+function InspectController.Start()
+	trove:Add(ClientState.onChanged(function(what: string)
+		if not menu.isOpen() then
+			return
+		end
+		local killed = what == "live" and ClientState.isKilled("inspect")
+		if killed or (what == "room" and not ClientState.inHub()) then
+			menu.close()
+		end
+	end))
+	trove:Add(StateEvents.on(Protocol.StateEvent.Teleport, function()
+		menu.close()
+	end))
+end
+
+function InspectController.Destroy()
+	menu.close()
+	trove:Clean()
+end
+
+return InspectController

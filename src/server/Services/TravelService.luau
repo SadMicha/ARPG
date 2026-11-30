@@ -7,6 +7,10 @@
 --                  for the whole party. TeleportData carries ONLY the runId lookup key.
 --   Run -> Hub   : one TeleportAsync for the whole group, so friends land on the same hub server.
 --   Prologue/Dev : a returning player (prologueDone) goes to the hub at once.
+--   [v3] Climb   : toClimb picks the Floor's biome and Twist from the run seed (Logic/ClimbScaling,
+--                  Logic/Twists) and travels like a zone; from inside a run ("Next Floor") it
+--                  restarts in place like "Next Zone". The "climb" kill switch is checked first.
+--                  Coralcrest zones (cc1..cc3) travel exactly like Glimmerwood ones.
 --   Failure      : TeleportInitFailed or a thrown call -> retry Places.Teleport.retries times after
 --                  Places.Teleport.backoff[i] s -> TravelFailed "Try again". Before the teleport
 --                  each profile is saved and unlocked (DataService.releaseForTeleport) so the
@@ -25,7 +29,11 @@ local Protocol = require(Shared.Net.Protocol)
 local StateEvents = require(Shared.Net.StateEvents)
 local Places = require(Shared.Config.Places)
 local Glimmerwood = require(Shared.Config.Glimmerwood)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local Climb = require(Shared.Config.Climb)
 local UIConfig = require(Shared.Config.UI)
+local ClimbScaling = require(Shared.Logic.ClimbScaling)
+local Twists = require(Shared.Logic.Twists)
 local PlaceKind = require(Shared.Util.PlaceKind)
 
 local SE = Protocol.StateEvent
@@ -39,6 +47,8 @@ local MEMORY_RETRIES = 3
 local MEMORY_BACKOFF = 0.5
 local MAX_RUN_ID_LENGTH = 64 -- GUIDs are 36; anything longer in TeleportData is junk
 local ARRIVE_POLL = 0.25
+-- [v3] Travel screen title of a climb (no Config/UI string for it yet; reported).
+local CLIMB_SCREEN_TEXT = "Prism Climb - Floor %d"
 
 local TravelService = {}
 
@@ -61,6 +71,27 @@ local handoffMap: MemoryStoreSortedMap? = nil
 
 local function svc(name: string): any
 	return registry and registry.Services[name]
+end
+
+-- Zone ids that start a normal run: every Glimmerwood and Coralcrest zone (never "climb").
+local function zoneDef(zoneId: any): any
+	if type(zoneId) ~= "string" then
+		return nil
+	end
+	return (Glimmerwood.Zones :: any)[zoneId] or (Coralcrest.Zones :: any)[zoneId]
+end
+
+-- [v3] LiveConfig kill switch (contract §0); no LiveConfigService = nothing killed.
+local function killed(feature: string): boolean
+	local Live = svc("LiveConfigService")
+	return Live ~= nil and Live.isKilled ~= nil and Live.isKilled(feature) == true
+end
+
+local function isValidFloorNumber(floor: any): boolean
+	return type(floor) == "number"
+		and floor == math.floor(floor)
+		and floor >= Climb.MinFloor
+		and floor <= Climb.MaxFloor
 end
 
 local function present(player: Player): boolean
@@ -104,9 +135,12 @@ local function stillHere(players: { Player }): { Player }
 	return out
 end
 
-local function travelScreen(players: { Player }, target: string, zoneId: string?)
-	local zone = if zoneId then (Glimmerwood.Zones :: any)[zoneId] else nil
+local function travelScreen(players: { Player }, target: string, zoneId: string?, floor: number?)
+	local zone = zoneDef(zoneId)
 	local text = if zone then zone.name else UIConfig.Toasts.travelling
+	if zoneId == Climb.ZoneId and floor then
+		text = string.format(CLIMB_SCREEN_TEXT, floor)
+	end
 	for _, p in players do
 		StateEvents.send(p, SE.Teleport, { target = target, text = text, zoneId = zoneId })
 		StateEvents.send(p, SE.Countdown, { seconds = Teleport.screenSeconds, reason = "travel" })
@@ -214,7 +248,14 @@ local function sanitizeHandoff(raw: any, runId: string): Handoff?
 	if type(raw) ~= "table" then
 		return nil
 	end
-	if raw.runId ~= runId or type(raw.zoneId) ~= "string" or (Glimmerwood.Zones :: any)[raw.zoneId] == nil then
+	if raw.runId ~= runId or type(raw.zoneId) ~= "string" then
+		return nil
+	end
+	local isClimb = raw.zoneId == Climb.ZoneId
+	if not isClimb and zoneDef(raw.zoneId) == nil then
+		return nil
+	end
+	if isClimb and not isValidFloorNumber(raw.floor) then
 		return nil
 	end
 	if type(raw.members) ~= "table" or type(raw.seed) ~= "number" or type(raw.createdAt) ~= "number" then
@@ -229,7 +270,7 @@ local function sanitizeHandoff(raw: any, runId: string): Handoff?
 	if #members == 0 then
 		return nil
 	end
-	return {
+	local h: Handoff = {
 		runId = runId,
 		partyId = if type(raw.partyId) == "string" then raw.partyId else "",
 		zoneId = raw.zoneId,
@@ -238,6 +279,19 @@ local function sanitizeHandoff(raw: any, runId: string): Handoff?
 		seed = raw.seed,
 		createdAt = raw.createdAt,
 	}
+	if isClimb then
+		h.floor = raw.floor
+		-- Biome and Twist are re-derived from the seed when missing or unknown: same seed, same floor.
+		local biome = raw.biome
+		h.biome = if type(biome) == "string" and table.find(Climb.Biomes, biome)
+			then biome
+			else ClimbScaling.pickBiome(raw.seed, Climb.Biomes)
+		local twist = raw.twist
+		h.twist = if type(twist) == "string" and (Climb.Twists :: any)[twist] ~= nil
+			then twist
+			else Twists.pick(raw.floor, raw.seed, Climb.TwistOrder, Climb.TwistFromFloor)
+	end
+	return h
 end
 
 local function readHandoff(runId: string): Handoff?
@@ -273,6 +327,16 @@ local function newHandoff(players: { Player }, zoneId: string, partyId: string?)
 		seed = Random.new():NextInteger(1, 2 ^ 31 - 1),
 		createdAt = os.time(),
 	}
+end
+
+-- [v3] A Prism Climb hand-off: the biome and the Twist come from the seed (contract §5.16), so
+-- every server that rebuilds this floor gets the same rooms and the same rule change.
+local function newClimbHandoff(players: { Player }, floor: number, partyId: string?): Handoff
+	local h = newHandoff(players, Climb.ZoneId, partyId)
+	h.floor = floor
+	h.biome = ClimbScaling.pickBiome(h.seed, Climb.Biomes)
+	h.twist = Twists.pick(floor, h.seed, Climb.TwistOrder, Climb.TwistFromFloor)
+	return h
 end
 
 ---------------------------------------------------------------------------------------------
@@ -395,7 +459,7 @@ local function runTrip(players: { Player }, handoff: Handoff)
 			fail(players, "ReserveServer: " .. tostring(code))
 			return
 		end
-		travelScreen(players, "run", handoff.zoneId)
+		travelScreen(players, "run", handoff.zoneId, handoff.floor)
 		local group = stillHere(players)
 		releaseAll(group)
 		local options = Instance.new("TeleportOptions")
@@ -409,7 +473,7 @@ local function runTrip(players: { Player }, handoff: Handoff)
 		end
 		return
 	end
-	travelScreen(players, "run", handoff.zoneId)
+	travelScreen(players, "run", handoff.zoneId, handoff.floor)
 	local group = stillHere(players)
 	if #group == 0 then
 		return
@@ -661,7 +725,7 @@ end
 
 -- Hub -> Run. Returns at once; the trip (screen, hand-off, teleport or in-place start) runs async.
 function TravelService.toRun(players: { Player }, zoneId: string, partyId: string?): (boolean, string?)
-	if type(zoneId) ~= "string" or (Glimmerwood.Zones :: any)[zoneId] == nil then
+	if zoneDef(zoneId) == nil then
 		return false, "zoneLocked"
 	end
 	if not PlaceKind.canTeleport("Run") and not PlaceKind.hosts("run") then
@@ -684,19 +748,17 @@ function TravelService.toRun(players: { Player }, zoneId: string, partyId: strin
 	return true, nil
 end
 
--- The "Next Zone" portal: the run restarts here with the next zone (no teleport, 04 §2.3).
-function TravelService.toNextZone(players: { Player }, zoneId: string)
-	if type(zoneId) ~= "string" or (Glimmerwood.Zones :: any)[zoneId] == nil then
-		warn("[TravelService] toNextZone: unknown zone", zoneId)
-		return
-	end
-	local group = claim(players)
-	if #group == 0 then
-		return
-	end
+-- Restarts the group's run here with a new hand-off (no teleport, 04 §2.3): "Next Zone" and
+-- "Next Floor". makeHandoff builds it from the players still here and the previous party id.
+local function restartInPlace(
+	group: { Player },
+	zoneId: string,
+	floor: number?,
+	makeHandoff: (here: { Player }, partyId: string?) -> Handoff
+)
 	local previous = handoffs[group[1]]
 	spawnTrip(group, function()
-		travelScreen(group, "run", zoneId)
+		travelScreen(group, "run", zoneId, floor)
 		local here = stillHere(group)
 		if #here == 0 then
 			return
@@ -707,7 +769,7 @@ function TravelService.toNextZone(players: { Player }, zoneId: string)
 				Zone.leaveRun(p)
 			end
 		end
-		local handoff = newHandoff(here, zoneId, previous and previous.partyId or nil)
+		local handoff = makeHandoff(here, previous and previous.partyId or nil)
 		if previous then
 			-- Keep the party's leader through the restart.
 			local leader = Players:GetPlayerByUserId(previous.leaderUserId)
@@ -717,11 +779,72 @@ function TravelService.toNextZone(players: { Player }, zoneId: string)
 		end
 		local ok, err = startRunLocally(here, handoff)
 		if not ok then
-			fail(here, "next zone: " .. tostring(err))
+			fail(here, "restart: " .. tostring(err))
 			-- Deferred: spawnTrip releases the group right after this function returns.
 			task.defer(TravelService.toHub, here)
 		end
 	end)
+end
+
+-- The "Next Zone" portal: the run restarts here with the next zone (no teleport, 04 §2.3).
+function TravelService.toNextZone(players: { Player }, zoneId: string)
+	if zoneDef(zoneId) == nil then
+		warn("[TravelService] toNextZone: unknown zone", zoneId)
+		return
+	end
+	local group = claim(players)
+	if #group == 0 then
+		return
+	end
+	restartInPlace(group, zoneId, nil, function(here: { Player }, partyId: string?): Handoff
+		return newHandoff(here, zoneId, partyId)
+	end)
+end
+
+-- [v3] Hub -> a Prism Climb Floor, or "Next Floor" from inside a climb (restarts in place). Floor
+-- rules (climb.unlocked, bestFloor + 1) are PartyService's / ZoneService's; this checks the range
+-- and the kill switch so no caller can start a switched-off climb.
+function TravelService.toClimb(players: { Player }, floor: number, partyId: string?): (boolean, string?)
+	if killed("climb") then
+		return false, "featureOff"
+	end
+	if not isValidFloorNumber(floor) then
+		return false, "floorLocked"
+	end
+	if not PlaceKind.canTeleport("Run") and not PlaceKind.hosts("run") then
+		return false, "unavailable"
+	end
+	local Zone = svc("ZoneService")
+	local inRun = PlaceKind.get() == "Run"
+	if not inRun and Zone and Zone.getRun then
+		for _, p in players do
+			if typeof(p) == "Instance" and p:IsA("Player") and Zone.getRun(p) ~= nil then
+				inRun = true
+				break
+			end
+		end
+	end
+	local group = claim(players)
+	if #group == 0 then
+		return false, "busy"
+	end
+	local Analytics = svc("AnalyticsService")
+	if Analytics then
+		for _, p in group do
+			Analytics.event(p, "climbStart:" .. floor)
+		end
+	end
+	if inRun then
+		restartInPlace(group, Climb.ZoneId, floor, function(here: { Player }, previousParty: string?): Handoff
+			return newClimbHandoff(here, floor, partyId or previousParty)
+		end)
+		return true, nil
+	end
+	local handoff = newClimbHandoff(group, floor, partyId)
+	spawnTrip(group, function()
+		runTrip(group, handoff)
+	end)
+	return true, nil
 end
 
 function TravelService.getHandoff(player: Player): Types.PartyHandoff?

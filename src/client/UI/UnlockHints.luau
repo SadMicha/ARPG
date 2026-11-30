@@ -6,6 +6,7 @@
 -- entry on purpose.
 
 local Glyphs = require(script.Parent.Glyphs)
+local Text = require(script.Parent.Text)
 
 export type Hint = {
 	id: string, -- Config/Progression.UnlockLadder system id
@@ -93,6 +94,18 @@ local LIST: { Hint } = {
 		gamepad = "Daily Goals! Visit the Board, press %s.",
 		key = "interact",
 	},
+	-- [v3] L15: the Shop station opens (looks only; the guide never prompts a purchase).
+	{
+		id = "shop",
+		station = "shop",
+		firstOpen = "shop",
+		ghost = "station",
+		icon = Glyphs.ActionIcon.shop,
+		touch = "New looks! Walk to the Shop.",
+		keyboard = "New looks! Visit the Shop, press %s.",
+		gamepad = "New looks! Visit the Shop, press %s.",
+		key = "interact",
+	},
 }
 
 local BY_ID: { [string]: Hint } = {}
@@ -110,9 +123,9 @@ end
 -- The prompt line for this device ("Touch" | "KeyboardMouse" | "Gamepad").
 function UnlockHints.text(hint: Hint, device: string): string
 	if device == "Touch" then
-		return hint.touch
+		return Text.tr(hint.touch)
 	end
-	local template = if device == "Gamepad" then hint.gamepad else hint.keyboard
+	local template = Text.tr(if device == "Gamepad" then hint.gamepad else hint.keyboard)
 	if hint.key and string.find(template, "%s", 1, true) then
 		local key = Glyphs.keyFor(hint.key, device) or "?"
 		return string.format(template, key)

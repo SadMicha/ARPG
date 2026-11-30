@@ -24,6 +24,14 @@
 --   ClientState.zone()                -> { zoneId, name, level }? while in a zone run (ZoneStart/ZoneEnd)
 --   ClientState.badLuck()             -> (meter, pityAt)
 --   ClientState.firstOpenDone(id)     -> boolean (tutorial.firstOpens[id])
+-- [v3] Beta accessors (onChanged adds "welcome" | "live" | "cosmetics" | "climb" | "lantern" | "twist"):
+--   ClientState.welcomeGift()         -> the last StateEvent WelcomeGift payload (or nil before L11)
+--   ClientState.liveConfig()          -> { kill, goldRush, doubleGoals } (StateEvent LiveConfig; defaults
+--                                        until the first one) ; ClientState.isKilled(feature) -> boolean
+--   ClientState.climb()               -> Types.ClimbSave? (ClimbState / Unlock "climb")
+--   ClientState.stashSize()           -> Stash slots (profile.stashTabs × Items.StashTabSize)
+--   ClientState.lantern()             -> the active StateEvent Lantern payload, or nil
+--   ClientState.twist()               -> the current climb's StateEvent Twist payload, or nil
 -- The server owns the truth: never edit the returned tables.
 
 local Players = game:GetService("Players")
@@ -38,6 +46,9 @@ local Progression = require(Shared.Config.Progression)
 local Unlocks = require(Shared.Logic.Unlocks)
 local Loot = require(Shared.Config.Loot)
 local PlaceKind = require(Shared.Util.PlaceKind)
+local Items = require(Shared.Config.Items)
+local LiveConfig = require(Shared.Config.LiveConfig)
+local LiveConfigMerge = require(Shared.Logic.LiveConfigMerge)
 
 type ClientProfile = Types.ClientProfile
 type HeroSave = Types.HeroSave
@@ -62,6 +73,10 @@ local currentParty: Types.PartyView? = nil
 local dailyBonusReady = 0
 local currentZone: { zoneId: string, name: string, level: number }? = nil
 local badLuckPityAt = Loot.BadLuckPityAt
+local welcomeView: { [string]: any }? = nil
+local liveValues: { [string]: any } = LiveConfigMerge.clientView(LiveConfig.Defaults :: any, LiveConfig.ClientKeys)
+local lanternState: { [string]: any }? = nil
+local twistState: { [string]: any }? = nil
 local listeners: { (string) -> () } = {}
 local started = false
 local loadedEvent = Instance.new("BindableEvent")
@@ -343,6 +358,86 @@ local function start()
 			currentZone = nil
 			emit("zone")
 		end
+		if lanternState ~= nil or twistState ~= nil then
+			lanternState, twistState = nil, nil
+			emit("lantern")
+			emit("twist")
+		end
+	end)
+
+	-- Beta [v3] -------------------------------------------------------------------------------
+	StateEvents.on(E.WelcomeGift, function(ev)
+		welcomeView = ev
+		local p = profile
+		if p and p.welcome and type(ev.claimed) == "number" then
+			p.welcome.claimed = ev.claimed
+		end
+		emit("welcome")
+	end)
+	StateEvents.on(E.LiveConfig, function(ev)
+		for _, key in LiveConfig.ClientKeys do
+			if ev[key] ~= nil then
+				liveValues[key] = ev[key]
+			end
+		end
+		emit("live")
+	end)
+	StateEvents.on(E.CosmeticsChanged, function(ev)
+		local p = profile
+		if p then
+			p.cosmetics.owned = ev.owned or p.cosmetics.owned
+			p.cosmetics.equipped = ev.equipped or p.cosmetics.equipped
+			if type(ev.supporter) == "boolean" then
+				p.supporter = ev.supporter
+			end
+		end
+		emit("cosmetics")
+	end)
+	StateEvents.on(E.StashTabs, function(ev)
+		local p = profile
+		if p and type(ev.tabs) == "number" then
+			p.stashTabs = ev.tabs
+		end
+		emit("stash")
+	end)
+	StateEvents.on(E.ClimbState, function(ev)
+		local p = profile
+		if p then
+			local c = p.climb
+			if c == nil then
+				c = { unlocked = false, bestFloor = 0, bestTime = 0, boardScore = 0, milestones = {} }
+				p.climb = c
+			end
+			assert(c ~= nil, "unreachable")
+			c.unlocked = ev.unlocked == true
+			c.bestFloor = tonumber(ev.bestFloor) or c.bestFloor
+			c.bestTime = tonumber(ev.bestTime) or c.bestTime
+			p.world.highestFloor = c.bestFloor
+		end
+		emit("climb")
+	end)
+	StateEvents.on(E.Founder, function(ev)
+		local p = profile
+		if p then
+			p.founder = ev.founder == true
+		end
+		emit("cosmetics")
+	end)
+	StateEvents.on(E.Lantern, function(ev)
+		lanternState = if ev.on then ev else nil
+		emit("lantern")
+	end)
+	StateEvents.on(E.Twist, function(ev)
+		twistState = ev
+		emit("twist")
+	end)
+	StateEvents.on(E.Unlock, function(ev)
+		local p = profile
+		local c = p and p.climb
+		if c and ev.id == "climb" then
+			c.unlocked = true
+			emit("climb")
+		end
 	end)
 
 	task.spawn(function()
@@ -474,6 +569,45 @@ end
 function ClientState.firstOpenDone(id: string): boolean
 	start()
 	return profile ~= nil and profile.tutorial.firstOpens[id] == true
+end
+
+-- Beta [v3] -----------------------------------------------------------------------------------
+
+function ClientState.welcomeGift(): { [string]: any }?
+	start()
+	return welcomeView
+end
+
+function ClientState.liveConfig(): { [string]: any }
+	start()
+	return liveValues
+end
+
+-- UI hides a killed feature's button; the server refuses its requests anyway ("featureOff").
+function ClientState.isKilled(feature: string): boolean
+	start()
+	return LiveConfigMerge.isKilled(liveValues, feature)
+end
+
+function ClientState.climb(): Types.ClimbSave?
+	start()
+	return if profile then profile.climb else nil
+end
+
+function ClientState.stashSize(): number
+	start()
+	local tabs = if profile then profile.stashTabs else nil
+	return (tabs or Items.StashBaseTabs) * Items.StashTabSize
+end
+
+function ClientState.lantern(): { [string]: any }?
+	start()
+	return lanternState
+end
+
+function ClientState.twist(): { [string]: any }?
+	start()
+	return twistState
 end
 
 function ClientState.onChanged(fn: (string) -> ()): () -> ()

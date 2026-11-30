@@ -9,6 +9,12 @@
 -- LumenSquare, ZoneStart / run rooms -> Glimmerwood, prologue rooms -> SunfallCove; BossStart (boss
 -- or mini-boss) -> Boss, BossEnd -> back to the area track. New one-shots: Mox skills, Lumi chirps,
 -- party / forge / stash / daily / revive / portal / legendary sounds, per-archetype telegraphs.
+--
+-- [v3] The run track follows the zone's biome: Glimmerwood (gw*), Coralcrest (cc*) and, in Prism
+-- Climb, the floor's biome (ZoneStart.biome when the server sends it, else the first enemy biome we
+-- see); Keepers start the boss theme through BossStart. The ending scene ducks the music. New
+-- one-shots: Vela skills (cast sounds come from the skill ids), tide warning / splash, tide pools,
+-- bubbles, the sky crack, Twist reveal, floor clear, Lantern, Loot Sweep, gifts, shop, stage.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -36,6 +42,14 @@ local MUSIC_SWITCH_FADE = 1.0 -- seconds to crossfade between tracks
 local HEARTBEAT_INTERVAL = 1.0 -- low-Health heartbeat cadence
 local DUCK_FADE = 0.25
 local RUN_ROOM_SEPARATOR = ":" -- live run room ids look like "1:r3" (ARCHITECTURE §4)
+-- [v3]
+local ENDING_DUCK = 0.4 -- music level during the wordless ending (it is the moment, not the song)
+-- AIService marks the tide's sandbar circles with `tide = true` (not in Protocol: contract gap); a
+-- dedicated shape id or "tide" is accepted too, like in VFXController.
+local TIDE_SHAPE = 4
+local TIDE_WARN_DEDUPE = 0.5
+local BIOME_PROBE_INTERVAL = 1 -- climb without a biome in ZoneStart: look at enemies once a second
+local ZONE_PREFIX_TRACK: { [string]: string } = { gw = "Glimmerwood", cc = "Coralcrest" }
 
 local AudioController = {}
 
@@ -62,6 +76,12 @@ local KEY_CATEGORY: { [string]: string } = {
 	BarkHuh = "AllySkill",
 	BarkHup = "AllySkill",
 	BarkTada = "AllySkill",
+	-- [v3]
+	TideWarn = "Danger",
+	HitShell = "Hit",
+	BubblePop = "Hit",
+	ArrowRainTick = "Hit", -- 8 ticks/s: the hit rate cap keeps it from drowning everything
+	ConstellationBeam = "Hit",
 }
 local CATEGORY_GROUP: { [string]: string } = {
 	Danger = "Danger",
@@ -92,6 +112,15 @@ local UI_KEYS: { [string]: boolean } = {
 	Portal = true,
 	LumiChirp = true,
 	ChestOpen = true,
+	-- [v3]
+	TwistReveal = true,
+	FloorClear = true,
+	LanternOn = true,
+	LootSweep = true,
+	EquipBest = true,
+	GiftOpen = true,
+	ShopBuy = true,
+	StageSpotlight = true,
 }
 local LOOT_BY_RARITY = { "LootCommon", "LootMagic", "LootRare", "LootLegendary" }
 
@@ -112,6 +141,7 @@ local TRACK_AMBIENCE: { [string]: string } = {
 	SunfallCove = "SunfallCove",
 	LumenSquare = "LumenSquare",
 	Glimmerwood = "Glimmerwood",
+	Coralcrest = "Coralcrest",
 }
 
 -- trackKey -> { explore, fight? } AssetIds.Music keys (Config/Audio.Tracks)
@@ -163,6 +193,12 @@ local duckTids: { [number]: boolean } = {}
 local duckCount = 0
 local duckLevel = 1
 local lastHeartbeatAt = 0
+-- [v3]
+local runTrack = "Glimmerwood" -- the current run's biome track (ZoneStart)
+local probeBiome = false -- Prism Climb without a biome hint: learn it from the first enemy
+local probeAccumulator = 0
+local endingDucked = false
+local lastTideWarnAt = -math.huge
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -314,6 +350,9 @@ local function updateMusic(dt: number, now: number)
 	end
 	-- Danger ducks Music during boss wind-ups (06 §13).
 	local wantDuck = if duckCount > 0 then 1 - Audio.DangerDucksMusic else 1
+	if endingDucked then
+		wantDuck = math.min(wantDuck, ENDING_DUCK)
+	end
 	if duckLevel ~= wantDuck then
 		local step = dt / DUCK_FADE
 		duckLevel = if wantDuck < duckLevel
@@ -445,7 +484,7 @@ local function trackForRoom(roomId: string): string?
 	elseif roomId == "hub" then
 		return "LumenSquare"
 	elseif string.find(roomId, RUN_ROOM_SEPARATOR, 1, true) then
-		return "Glimmerwood"
+		return runTrack
 	end
 	return "SunfallCove"
 end
@@ -460,7 +499,7 @@ local function initialTrack(profile: Types.ClientProfile?): string
 	if kind == "Hub" then
 		return "LumenSquare"
 	elseif kind == "Run" then
-		return "Glimmerwood"
+		return runTrack
 	elseif kind == "Prologue" then
 		return "SunfallCove"
 	end
@@ -487,6 +526,45 @@ local function syncFromProfile()
 	end
 	if currentTrack == nil then
 		AudioController.playMusic(initialTrack(profile))
+	end
+end
+
+-- [v3] The run track for a ZoneStart: its biome hint, else the zone id prefix (gw / cc).
+local function trackForZone(ev: { [string]: any }): string?
+	local biome = ev.biome
+	if type(biome) == "string" and TRACKS[biome] then
+		return biome
+	end
+	local zoneId = ev.zoneId
+	return if type(zoneId) == "string" then ZONE_PREFIX_TRACK[string.sub(zoneId, 1, 2)] else nil
+end
+
+-- [v3] Prism Climb without a biome hint: the first biome enemy on the floor names the track.
+local probeEntries: { { id: number, x: number, z: number, kind: string } } = {}
+local function probeClimbBiome(dt: number)
+	if not probeBiome then
+		return
+	end
+	probeAccumulator += dt
+	if probeAccumulator < BIOME_PROBE_INTERVAL then
+		return
+	end
+	probeAccumulator = 0
+	local Renderer = controller("EntityRenderer")
+	if Renderer == nil or Renderer.getAll == nil or Renderer.getTypeId == nil then
+		return
+	end
+	local n = Renderer.getAll(probeEntries)
+	for i = 1, n do
+		local key = Enemies.TypeIdToKey[Renderer.getTypeId(probeEntries[i].id)]
+		local def = if key then (Enemies :: any)[key] else nil
+		local biome = def and def.biome
+		if type(biome) == "string" and TRACKS[biome] then
+			probeBiome = false
+			runTrack = biome
+			setAreaTrack(biome)
+			return
+		end
 	end
 end
 
@@ -560,6 +638,7 @@ function AudioController.Start()
 		updateMusic(dt, now)
 		updateHeartbeatSound(now)
 		updateCountdown(now)
+		probeClimbBiome(dt)
 	end)
 
 	trove:Add(StateEvents.on(E.LootDropped, function(ev)
@@ -590,7 +669,17 @@ function AudioController.Start()
 		local Renderer = controller("EntityRenderer")
 		local entityId = tonumber(ev.entityId) or 0
 		local isBoss = Renderer and Renderer.isBoss and Renderer.isBoss(entityId)
-		AudioController.play(telegraphSound(entityId, isBoss == true), at(ev))
+		local tide = ev.shape == TIDE_SHAPE or ev.shape == "tide" or ev.tide == true
+		if tide then
+			-- One event per sandbar arrives together: one warning sound is enough.
+			local now = os.clock()
+			if now - lastTideWarnAt > TIDE_WARN_DEDUPE then
+				lastTideWarnAt = now
+				AudioController.play("TideWarn", at(ev))
+			end
+		else
+			AudioController.play(telegraphSound(entityId, isBoss == true), at(ev))
+		end
 		if isBoss and type(ev.tid) == "number" and not duckTids[ev.tid] then
 			duckTids[ev.tid] = true
 			duckCount += 1
@@ -620,6 +709,8 @@ function AudioController.Start()
 		table.clear(duckTids)
 		duckCount = 0
 		bossActive = false
+		endingDucked = false
+		probeBiome = false
 		AudioController.play("Portal")
 		if ev.target == "hub" then
 			AudioController.playMusic("LumenSquare")
@@ -628,8 +719,12 @@ function AudioController.Start()
 		end
 		-- "run": the Glimmerwood track starts with ZoneStart / the first run room.
 	end))
-	trove:Add(StateEvents.on(E.ZoneStart, function()
-		setAreaTrack("Glimmerwood")
+	trove:Add(StateEvents.on(E.ZoneStart, function(ev)
+		local track = trackForZone(ev)
+		probeBiome = track == nil
+		probeAccumulator = 0
+		runTrack = track or runTrack
+		setAreaTrack(runTrack)
 	end))
 	trove:Add(ClientState.onChanged(function(what: string)
 		if what == "room" then
@@ -731,6 +826,51 @@ function AudioController.Start()
 	trove:Add(StateEvents.on(E.SummonSpawned, function(ev)
 		if ev.ownerUserId == localPlayer.UserId and ev.kind == "gizmo" then
 			AudioController.play("GizmoRebuild")
+		end
+	end))
+
+	-- [v3] one-shots ---------------------------------------------------------------------------
+	trove:Add(StateEvents.on(E.Twist, function(ev)
+		if type(ev.twistId) == "string" then
+			AudioController.play("TwistReveal")
+		end
+	end))
+	trove:Add(StateEvents.on(E.FloorClear, function()
+		AudioController.play("FloorClear")
+	end))
+	trove:Add(StateEvents.on(E.Lantern, function(ev)
+		if ev.on == true then
+			AudioController.play("LanternOn")
+		end
+	end))
+	trove:Add(StateEvents.on(E.LootSweep, function(ev)
+		if type(ev.itemIds) == "table" and #ev.itemIds > 0 then
+			AudioController.play("LootSweep")
+		end
+	end))
+	trove:Add(StateEvents.on(E.WelcomeGift, function(ev)
+		if type(ev.gotIndex) == "number" then
+			AudioController.play("GiftOpen")
+		end
+	end))
+	trove:Add(StateEvents.on(E.ShopGranted, function()
+		AudioController.play("ShopBuy")
+	end))
+	trove:Add(StateEvents.on(E.ShowoffCard, function(ev)
+		if ev.userId == localPlayer.UserId and ev.card ~= nil then
+			AudioController.play("StageSpotlight")
+		end
+	end))
+	trove:Add(StateEvents.on(E.EndingScene, function(ev)
+		local B = Protocol.EndingBeat
+		local beat = tonumber(ev.beat)
+		if beat == B.Done then
+			endingDucked = false
+		elseif beat ~= nil then
+			endingDucked = true
+			if beat == B.SkyCrack or beat == B.CrackOpens then
+				AudioController.play("CrackOpen")
+			end
 		end
 	end))
 

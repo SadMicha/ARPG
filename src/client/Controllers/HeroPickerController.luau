@@ -2,10 +2,14 @@
 -- The Hero station screen (05 §5.2, 02 §1.2 / §5; ARCHITECTURE §6.14): your 4 buttons with their
 -- names, ✦ per picked Spark and "! Spark" on waiting ones (opens SparkController), the Special line,
 -- **Change Sparks** (free Respec, hub only) and **Switch hero**: one card per hero in
--- Heroes.Order. Mox is locked until a hero reaches Heroes.SecondHeroStartLevel and says so; once
--- reachable he "Starts at level 6". Vela stays "Coming soon!". One tap switches (Intent
--- SwitchHero); the server checks hub + station range. First open = Simple Mode: the one useful
--- action glows, then "firstOpen:hero" is acked.
+-- Heroes.Order. A new hero is locked until any hero reaches Heroes.SecondHeroStartLevel and says
+-- so; once reachable it "Starts at level 6". One tap switches (Intent SwitchHero); the server
+-- checks hub + station range. First open = Simple Mode: the one useful action glows, then
+-- "firstOpen:hero" is acked.
+--
+-- [v3] All three launch heroes are playable: Vela joins at L6 like Mox (★★ shown on her card, the
+-- difficulty from Config/Heroes). The viewport wears the equipped skin for the active hero
+-- (cosmetics.equipped["skin:<hero>"]). Every word comes from UI/Text.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -31,6 +35,7 @@ local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
 local HeroViewport = require(UIFolder.HeroViewport)
+local Text = require(UIFolder.Text)
 
 -- Local layout constants (not in Config/UI; reported as contract gaps).
 local VIEW_W = 220
@@ -41,8 +46,7 @@ local SPARK_BTN_H = 36
 local HERO_CARD_H = 96
 local NARROW = 640 -- below this panel width the hero viewport hides to give the buttons room
 local SKILL_SLOTS = { "attack", "skill1", "skill2", "super" }
-local LOCKED_TEXT = "Reach level %d to unlock"
-local STARTS_TEXT = "Starts at level %d"
+local MAX_STARS = 3
 
 local HeroPickerController = {}
 
@@ -161,6 +165,18 @@ local function skillDef(slot: string): any
 	return id and (Skills :: any)[id]
 end
 
+local function showViewport()
+	local profile = ClientState.get()
+	local heroId = activeHeroId()
+	viewport.show(heroId, HeroViewport.skinFor(profile and profile.cosmetics, heroId))
+end
+
+local function stars(heroId: string): string
+	local def = heroDef(heroId)
+	local filled = math.clamp(if def then def.difficulty or 1 else 1, 1, MAX_STARS)
+	return string.rep(Glyphs.ActionIcon.star, filled) .. string.rep(Glyphs.ActionIcon.starEmpty, MAX_STARS - filled)
+end
+
 local function openSpark(slot: string)
 	local Spark = controller("SparkController")
 	if Spark and Spark.open then
@@ -216,7 +232,7 @@ local function buildTiles(order: number)
 			UDim2.new(0.25, -GAP, 0, SPARK_BTN_H),
 			UDim2.new(x, GAP / 2, 0, TILE_H + 6),
 			Theme.Gold,
-			"! Spark",
+			Text.get("sparkWaiting"),
 			18
 		)
 		sparkToy.label.TextColor3 = Theme.Ink
@@ -261,7 +277,7 @@ local function buildSpecial(order: number)
 		UDim2.fromOffset(128, 44),
 		UDim2.new(1, -128, 0, 4),
 		Theme.Gold,
-		"! Spark",
+		Text.get("sparkWaiting"),
 		18
 	)
 	specialSparkToy.label.TextColor3 = Theme.Ink
@@ -282,18 +298,18 @@ local function buildRespec(order: number)
 		UDim2.fromOffset(240, 48),
 		UDim2.fromOffset(0, 2),
 		Theme.Cyan,
-		Glyphs.ActionIcon.spark .. " Change Sparks",
+		Glyphs.ActionIcon.spark .. " " .. Text.get("changeSparks"),
 		20
 	)
 	respecToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(respecToy.label)
-	local note = Widgets.label(row, "Free", "Free, anytime in the hub.", 18, UDim2.new(1, -256, 1, 0), nil, false)
+	local note = Widgets.label(row, "Free", Text.get("freeInHub"), 18, UDim2.new(1, -256, 1, 0), nil, false)
 	note.Position = UDim2.fromOffset(252, 0)
 	note.TextXAlignment = Enum.TextXAlignment.Left
 	trove:Connect(respecToy.button.Activated, function()
 		if not ClientState.inHub() then
 			playSound("UIInvalid")
-			toast(UI.Toasts.sparkHubOnly, "info")
+			toast(Text.tr(UI.Toasts.sparkHubOnly), "info")
 			return
 		end
 		if not anyPick() then
@@ -314,7 +330,7 @@ local function onHeroCard(card: HeroCardView)
 	end
 	if def.playable ~= true then
 		playSound("UIInvalid")
-		toast(Heroes.ComingSoonText, "info")
+		toast(Text.tr(Heroes.ComingSoonText), "info")
 		return
 	end
 	if heroId == activeHeroId() or switchingTo ~= nil then
@@ -325,12 +341,12 @@ local function onHeroCard(card: HeroCardView)
 	if not hasSave and highestHeroLevel() < Heroes.SecondHeroStartLevel then
 		playSound("UIInvalid")
 		Widgets.wiggle(card.toy.button)
-		toast(string.format(LOCKED_TEXT, Heroes.SecondHeroStartLevel) .. "!", "lock")
+		toast(Text.f("reachLevel", Heroes.SecondHeroStartLevel) .. "!", "lock")
 		return
 	end
 	if not ClientState.inHub() then
 		playSound("UIInvalid")
-		toast(UI.Toasts.hubOnly, "info")
+		toast(Text.tr(UI.Toasts.hubOnly), "info")
 		return
 	end
 	stopGlow()
@@ -407,7 +423,7 @@ local function refreshTiles()
 	for _, tile in tiles do
 		local skill = skillDef(tile.slot)
 		tile.icon.Text = Glyphs.skillIcon(heroId, tile.slot)
-		tile.name.Text = if skill then skill.name else "?"
+		tile.name.Text = if skill then Text.tr(skill.name) else "?"
 		local unlocked = ClientState.isUnlocked(tile.slot)
 		tile.icon.TextTransparency = if unlocked then 0 else 0.6
 		tile.badge.Text = if pickOf(tile.slot)
@@ -422,13 +438,13 @@ local function refreshTiles()
 	-- One sentence + cooldown, then its Spark (05 §6 skill tooltip; ≤ 15 words, no formulas).
 	local skill = skillDef(selectedSlot)
 	if skill then
-		local line = string.format("%s: %s", skill.name, skill.description)
+		local line = string.format("%s: %s", Text.tr(skill.name), Text.tr(skill.description or ""))
 		if skill.cooldown and skill.cooldown > 0 then
-			line ..= string.format("  ⟳ %d s", math.floor(skill.cooldown + 0.5))
+			line ..= Text.f("cooldownSeconds", math.floor(skill.cooldown + 0.5))
 		end
 		local option = sparkOption(selectedSlot)
 		if option then
-			line ..= string.format("\n%s %s: %s", Glyphs.ActionIcon.spark, option.name, option.text)
+			line ..= string.format("\n%s %s: %s", Glyphs.ActionIcon.spark, Text.tr(option.name), Text.tr(option.text))
 		end
 		detail.Text = line
 	else
@@ -440,9 +456,9 @@ local function refreshSpecial()
 	local def = heroDef(activeHeroId())
 	local special = def and def.special
 	local option = sparkOption("special")
-	local text = if special then string.format("SPECIAL: %s — %s", special.name, special.description) else ""
+	local text = if special then Text.f("specialLine", Text.tr(special.name), Text.tr(special.description)) else ""
 	if option then
-		text ..= string.format("\n%s %s", Glyphs.ActionIcon.spark, option.name)
+		text ..= string.format("\n%s %s", Glyphs.ActionIcon.spark, Text.tr(option.name))
 	end
 	specialLabel.Text = text
 	specialSparkToy.button.Visible = isWaiting("special")
@@ -458,21 +474,21 @@ local function refreshHeroCards()
 		local status = ""
 		local color = Theme.Panel
 		if def == nil or def.playable ~= true then
-			status = Heroes.ComingSoonText
+			status = Text.tr(Heroes.ComingSoonText)
 			color = Theme.Disabled
 		elseif switchingTo == card.heroId then
 			status = "…"
 		elseif card.heroId == active then
-			status = string.format("Playing · Lv %d", if save then save.level else ClientState.stats.level)
+			status = Text.f("playingLv", if save then save.level else ClientState.stats.level)
 			color = Theme.darken(Theme.Cyan, 0.45)
 		elseif save then
-			status = string.format("Lv %d · Tap to play", save.level)
+			status = Text.f("tapToPlay", save.level)
 		elseif highest < Heroes.SecondHeroStartLevel then
 			-- A clear reason, not just a padlock (05 §6 station tooltip rule).
-			status = Glyphs.ActionIcon.lock .. " " .. string.format(LOCKED_TEXT, Heroes.SecondHeroStartLevel)
+			status = Glyphs.ActionIcon.lock .. " " .. Text.f("reachLevel", Heroes.SecondHeroStartLevel)
 			color = Theme.Disabled
 		else
-			status = string.format(STARTS_TEXT, Heroes.SecondHeroStartLevel)
+			status = Text.f("startsAt", Heroes.SecondHeroStartLevel) .. "  " .. stars(card.heroId)
 		end
 		card.status.Text = status
 		card.toy.setColor(color)
@@ -486,10 +502,10 @@ refresh = function()
 		return
 	end
 	local def = heroDef(activeHeroId())
-	menu.title.Text = string.format(
-		"HERO: %s, %s · Lv %d · %s %d",
+	menu.title.Text = Text.f(
+		"heroTitle",
 		if def then def.name else "?",
-		if def and def.title then def.title else "",
+		if def and def.title then Text.tr(def.title) else "",
 		ClientState.stats.level,
 		Glyphs.ActionIcon.power,
 		ClientState.stats.power
@@ -500,7 +516,7 @@ refresh = function()
 	respecToy.setColor(if ClientState.inHub() then Theme.Cyan else Theme.Disabled)
 	refreshHeroCards()
 	if viewport.frame.Visible then
-		viewport.show(activeHeroId())
+		showViewport()
 	end
 end
 
@@ -537,7 +553,7 @@ local function layout(compact: boolean)
 		column.Size = UDim2.new(1, -(VIEW_W + GAP), 1, 0)
 		column.Position = UDim2.fromOffset(VIEW_W + GAP, 0)
 		if menu.isOpen() then
-			viewport.show(activeHeroId())
+			showViewport()
 		end
 	else
 		viewport.hide()
@@ -554,7 +570,7 @@ function HeroPickerController.open()
 		return
 	end
 	if not ClientState.isUnlocked("heroStation") then
-		toast(string.format(UI.Toasts.slotLocked, Heroes.SecondHeroStartLevel), "lock")
+		toast(string.format(Text.tr(UI.Toasts.slotLocked), Heroes.SecondHeroStartLevel), "lock")
 		return
 	end
 	local Bag = controller("BagController")
@@ -607,7 +623,7 @@ function HeroPickerController.Init(reg: Types.Registry)
 	registry = reg
 	menu = Menu.new({
 		name = "HeroScreen",
-		title = "HERO",
+		title = Text.get("actHero"),
 		displayOrder = 12,
 		width = 880,
 		height = 540,
@@ -632,12 +648,12 @@ function HeroPickerController.Init(reg: Types.Registry)
 	list.Padding = UDim.new(0, 6)
 	list.Parent = column
 
-	sectionLabel("YOUR BUTTONS", 1)
+	sectionLabel(Text.get("yourButtons"), 1)
 	buildTiles(2)
 	buildDetail(3)
 	buildSpecial(4)
 	buildRespec(5)
-	sectionLabel("SWITCH HERO", 6)
+	sectionLabel(Text.get("switchHero"), 6)
 	buildHeroCards(7)
 
 	trove:Add(menu.onLayout(layout))
@@ -653,6 +669,7 @@ function HeroPickerController.Start()
 			or what == "stats"
 			or what == "level"
 			or what == "room"
+			or what == "cosmetics"
 		then
 			refresh()
 		end
@@ -663,7 +680,7 @@ function HeroPickerController.Start()
 		switchingTo = nil
 		playSound("Unlock")
 		if created then
-			toast(string.format(UI.Toasts.heroCreated, Heroes.SecondHeroStartLevel), "unlock")
+			toast(string.format(Text.tr(UI.Toasts.heroCreated), Heroes.SecondHeroStartLevel), "unlock")
 		end
 		refresh()
 		if menu.isOpen() then

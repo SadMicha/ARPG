@@ -149,6 +149,86 @@ local Skills = {
 		tags = { "summon" },
 	},
 
+	-- Vela, the Starshot (02 §7.2) ----------------------------------------------------------
+	-- Projectiles follow Logic/ProjectilePath: straight paths resolved at cast time, damage applied
+	-- when each bolt would arrive (distance / projectileSpeed). Never more than 5 per cast.
+
+	QuickShot = {
+		id = "QuickShot",
+		name = "Quick Shot",
+		slot = "attack",
+		shape = "projectile",
+		description = "Fire a fast bolt at the nearest enemy.",
+		coef = 0.7,
+		cooldown = 0,
+		interval = 0.45, -- the fastest Attack: she trades Health for range and speed
+		castRange = 26,
+		width = 1, -- bolt half width
+		projectiles = 1,
+		spreadDeg = 30, -- used once Split Shot makes it 3
+		projectileSpeed = 90,
+		knockback = 0,
+		rootTime = 0,
+		tags = { "projectile" },
+	},
+
+	ArrowRain = {
+		id = "ArrowRain",
+		name = "Arrow Rain",
+		slot = "skill1",
+		shape = "circle", -- a ground area with ticks (not counted as projectiles: no bolts are simulated)
+		description = "Rain bolts on an area for a moment.",
+		coef = 0.35, -- per tick
+		cooldown = 6,
+		castRange = 20,
+		radius = 6,
+		delay = 0.3, -- first tick
+		duration = 2,
+		tickInterval = 0.25,
+		knockback = 0,
+		rootTime = 0.2,
+		tags = { "area" },
+	},
+
+	HopBack = {
+		id = "HopBack",
+		name = "Hop Back",
+		slot = "skill2",
+		shape = "projectile",
+		description = "Backflip away while firing a fan of bolts.",
+		coef = 0.6, -- per bolt
+		cooldown = 8,
+		castRange = 20, -- bolt reach
+		width = 1,
+		projectiles = 5, -- already at Budgets.MaxProjectilesPerCast: Twinspark cannot raise it
+		spreadDeg = 60,
+		projectileSpeed = 80,
+		hopStuds = 10, -- away from the aim direction
+		travel = 10, -- AntiCheat burst allowance
+		knockback = 0,
+		rootTime = 0,
+		tags = { "projectile", "movement" },
+	},
+
+	Constellation = {
+		id = "Constellation",
+		name = "Constellation",
+		slot = "super",
+		shape = "mark",
+		description = "Mark up to six enemies; star beams hit each four times.",
+		coef = 0.5, -- per beam
+		cooldown = 20,
+		castRange = 30, -- marks the nearest enemies within this many studs
+		marks = 6, -- Budgets.MaxMarksPerCast
+		beamsPerMark = 4,
+		beamInterval = 0.3,
+		knockback = 0,
+		rootTime = 0.3,
+		hitStop = 0.04,
+		shake = "small",
+		tags = { "mark" },
+	},
+
 	-- Dodge is shared by every hero (01 §5).
 	Dodge = {
 		distance = 7,

@@ -9,7 +9,7 @@
 local Sparks = {
 	-- Level per Spark slot. Each level also appears as the "spark:<slot>" id in Progression.UnlockLadder.
 	Schedule = { attack = 8, skill1 = 13, special = 16, skill2 = 19, super = 22 },
-	-- The Alpha ends at L16: attack, skill1 and special are reachable; skill2/super exist as data.
+	-- Beta: the cap is 25, so all 5 cards are reachable for every hero.
 	CardPrompt = "Pick one upgrade!", -- L8 (05 §3)
 	SpecialPrompt = "Make your Special stronger!", -- L16
 	Footer = "Change anytime in the hub.",
@@ -200,6 +200,101 @@ local Sparks = {
 				text = "Gizmo's hits heal you a little.",
 				icon = "SparkFixItBeam",
 				set = { healOnHitOfMax = 0.01 }, -- 1% of the owner's max Health per Gizmo hit
+			},
+		},
+	},
+
+	-- Vela (02 §7.2). "Pierce" is a banned card word, so that Spark is named "Through Shot".
+	vela = {
+		attack = {
+			slot = "attack",
+			level = 8,
+			A = {
+				id = "SplitShot",
+				name = "Split Shot",
+				text = "Three bolts in a fan, each a bit weaker.",
+				icon = "SparkSplitShot",
+				set = { projectiles = 3 },
+				mul = { coef = 0.6 },
+			},
+			B = {
+				id = "ThroughShot",
+				name = "Through Shot",
+				text = "Bolts go through all enemies.",
+				icon = "SparkThroughShot",
+				set = { pierce = true },
+			},
+		},
+		skill1 = {
+			slot = "skill1",
+			level = 13,
+			A = {
+				id = "LongRain",
+				name = "Long Rain",
+				text = "The rain lasts twice as long.",
+				icon = "SparkLongRain",
+				mul = { duration = 2 },
+			},
+			B = {
+				id = "StickyRain",
+				name = "Sticky Rain",
+				text = "The rain slows enemies.",
+				icon = "SparkStickyRain",
+				set = { slowOnHit = 1.5 },
+			},
+		},
+		skill2 = {
+			slot = "skill2",
+			level = 19,
+			A = {
+				id = "Decoy",
+				name = "Decoy",
+				text = "Leave a decoy that enemies chase.",
+				icon = "SparkDecoy",
+				set = { summon = "decoy", maxActive = 1, tags = { "projectile", "movement", "summon" } },
+			},
+			B = {
+				id = "DoubleHop",
+				name = "Double Hop",
+				text = "Two uses before it recharges.",
+				icon = "SparkDoubleHop",
+				set = { charges = 2 },
+			},
+		},
+		super = {
+			slot = "super",
+			level = 22,
+			A = {
+				id = "BigSky",
+				name = "Big Sky",
+				text = "Mark more enemies.",
+				icon = "SparkBigSky",
+				add = { marks = 3 },
+			},
+			B = {
+				id = "HuntersMark",
+				name = "Hunter's Mark",
+				text = "Marked enemies take more damage from everyone.",
+				icon = "SparkHuntersMark",
+				set = { markTakenMult = 1.25 },
+			},
+		},
+		special = {
+			slot = "special",
+			level = 16,
+			A = {
+				id = "FasterCount",
+				name = "Faster Count",
+				text = "A Star Bolt every fourth shot.",
+				icon = "SparkFasterCount",
+				set = { every = 4 },
+			},
+			B = {
+				id = "StarBurst",
+				name = "Star Burst",
+				text = "Star Bolts explode where they stop.",
+				icon = "SparkStarBurst",
+				set = { burstRadius = 5, burstCoef = 1.0 },
 			},
 		},
 	},

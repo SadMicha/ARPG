@@ -18,6 +18,12 @@
 -- [v2] Schema 2 (Alpha): load -> Logic/SaveMigration.migrate -> reconcile. Teleports can hand the
 -- lock over early (releaseForTeleport) so the destination server loads at once instead of waiting
 -- for our PlayerRemoving write; a failed teleport takes it back (reclaim).
+--
+-- [v3] Schema 3 (Beta): the v3 migration ctx (settings defaults, the free L20 Stash tab, the climb
+-- unlock), reconcile covers every v3 field (settings choices/ranges, Lantern counters, Welcome
+-- Gifts, Prism Climb, cosmetics, Founder), SetSetting validates against Config/UI.Settings, and
+-- every Beta login is a Founder login (Config/Beta): the nameplate is owned and the userId is
+-- remembered in a separate store that survives the launch wipe.
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -37,7 +43,13 @@ local Glimmerwood = require(Shared.Config.Glimmerwood)
 local Legendaries = require(Shared.Config.Legendaries)
 local Loot = require(Shared.Config.Loot)
 local UIConfig = require(Shared.Config.UI)
+local Climb = require(Shared.Config.Climb)
+local Beta = require(Shared.Config.Beta)
+local Shop = require(Shared.Config.Shop)
+local WelcomeGifts = require(Shared.Config.WelcomeGifts)
 local SaveMigration = require(Shared.Logic.SaveMigration)
+local ShopGrant = require(Shared.Logic.ShopGrant)
+local Xp = require(Shared.Logic.Xp)
 
 type Profile = Types.Profile
 type HeroSave = Types.HeroSave
@@ -51,7 +63,8 @@ local KICK_SESSION_LOST = "Your save was opened in another server. Please rejoin
 -- A session handed over for a teleport whose player is still here after this long takes its lock
 -- back by itself (TravelService retries for ~2 × 20 s settle + backoff; then the trip has failed).
 local HANDOFF_RECLAIM_SECONDS = 75
-local MAX_RECEIPT_IDS = 50 -- purchases.receiptIds keeps the newest (07; Beta)
+local MAX_RECEIPT_IDS = Shop.MaxReceiptIds -- purchases.receiptIds keeps the newest (07 §4.6)
+local SETTINGS = UIConfig.Settings
 
 type Lock = { jobId: string, sessionId: string, leaseUntil: number }
 
@@ -89,6 +102,7 @@ local releasingUsers: { [number]: boolean } = {}
 local shuttingDown = false
 
 local loadedCallbacks: { (Player, Profile) -> () } = {}
+local grantFounder: (Player, Profile) -> boolean
 local releasingCallbacks: { (Player, Profile) -> () } = {}
 
 -- ---------------------------------------------------------------------------------------------
@@ -211,20 +225,13 @@ local function defaultTutorial(): Types.TutorialSave
 		firstOpens = {},
 		freeUpgradeUsed = false,
 		legendaryTaught = false,
+		equipBestSeen = false,
 	}
 end
 
+-- One source for new profiles and the v2 -> v3 migration (Config/UI.Settings.Defaults).
 local function defaultSettings(): Types.Settings
-	return {
-		shake = "full",
-		numbers = "mine",
-		autoSell = true,
-		slowMotion = true,
-		music = 0.5,
-		sfx = 0.8,
-		ui = 0.6,
-		uiScale = 1,
-	}
+	return deepCopy(SETTINGS.Defaults) :: any
 end
 
 local function defaultWorld(): Types.WorldSave
@@ -236,6 +243,8 @@ local function defaultWorld(): Types.WorldSave
 		zonesCleared = {},
 		highestFloor = 0,
 		legendariesFound = 0,
+		lanternWipes = {},
+		endingSeen = false,
 	}
 end
 
@@ -257,7 +266,10 @@ local function newProfile(): Profile
 		flags = { cheatScore = 0 },
 		daily = { day = 0, goals = {}, bonusClaimed = {} },
 		cosmetics = { owned = {}, equipped = {} },
-		purchases = { stashTabs = 0, receiptIds = {} },
+		purchases = { stashTabs = 0, receiptIds = {}, freeStashTab = false, supporter = false, premiumPerk = false },
+		welcome = { claimed = 0, lastClaimDay = 0 },
+		climb = { unlocked = false, bestFloor = 0, bestTime = 0, boardScore = 0, milestones = {} },
+		founder = false,
 	}
 	profile.heroes[profile.activeHero] = newHeroSave(profile, profile.activeHero, 1)
 	return profile
@@ -266,6 +278,9 @@ end
 local MIGRATION_CTX: SaveMigration.Ctx = {
 	firstZoneId = Glimmerwood.ZoneOrder[1],
 	sparkSlots = table.clone(Protocol.SparkSlots),
+	settingDefaults = SETTINGS.Defaults :: any,
+	freeStashTabLevel = Items.FreeStashTabLevel,
+	climbUnlockBoss = Climb.UnlockBoss,
 }
 
 local function isValidItem(item: any): boolean
@@ -380,6 +395,70 @@ local function cleanPurchases(purchases: any)
 	purchases.receiptIds = ids
 end
 
+local function cleanCount(n: any, lo: number, hi: number): number
+	if type(n) ~= "number" or n ~= n then
+		return lo
+	end
+	return math.clamp(math.floor(n), lo, hi)
+end
+
+-- [v3] Each setting must be one of its choices / inside its range, else it falls back to the
+-- default (a bad value would otherwise reach every client UI).
+local function cleanSettings(settings: any)
+	for key, choices in SETTINGS.Choices :: { [string]: { string } } do
+		if table.find(choices, settings[key]) == nil then
+			settings[key] = (SETTINGS.Defaults :: any)[key]
+		end
+	end
+	for key, range in SETTINGS.Ranges :: { [string]: { number } } do
+		local v = settings[key]
+		if type(v) == "number" and v == v then
+			settings[key] = math.clamp(v, range[1], range[2])
+		else
+			settings[key] = (SETTINGS.Defaults :: any)[key]
+		end
+	end
+	if settings.batterySaver ~= nil and type(settings.batterySaver) ~= "boolean" then
+		settings.batterySaver = nil
+	end
+end
+
+-- [v3] Lumi's Lantern wipe counters: boss key -> small non-negative integer.
+local function cleanCounterMap(map: any): { [string]: number }
+	local out: { [string]: number } = {}
+	if type(map) == "table" then
+		for k, v in map do
+			if type(k) == "string" and type(v) == "number" and v == v and v > 0 then
+				out[k] = math.min(math.floor(v), 99)
+			end
+		end
+	end
+	return out
+end
+
+-- [v3] Equipped looks must be owned; anything else would show a look the player never got.
+local function cleanCosmetics(cosmetics: any)
+	cosmetics.owned = cleanFlagMap(cosmetics.owned)
+	local equipped: { [string]: string } = {}
+	if type(cosmetics.equipped) == "table" then
+		for category, id in cosmetics.equipped do
+			if type(category) == "string" and type(id) == "string" and cosmetics.owned[id] then
+				equipped[category] = id
+			end
+		end
+	end
+	cosmetics.equipped = equipped
+end
+
+-- [v3] bestFloor is the truth; world.highestFloor mirrors it for v2 readers.
+local function cleanClimb(climb: any, world: any)
+	climb.bestFloor = cleanCount(math.max(climb.bestFloor, world.highestFloor or 0), 0, Climb.MaxFloor)
+	world.highestFloor = climb.bestFloor
+	climb.bestTime = if climb.bestTime == climb.bestTime then math.max(0, climb.bestTime) else 0
+	climb.boardScore = if climb.boardScore == climb.boardScore then math.max(0, climb.boardScore) else 0
+	climb.milestones = cleanFlagMap(climb.milestones)
+end
+
 local function cleanSparks(sparks: any): { [string]: string }
 	local out: { [string]: string } = {}
 	if type(sparks) == "table" then
@@ -405,7 +484,9 @@ local function reconcile(data: any): Profile
 	-- A type check alone lets NaN through, and `gold < cost` is false for NaN (free purchases).
 	local g = data.gold
 	data.gold = if g == g then math.clamp(math.floor(g), 0, Save.MaxGold) else 0
-	for _, section in { "world", "tutorial", "settings", "flags", "daily", "cosmetics", "purchases" } do
+	for _, section in
+		{ "world", "tutorial", "settings", "flags", "daily", "cosmetics", "purchases", "welcome", "climb" }
+	do
 		data[section] = fillSection(data[section], (fresh :: any)[section])
 	end
 	local world = data.world
@@ -419,9 +500,14 @@ local function reconcile(data: any): Profile
 	local tutorial = data.tutorial
 	tutorial.firstOpens = cleanFlagMap(tutorial.firstOpens)
 	tutorial.unlocksSeen = cleanFlagMap(tutorial.unlocksSeen)
+	world.lanternWipes = cleanCounterMap(world.lanternWipes)
 	cleanDaily(data.daily)
 	cleanPurchases(data.purchases)
-	data.cosmetics.owned = cleanFlagMap(data.cosmetics.owned)
+	cleanCosmetics(data.cosmetics)
+	cleanSettings(data.settings)
+	cleanClimb(data.climb, world)
+	data.welcome.claimed = cleanCount(data.welcome.claimed, 0, WelcomeGifts.Days)
+	data.welcome.lastClaimDay = cleanCount(data.welcome.lastClaimDay, 0, math.huge)
 
 	data.bag = cleanItemList(data.bag)
 	data.stash = cleanItemList(data.stash)
@@ -492,9 +578,12 @@ local function reconcile(data: any): Profile
 			hero.level = 1
 		end
 		hero.level = math.min(math.floor(hero.level), Progression.MaxLevel)
-		if type(hero.xp) ~= "number" or hero.xp ~= hero.xp or hero.xp < 0 then
+		if type(hero.xp) ~= "number" or hero.xp ~= hero.xp or hero.xp < 0 or hero.xp == math.huge then
 			hero.xp = 0
 		end
+		-- A bar never holds a full level's worth: an absurd saved value would otherwise make the
+		-- level-up / Gold Cache loops spin on the first kill.
+		hero.xp = math.clamp(math.floor(hero.xp), 0, Xp.toNext(hero.level, Progression.XpCurve) - 1)
 		hero.sparks = cleanSparks(hero.sparks)
 	end
 
@@ -792,6 +881,47 @@ local function releaseAsync(session: Session): boolean
 end
 
 -- ---------------------------------------------------------------------------------------------
+-- [v3] Founder (Config/Beta, DECISIONS C1)
+
+-- The launch wipe starts a fresh PlayerData store; this small store remembers who played the Beta
+-- so the launch build can give the nameplate back. Best effort: a failed write retries next login.
+local function rememberFounderAsync(player: Player, profile: Profile)
+	local flags = profile.flags :: any
+	if memoryMode or flags.founderStored == true then
+		return
+	end
+	local ok, err = pcall(function()
+		local founders = DataStoreService:GetDataStore(Beta.FounderStoreName)
+		founders:SetAsync(tostring(player.UserId), true, { player.UserId })
+	end)
+	if ok then
+		flags.founderStored = true
+		DataService.markDirty(player, "founder")
+	else
+		warn("[DataService] Founder store write failed (retried next login):", err)
+	end
+end
+
+-- Every Beta login is a Founder login. Returns true the first time (event + toast).
+grantFounder = function(player: Player, profile: Profile): boolean
+	if not (Beta.IsBeta and Beta.FounderGrant) then
+		return false
+	end
+	local first = profile.founder ~= true
+	profile.founder = true
+	local owned = profile.cosmetics.owned
+	if owned[Beta.FounderCosmetic] ~= true then
+		owned[Beta.FounderCosmetic] = true
+		first = true
+	end
+	if first then
+		DataService.markDirty(player, "founder")
+	end
+	task.spawn(rememberFounderAsync, player, profile)
+	return first
+end
+
+-- ---------------------------------------------------------------------------------------------
 -- Player lifecycle
 
 local function loadPlayer(player: Player)
@@ -877,7 +1007,14 @@ local function loadPlayer(player: Player)
 	end
 	loading[player] = nil
 
+	-- Before the Profile event, so the first snapshot already holds the Founder look.
+	local newFounder = grantFounder(player, profile)
+	player:SetAttribute(Protocol.PlayerAttr.Founder, profile.founder == true)
 	StateEvents.send(player, Protocol.StateEvent.Profile, { profile = DataService.toClientProfile(profile) })
+	if newFounder then
+		StateEvents.send(player, Protocol.StateEvent.Founder, { founder = true })
+		StateEvents.send(player, Protocol.StateEvent.Toast, { key = "founder", text = Beta.FounderToast })
+	end
 	fire(loadedCallbacks, player, profile)
 end
 
@@ -1072,7 +1209,9 @@ function DataService.forceSave(player: Player, reason: string): boolean
 		return false
 	end
 	if session.handedOffAt ~= nil then
-		return true -- already saved by the teleport hand-off
+		-- The lock belongs to the destination now and post-hand-off changes are dropped: this
+		-- change was NOT saved. A purchase must say NotProcessedYet so Roblox re-delivers it there.
+		return false
 	end
 	local ok = writeAsync(session, false)
 	if not ok then
@@ -1181,6 +1320,14 @@ function DataService.isHandedOff(player: Player): boolean
 	return session ~= nil and session.handedOffAt ~= nil
 end
 
+-- True while this server owns a live, saving session for the player: loaded, not releasing,
+-- not lost, still in the game. Services gate lazy per-player state on it so a late call for a
+-- leaving player cannot recreate (and leak) an entry after PlayerRemoving cleaned it up.
+function DataService.isActive(player: Player): boolean
+	local session = sessions[player]
+	return session ~= nil and not session.releasing and not session.lost and player.Parent == Players
+end
+
 -- [v2] A new hero save (02 §1.2): starter gear with fresh ids, no Sparks. nil if the hero is
 -- unknown, not playable, or already has a save.
 function DataService.createHero(player: Player, heroId: string, level: number): HeroSave?
@@ -1222,7 +1369,20 @@ function DataService.toClientProfile(profile: Profile): Types.ClientProfile
 		settings = deepCopy(profile.settings),
 		daily = deepCopy(profile.daily),
 		cosmetics = deepCopy(profile.cosmetics),
+		welcome = deepCopy(profile.welcome),
+		climb = deepCopy(profile.climb),
+		founder = profile.founder == true,
+		supporter = profile.purchases.supporter == true,
+		stashTabs = DataService.stashTabs(profile),
 	}
+end
+
+-- Extra (not in the contract): total Stash tabs (base + free L20 tab + bought), one rule for
+-- InventoryService and the client snapshot.
+function DataService.stashTabs(profile: Profile): number
+	local purchases = profile.purchases
+	local bought = math.clamp(purchases.stashTabs, 0, Items.MaxBoughtStashTabs)
+	return ShopGrant.stashTabs(Items.StashBaseTabs, purchases.freeStashTab == true, bought)
 end
 
 function DataService.isNewPlayer(player: Player): boolean
@@ -1230,13 +1390,8 @@ function DataService.isNewPlayer(player: Player): boolean
 	return profile == nil or not profile.tutorial.prologueDone
 end
 
--- Intent SetSetting. The gate already checked key/value types; here we check allowed values.
-local SETTING_CHOICES: { [string]: { string } } = {
-	shake = { "off", "low", "full" },
-	numbers = { "all", "mine", "off" },
-}
-local VOLUME_KEYS: { [string]: boolean } = { music = true, sfx = true, ui = true }
-
+-- Intent SetSetting. The gate already checked key/value types (Protocol.SettingKeys); here we
+-- check allowed choices and clamp numbers (Config/UI.Settings).
 function DataService._setSetting(player: Player, arg: any)
 	local profile = DataService.getProfile(player)
 	if profile == nil or type(arg) ~= "table" then
@@ -1247,18 +1402,19 @@ function DataService._setSetting(player: Player, arg: any)
 	if expected == nil or type(value) ~= expected then
 		return
 	end
-	local choices = SETTING_CHOICES[key]
-	if choices and table.find(choices, value) == nil then
+	local choices = (SETTINGS.Choices :: any)[key]
+	if type(value) == "string" and (choices == nil or table.find(choices, value) == nil) then
 		return
 	end
-	if type(value) == "number" and value ~= value then
-		return -- NaN
-	end
-	if VOLUME_KEYS[key] then
-		value = math.clamp(value, 0, 1)
-	elseif key == "uiScale" then
-		local range = UIConfig.Settings.uiScaleRange
+	if type(value) == "number" then
+		local range = (SETTINGS.Ranges :: any)[key]
+		if value ~= value or range == nil then
+			return -- NaN, or a number setting without a range
+		end
 		value = math.clamp(value, range[1], range[2])
+	end
+	if (profile.settings :: any)[key] == value then
+		return
 	end
 	(profile.settings :: any)[key] = value
 	DataService.markDirty(player, "settings")

@@ -5,6 +5,12 @@
 -- party portraits with revive state, Lumi's bubble, the travel screen, countdowns, "Still there?"
 -- and the hub HUD (Adventure! + story line). Pure view: numbers come from ClientState /
 -- StateEvents, presses go to InputController or a Request; the server decides everything.
+--
+-- [v3] Beta: Vela's Star Count pips on the Attack button, the Lantern chip + Lumi line, the Prism
+-- Climb Twist banner / Floor chip + timer / result card, the wordless ending scene (letterbox +
+-- sound captions), the Beta label (UI/BetaHud builds those), touch buttons that follow the
+-- Settings (size, opacity, left-handed), color-blind repaints and the "Bag full" / sweep bubble.
+-- Every word comes from UI/Text so Roblox auto-translation can swap it.
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -27,6 +33,10 @@ local Hub = require(Shared.Config.Hub)
 local Glimmerwood = require(Shared.Config.Glimmerwood)
 local Palette = require(Shared.Config.Palette)
 local Lumi = require(Shared.Config.Lumi)
+local Climb = require(Shared.Config.Climb)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local LanternConfig = require(Shared.Config.Lantern)
+local SparksConfig = require(Shared.Config.Sparks)
 local AssetIds = require(Shared.Assets.AssetIds)
 local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
@@ -36,6 +46,8 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
+local Text = require(UIFolder.Text)
+local BetaHud = require(UIFolder.BetaHud)
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local EDGE = 16 -- px from the safe-area edge
@@ -65,15 +77,10 @@ local MAX_USES_PIPS = 3
 -- Ally Health is read from these Player attributes (CombatService; reported as a contract gap).
 local ALLY_HP_ATTR = Protocol.PlayerAttr.Health
 local ALLY_MAX_HP_ATTR = Protocol.PlayerAttr.MaxHealth
--- One tip per travel screen (06 §14: biome image + one tip). ≤ 8 words each.
-local TRAVEL_TIPS = {
-	"Green ▲ means better gear!",
-	"Dodge through red to stay safe.",
-	"Follow the golden path to the door.",
-	"Stand in a friend's ring to help them.",
-	"Lock your favorite items so they stay.",
-	"Change Sparks anytime in the hub.",
-}
+-- One tip per travel screen (06 §14: biome image + one tip). ≤ 8 words each (UI/Text keys).
+local TRAVEL_TIPS = { "tip1", "tip2", "tip3", "tip4", "tip5", "tip6", "tip7", "tip8" }
+local MAX_STAR_PIPS = 5 -- Star Count: every 5th Attack (4 with the Faster Count Spark)
+local TOUCH_CLUSTER = Vector2.new(400, 330) -- area the touch buttons live in (scaled by button size)
 
 local HUDController = {}
 
@@ -94,6 +101,8 @@ type ActionButton = {
 	aimDot: Frame?,
 	keyChip: Frame?,
 	keyLabel: TextLabel?,
+	starPips: { Frame },
+	center: Vector2,
 	size: number,
 	unlocked: boolean,
 	lastShown: number,
@@ -110,6 +119,7 @@ type PartyRow = {
 	bar: Widgets.Bar,
 	flag: TextLabel,
 	ring: TextLabel,
+	lantern: TextLabel,
 	userId: number,
 }
 
@@ -165,6 +175,10 @@ local bonusIcon: TextLabel
 local bonusTitle: TextLabel
 local bonusTimer: TextLabel
 local bonusBar: Widgets.Bar
+local overlayCanvas: Frame
+local touchCluster: Frame
+local touchScale: UIScale
+local betaHud: BetaHud.BetaHud
 
 local touchButtons: { [string]: ActionButton } = {}
 local pcButtons: { [string]: ActionButton } = {}
@@ -190,6 +204,10 @@ local travelShownAt = 0
 local retryFn: (() -> ())? = nil
 local bonusToken = 0
 local tipIndex = 0
+
+local starCount = 0 -- Vela's Attack shots since the last Star Bolt (predicted; CombatMarks resyncs)
+local lanternWasOn = false
+local endingSeenThisSession = false
 
 local toastQueue: { ToastEntry } = {}
 local toastRunning = false
@@ -303,6 +321,20 @@ local function newActionButton(
 		end
 	end
 
+	-- Star Count (Vela's Special): a row of small stars over the Attack button.
+	local starPips: { Frame } = {}
+	if slot == "attack" then
+		for i = 1, MAX_STAR_PIPS do
+			local pip = Widgets.frame(toy.button, "Star" .. i, UDim2.fromOffset(12, 12), nil, Theme.Disabled)
+			pip.Position = UDim2.new(0.5, (i - (MAX_STAR_PIPS + 1) / 2) * 15 - 6, 0, -16)
+			pip.Rotation = 45
+			pip.ZIndex = 6
+			pip.Visible = false
+			Widgets.stroke(pip)
+			starPips[i] = pip
+		end
+	end
+
 	local pips: { Frame } = {}
 	if slot == "dodge" then
 		for i = 1, Skills.Dodge.charges do
@@ -332,6 +364,8 @@ local function newActionButton(
 		aimDot = nil,
 		keyChip = nil,
 		keyLabel = nil,
+		starPips = starPips,
+		center = center,
 		size = sizePx,
 		unlocked = true,
 		lastShown = -1,
@@ -470,7 +504,7 @@ local function refreshLocks()
 					stopGlow(b)
 				end
 			end
-			b.lockText.Text = string.format("Lv %d", unlockLevel(slot))
+			b.lockText.Text = Text.f("lvN", unlockLevel(slot))
 		end
 	end
 end
@@ -612,6 +646,97 @@ local function refreshButtonSet()
 	end
 end
 
+local function setting(key: string): any
+	local p = ClientState.get()
+	local value = if p then (p.settings :: any)[key] else nil
+	if value == nil then
+		value = (UI.Settings.Defaults :: any)[key]
+	end
+	return value
+end
+
+-- [v3] Touch buttons follow Settings > Controls: size S/M/L (UI.Settings.buttonScale) and opacity.
+-- The cluster is anchored at its corner, so scaling keeps the buttons in reach of the thumb.
+-- Never mirrored: the default PlayerModule thumbstick always owns the left half of the screen, so
+-- left-side buttons would sit on top of it. The saved leftHanded value waits for a custom joystick.
+local function layoutTouch()
+	local mirrored = false
+	local scale = (UI.Settings.buttonScale :: any)[tostring(setting("buttonSize"))] or 1
+	local opacity = math.clamp(tonumber(setting("buttonOpacity")) or 1, 0.05, 1)
+	touchCluster.AnchorPoint = if mirrored then Vector2.new(0, 1) else Vector2.new(1, 1)
+	touchCluster.Position = if mirrored then UDim2.fromScale(0, 1) else UDim2.fromScale(1, 1)
+	touchScale.Scale = scale
+	local fade = 1 - opacity
+	for _, b in touchButtons do
+		local half = b.size / 2
+		local x = if mirrored then -b.center.X - half else b.center.X - half
+		local pos = UDim2.new(if mirrored then 0 else 1, x, 1, b.center.Y - half)
+		b.toy.button.Position = pos
+		b.glow.Position = pos - UDim2.fromOffset(11, 11)
+		b.toy.face.BackgroundTransparency = fade
+		b.toy.base.BackgroundTransparency = fade
+		b.toy.label.TextTransparency = fade * 0.6
+		b.toy.stroke.Transparency = fade * 0.6
+		local baseStroke = b.toy.base:FindFirstChildOfClass("UIStroke")
+		if baseStroke then
+			baseStroke.Transparency = fade * 0.6
+		end
+	end
+end
+
+-- Star Count every N shots: Heroes.vela.special.every, or the Faster Count Spark's `every`.
+local function starEvery(): number
+	local def = (Heroes :: any)[activeHeroId()]
+	local special = def and def.special
+	if special == nil or special.id ~= "StarCount" then
+		return 0
+	end
+	local every = tonumber(special.every) or MAX_STAR_PIPS
+	local hero = ClientState.hero()
+	local pick = hero and hero.sparks.special
+	local sparks = (SparksConfig :: any)[activeHeroId()]
+	local option = sparks and sparks.special and pick and sparks.special[pick]
+	if option and option.set and tonumber(option.set.every) then
+		every = tonumber(option.set.every) :: number
+	end
+	return math.clamp(math.floor(every), 1, MAX_STAR_PIPS)
+end
+
+local function refreshStars()
+	local every = if ClientState.isUnlocked("attack") then starEvery() else 0
+	if every > 0 then
+		starCount = starCount % every
+	end
+	for _, set in { touchButtons, pcButtons } do
+		local b = set.attack
+		if b then
+			for i, pip in b.starPips do
+				pip.Visible = i <= every
+				pip.BackgroundColor3 = if i <= starCount then Theme.Gold else Theme.Disabled
+			end
+		end
+	end
+end
+
+local function onAttackCast()
+	local every = starEvery()
+	if every == 0 then
+		return
+	end
+	starCount += 1
+	if starCount >= every then
+		-- This shot was the Star Bolt: flash the row, start again.
+		starCount = 0
+		for _, set in { touchButtons, pcButtons } do
+			local b = set.attack
+			if b then
+				Widgets.pop(b.toy.button, 0.2)
+			end
+		end
+	end
+	refreshStars()
+end
+
 ---------------------------------------------------------------------------------------------
 -- Build
 
@@ -733,6 +858,16 @@ local function buildParty()
 			UDim2.new(1, -26, 0, 0),
 			true
 		)
+		local lantern = Widgets.label(
+			frame,
+			"Lantern",
+			Glyphs.ActionIcon.lantern,
+			16,
+			UDim2.fromOffset(24, 18),
+			UDim2.new(1, -52, 0, 0),
+			true
+		)
+		lantern.Visible = false
 		local ring = Widgets.label(portrait, "Down", Glyphs.ActionIcon.ring, 30, UDim2.fromScale(1, 1), nil, true)
 		ring.TextColor3 = Theme.Cyan
 		ring.ZIndex = 4
@@ -746,6 +881,7 @@ local function buildParty()
 			bar = bar,
 			flag = flag,
 			ring = ring,
+			lantern = lantern,
 			userId = 0,
 		}
 	end
@@ -855,7 +991,7 @@ local function buildTravel(parent: Frame)
 		UDim2.fromOffset(240, 72),
 		UDim2.new(0.5, -120, 0.52, 110),
 		Theme.Cyan,
-		UI.Toasts.teleportFail,
+		Text.tr(UI.Toasts.teleportFail),
 		30
 	)
 	travelRetry.button.ZIndex = 42
@@ -905,15 +1041,20 @@ end
 
 local function buildTouchButtons()
 	touchRoot = Widgets.frame(canvas, "TouchButtons", UDim2.fromScale(1, 1))
+	touchCluster = Widgets.frame(touchRoot, "Cluster", UDim2.fromOffset(TOUCH_CLUSTER.X, TOUCH_CLUSTER.Y))
+	touchCluster.AnchorPoint = Vector2.new(1, 1)
+	touchCluster.Position = UDim2.fromScale(1, 1)
+	touchScale = Instance.new("UIScale")
+	touchScale.Parent = touchCluster
 	local attackSize = UI.TouchButtons.attack
 	local center = Vector2.new(-EDGE - attackSize / 2 - 8, -EDGE - attackSize / 2 - 8)
-	touchButtons.attack = newActionButton(touchRoot, "attack", attackSize, center, true)
+	touchButtons.attack = newActionButton(touchCluster, "attack", attackSize, center, true)
 	for slot, deg in ARC_ANGLES do
 		local a = math.rad(deg)
 		local c = center + Vector2.new(math.cos(a), -math.sin(a)) * ARC_RADIUS
-		touchButtons[slot] = newActionButton(touchRoot, slot, UI.TouchButtons.skill, c, true)
+		touchButtons[slot] = newActionButton(touchCluster, slot, UI.TouchButtons.skill, c, true)
 	end
-	touchButtons.dodge = newActionButton(touchRoot, "dodge", UI.TouchButtons.dodge, center + DODGE_OFFSET, true)
+	touchButtons.dodge = newActionButton(touchCluster, "dodge", UI.TouchButtons.dodge, center + DODGE_OFFSET, true)
 	for _, b in touchButtons do
 		wireTouch(b)
 	end
@@ -986,7 +1127,7 @@ local function buildAdventure()
 		UDim2.fromOffset(190, 72),
 		UDim2.new(1, -EDGE - 190, 1, -EDGE - 76),
 		Theme.Cyan,
-		"Adventure!",
+		Text.get("adventure"),
 		26
 	)
 	adventureToy.label.TextColor3 = Theme.Ink
@@ -1036,6 +1177,7 @@ local function buildOverlay()
 	local overlayGui, oc, stopScale = Widgets.screenGui("HUDOverlay", 15)
 	trove:Add(stopScale)
 	trove:Add(overlayGui)
+	overlayCanvas = oc
 	promptAnchor = Widgets.frame(oc, "PromptAnchor", UDim2.fromOffset(620, 64), UDim2.new(0.5, -310, 0, EDGE))
 	toastHost = Widgets.frame(oc, "Toasts", UDim2.fromOffset(520, 60), UDim2.new(0.5, -260, 0, EDGE + 76))
 
@@ -1150,8 +1292,11 @@ local function setBossNotches(phases: { number })
 end
 
 local function layoutTop()
-	-- The prompt slot sits under the boss bar during bosses (05 §4.2).
-	local y = if bossFrame.Visible then EDGE + 66 else EDGE
+	-- The prompt slot sits under the boss bar during bosses (05 §4.2); in Prism Climb both sit
+	-- under the Floor chip.
+	local climbOffset = if betaHud and betaHud.inClimb() then betaHud.floorChip.Size.Y.Offset + 4 else 0
+	bossFrame.Position = UDim2.new(0.5, -BOSS_WIDTH / 2, 0, EDGE - 6 + climbOffset)
+	local y = (if bossFrame.Visible then EDGE + 66 else EDGE) + climbOffset
 	promptAnchor.Position = UDim2.new(0.5, -310, 0, y)
 	toastHost.Position = UDim2.new(0.5, -260, 0, y + 76)
 end
@@ -1240,7 +1385,10 @@ local function refreshPartyHealth()
 			local f = if down then 0 else allyHealth(row.userId)
 			row.bar.set(f or 1)
 			row.frame.BackgroundTransparency = 1
-			row.name.TextTransparency = if Players:GetPlayerByUserId(row.userId) then 0 else 0.5
+			local player = Players:GetPlayerByUserId(row.userId)
+			row.name.TextTransparency = if player then 0 else 0.5
+			-- Allies with Lumi's Lantern show it too (Protocol.PlayerAttr.Lantern).
+			row.lantern.Visible = player ~= nil and player:GetAttribute(Protocol.PlayerAttr.Lantern) == true
 		end
 	end
 end
@@ -1260,7 +1408,7 @@ local function refreshParty()
 			local color = Color.fromHex(colorHex)
 			row.portrait.BackgroundColor3 = color
 			row.portraitIcon.Text = Glyphs.skillIcon(m.heroId, "attack")
-			row.name.Text = string.format("%s · Lv %d", m.name, m.level)
+			row.name.Text = string.format("%s · %s", m.name, Text.f("lvN", m.level))
 			row.name.TextColor3 = color
 			row.flag.Visible = party ~= nil and party.leaderUserId == m.userId
 		end
@@ -1293,13 +1441,29 @@ local function refreshStory()
 		storyLabel.Visible = false
 		return
 	end
-	local done = 0
+	-- One line for the whole story: Glimmerwood, then Coralcrest Shores, then the Prism Climb.
+	local climb = ClientState.climb()
+	if climb and climb.unlocked then
+		storyLabel.Text = if climb.bestFloor > 0
+			then Glyphs.ActionIcon.crack .. " " .. Text.f("storyClimb", climb.bestFloor)
+			else Glyphs.ActionIcon.crack .. " " .. Text.get("storyClimbNew")
+		storyLabel.Visible = true
+		return
+	end
+	local biome: any = Glimmerwood
 	for _, zoneId in Glimmerwood.ZoneOrder do
+		if not profile.world.zonesCleared[zoneId] then
+			break
+		end
+		biome = Coralcrest
+	end
+	local done = 0
+	for _, zoneId in biome.ZoneOrder do
 		if profile.world.zonesCleared[zoneId] then
 			done += 1
 		end
 	end
-	storyLabel.Text = string.format("Story: Heal %s (%d/%d)", Glimmerwood.Biome.name, done, #Glimmerwood.ZoneOrder)
+	storyLabel.Text = Text.f("storyHeal", Text.tr(biome.Biome.name), done, #biome.ZoneOrder)
 	storyLabel.Visible = true
 end
 
@@ -1308,9 +1472,9 @@ local function refreshRevive()
 	local mine = ringFor(localPlayer.UserId)
 	if mine then
 		reviveChip.Visible = true
-		reviveText.Text = "Hold on! A friend can help."
+		reviveText.Text = Text.get("reviveSelf")
 		reviveBar.set(mine.progress)
-		deathLabel.Text = string.format("Back in %d…", math.max(0, math.ceil(mine.secondsLeft)))
+		deathLabel.Text = Text.f("backIn", math.max(0, math.ceil(mine.secondsLeft)))
 		deathLabel.Visible = true
 		return
 	end
@@ -1327,7 +1491,7 @@ local function refreshRevive()
 	end
 	if best and ClientState.stats.hp > 0 then
 		reviveChip.Visible = true
-		reviveText.Text = "Stand in the cyan ring to help!"
+		reviveText.Text = Text.get("reviveAlly")
 		reviveBar.set(best.progress)
 	else
 		reviveChip.Visible = false
@@ -1381,7 +1545,11 @@ local function stepLumi()
 end
 
 local function biomeFor(target: string, zoneId: string?): (string, number?)
-	if target == "run" or (zoneId ~= nil and (Glimmerwood.Zones :: any)[zoneId] ~= nil) then
+	if zoneId == Climb.ZoneId then
+		return Palette.PrismClimb.Dominant, AssetIds.Images.BiomePrismClimb
+	elseif zoneId ~= nil and (Coralcrest.Zones :: any)[zoneId] ~= nil then
+		return Palette.Coralcrest.Dominant, AssetIds.Images.BiomeCoralcrest
+	elseif target == "run" or (zoneId ~= nil and (Glimmerwood.Zones :: any)[zoneId] ~= nil) then
 		return Palette.Glimmerwood.Dominant, AssetIds.Images.BiomeGlimmerwood
 	elseif target == "prologue" then
 		return Palette.SunfallCove.Dominant, nil
@@ -1414,9 +1582,9 @@ local function showTravel(text: string, target: string, zoneId: string?)
 	travelScreen.BackgroundColor3 = Color.fromHex(hex)
 	travelImage.Image = image or ""
 	travelImage.Visible = image ~= nil
-	travelTitle.Text = text
+	travelTitle.Text = Text.tr(text)
 	tipIndex = tipIndex % #TRAVEL_TIPS + 1
-	travelTip.Text = TRAVEL_TIPS[tipIndex]
+	travelTip.Text = Text.get(TRAVEL_TIPS[tipIndex])
 	travelRetry.button.Visible = false
 	travelCrystal.Visible = true
 	travelScreen.BackgroundTransparency = 1
@@ -1439,7 +1607,7 @@ local function showTravelFailed(text: string)
 		showTravel(text, "hub", nil)
 	end
 	travelToken += 1 -- cancels the auto-hide: the player decides now
-	travelTitle.Text = text
+	travelTitle.Text = Text.tr(text)
 	travelCrystal.Visible = false
 	travelRetry.button.Visible = true
 	Widgets.pop(travelRetry.button, 0.2)
@@ -1542,7 +1710,7 @@ function HUDController.pulse(slotKey: string)
 end
 
 function HUDController.toast(text: string, icon: string?)
-	local entry: ToastEntry = { text = text, icon = icon, priority = priorityOf(icon) }
+	local entry: ToastEntry = { text = Text.tr(text), icon = icon, priority = priorityOf(icon) }
 	if #toastQueue >= UI.Toast.maxQueued then
 		-- Full: the new toast only gets in by pushing out a lower-priority one.
 		local lowestIdx, lowest = 0, math.huge
@@ -1623,7 +1791,7 @@ function HUDController.showLumi(text: string, seconds: number?)
 	lumiShownAt = now
 	lumiToken += 1
 	local token = lumiToken
-	lumiText.Text = text
+	lumiText.Text = Text.tr(text)
 	lumiFrame.Visible = true
 	Widgets.pop(lumiFrame, 0.12)
 	playSound(Lumi.ChirpSound)
@@ -1672,6 +1840,150 @@ function HUDController.setTravelRetry(fn: (() -> ())?)
 	retryFn = fn
 end
 
+-- Extension (contract gap): a small bubble under the Bag button ("Bag full" after a Loot Sweep,
+-- "+3" when swept items land). LootLabelController calls it; `good` colors it Better.
+function HUDController.bagBubble(text: string, good: boolean?)
+	if type(text) ~= "string" or text == "" or betaHud == nil then
+		return
+	end
+	betaHud.bagBubble(bagToy.button, text, if good then Theme.Better else nil)
+	Widgets.wiggle(bagToy.button)
+end
+
+-- Extension (contract gap): true while the wordless ending scene runs (no prompts, no menus).
+function HUDController.isCinematic(): boolean
+	return betaHud ~= nil and betaHud.inEnding()
+end
+
+---------------------------------------------------------------------------------------------
+-- Beta [v3] events
+
+local function refreshLantern()
+	local on = ClientState.lantern() ~= nil and not ClientState.isKilled("lantern")
+	betaHud.setLantern(on)
+	if on and not lanternWasOn then
+		-- One Lumi line when it lights (GDD 3.1); the server may send the same LumiLine (deduped).
+		HUDController.showLumi(LanternConfig.LumiLine)
+	end
+	lanternWasOn = on
+end
+
+local function climbFloor(): number
+	local twist = ClientState.twist()
+	return if twist then tonumber(twist.floor) or 1 else 1
+end
+
+-- The Twist arrives before the climb starts, often while the travel screen is still up: wait for
+-- it to clear so the big icon is actually seen.
+local function onTwist()
+	local ev = ClientState.twist()
+	if ev == nil then
+		return
+	end
+	local twistId = if type(ev.twistId) == "string" then ev.twistId else nil
+	local floor = tonumber(ev.floor) or 1
+	task.spawn(function()
+		local deadline = os.clock() + TRAVEL_MAX_SECONDS
+		while travelScreen.Visible and os.clock() < deadline do
+			task.wait(0.2)
+		end
+		betaHud.showTwist(twistId, floor)
+		layoutTop()
+	end)
+end
+
+local function onZoneStart(ev: any)
+	if ev.zoneId == Climb.ZoneId then
+		betaHud.startFloor(climbFloor())
+	else
+		betaHud.stopFloor()
+	end
+	layoutTop()
+end
+
+local function onEndingScene(ev: any)
+	local beat = tonumber(ev.beat) or 0
+	-- Menus close: the scene is short and it is the payoff.
+	for _, name in { "BagController", "SettingsController", "HeroPickerController", "ForgeController" } do
+		local c = controller(name)
+		if c and c.isOpen and c.isOpen() and c.close then
+			c.close()
+		end
+	end
+	hideLumi()
+	betaHud.endingBeat(beat, Coralcrest.Ending.seconds)
+	if beat == Protocol.EndingBeat.Done and not endingSeenThisSession then
+		endingSeenThisSession = true
+		HUDController.showLumi(Climb.LumiLine)
+	end
+end
+
+local function repaintColors()
+	healthBar.fill.BackgroundColor3 = Theme.Health
+	powerArrow.TextColor3 = Theme.Better
+	bagBadge.BackgroundColor3 = Theme.Better
+	for _, row in partyRows do
+		row.bar.fill.BackgroundColor3 = Theme.Health
+	end
+end
+
+local function listenBeta()
+	local E = Protocol.StateEvent
+	trove:Add(ClientState.onChanged(function(what: string)
+		if what == "lantern" or what == "live" then
+			refreshLantern()
+		end
+		if what == "twist" then
+			onTwist()
+		end
+		if what == "climb" then
+			refreshStory()
+		end
+		if what == "settings" or what == "profile" then
+			layoutTouch()
+		end
+		if what == "hero" or what == "sparks" or what == "profile" or what == "level" then
+			refreshStars()
+		end
+		if what == "room" and ClientState.inHub() then
+			betaHud.stopFloor()
+			layoutTop()
+		end
+	end))
+	trove:Add(StateEvents.on(E.ZoneStart, onZoneStart))
+	trove:Add(StateEvents.on(E.FloorClear, function(ev)
+		betaHud.showFloorClear(ev)
+		refreshStory()
+	end))
+	trove:Add(StateEvents.on(E.EndingScene, onEndingScene))
+	trove:Add(StateEvents.on(E.Teleport, function()
+		betaHud.endEnding()
+		betaHud.stopFloor()
+		layoutTop()
+	end))
+	trove:Add(StateEvents.on(E.HeroSwitched, function()
+		starCount = 0
+		refreshStars()
+	end))
+	trove:Add(Theme.onColorsChanged(repaintColors))
+	local Input = controller("InputController")
+	if Input and Input.onAction then
+		trove:Add(Input.onAction(function(slot: string, phase: string)
+			if slot == "attack" and phase == "cast" then
+				onAttackCast()
+			end
+		end))
+	end
+	-- The server's count (StateEvent CombatMarks) corrects the instant local prediction: a shot
+	-- the server refused or a reset in the hub never leaves the pips wrong.
+	trove:Add(StateEvents.on(E.CombatMarks, function(ev)
+		if type(ev.starCount) == "number" then
+			starCount = math.max(0, math.floor(ev.starCount))
+			refreshStars()
+		end
+	end))
+end
+
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
 
@@ -1697,6 +2009,7 @@ local function onHeartbeatExtras(dt: number)
 	end
 	stepLumi()
 	stepTravel(dt)
+	betaHud.step()
 end
 
 local function hideBonus()
@@ -1837,7 +2150,7 @@ local function listen()
 	end))
 	trove:Add(StateEvents.on(E.BossStart, function(ev)
 		bossEntityId = tonumber(ev.entityId) or 0
-		bossName.Text = if type(ev.name) == "string" then ev.name else "Boss"
+		bossName.Text = if type(ev.name) == "string" then Text.tr(ev.name) else Text.get("boss")
 		setBossNotches(if type(ev.phases) == "table" then ev.phases else {})
 		bossBar.set(1)
 		bossFrame.Visible = combatVisible
@@ -1875,7 +2188,7 @@ local function listen()
 	end))
 	trove:Add(StateEvents.on(E.Died, function(ev)
 		local wait = tonumber(ev.respawnIn) or 0
-		deathLabel.Text = if wait > 0 then string.format("Back in %d…", math.ceil(wait)) else "Back in a moment…"
+		deathLabel.Text = if wait > 0 then Text.f("backIn", math.ceil(wait)) else Text.get("backSoon")
 		deathLabel.Visible = true
 	end))
 	trove:Add(StateEvents.on(E.Respawned, function()
@@ -1900,7 +2213,7 @@ local function listen()
 			afkBubble.Visible = false
 			return
 		end
-		afkText.Text = string.format("%s 👋 (%d)", UI.Toasts.stillThere, math.ceil(left))
+		afkText.Text = string.format("%s 👋 (%d)", Text.tr(UI.Toasts.stillThere), math.ceil(left))
 		if not afkBubble.Visible then
 			afkBubble.Visible = true
 			Widgets.pop(afkBubble, 0.2)
@@ -1936,7 +2249,7 @@ local function listen()
 	trove:Add(StateEvents.on(E.LegendaryFound, function(ev)
 		-- Yours gets the VFX Legendary moment; a party member's is a toast (03 §5).
 		if tonumber(ev.userId) ~= localPlayer.UserId and type(ev.playerName) == "string" then
-			HUDController.toast(string.format(UI.Toasts.legendaryParty, ev.playerName), "legendary")
+			HUDController.toast(string.format(Text.tr(UI.Toasts.legendaryParty), ev.playerName), "legendary")
 		end
 	end))
 	trove:Connect(travelRetry.button.Activated, function()
@@ -1964,6 +2277,7 @@ function HUDController.Init(reg: Types.Registry)
 	buildPcBar()
 	buildAdventure()
 	buildOverlay()
+	betaHud = BetaHud.new(canvas, overlayCanvas, trove, playSound)
 	-- Start every button as locked; refreshLocks unlocks what the level allows.
 	for _, set in { touchButtons, pcButtons } do
 		for _, b in set do
@@ -1975,6 +2289,7 @@ end
 
 function HUDController.Start()
 	listen()
+	listenBeta()
 	local Input = controller("InputController")
 	if Input and Input.onInputKindChanged then
 		trove:Add(Input.onInputKindChanged(function()
@@ -1993,6 +2308,10 @@ function HUDController.Start()
 	refreshSparkBadges()
 	refreshParty()
 	refreshXpIcons()
+	layoutTouch()
+	refreshStars()
+	refreshLantern()
+	repaintColors()
 	if ClientState.room() ~= "" then
 		HUDController.setCombatHudVisible(not ClientState.inHub())
 	end

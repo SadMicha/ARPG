@@ -17,6 +17,18 @@
 -- - Projectiles are never streamed (§3.6): the Projectiles remote sends one spawn (a path of
 --   straight hops + speed) and one end per projectile; pooled bolts fly the path locally.
 -- - Dizzy (Old Thornhorn hit a crystal rock) spins stars over the boss.
+--
+-- [v3]
+-- - The 7 Coralcrest Shellfolk skins on the same rig pools (dark bodies, coral/sand accents, shells
+--   where Glimmerwood grows mushrooms, magenta weak spots) plus one small biome prop per rig.
+-- - Sir Pinchington (Brute rig: giant claws, shell helmet), Grand Puffer (Bomber rig: spikes, fins)
+--   and Queen Clatterclaw (a giant crab with a shell castle on her back). Crack Keepers reuse their
+--   boss rig, tinted Enemies[key].tintHex with glowing violet crack lines. Shielded records wear a
+--   pale shell bubble. The Decoy summon is a star-glass copy of Vela.
+-- - Prism Climb "Big Ones": every enemy is drawn Twist.enemyScale bigger (ClientState.twist()).
+-- - Projectiles fly with Logic/ProjectilePath.pointAt (no allocation per frame): Vela's StarBolt,
+--   BigStarBolt (fat, pale star glints), HopBolt, and the enemy Bubble and Spike (red, Ember core).
+-- - Settings: reduceFlashes softens and rate-limits hit flashes; allyVfx scales allies' bolts.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,6 +42,9 @@ local Remotes = require(Shared.Net.Remotes)
 local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local SnapshotCodec = require(Shared.Logic.SnapshotCodec)
+local ProjectilePath = require(Shared.Logic.ProjectilePath)
+local Twists = require(Shared.Logic.Twists)
+local Climb = require(Shared.Config.Climb)
 local Enemies = require(Shared.Config.Enemies)
 local Summons = require(Shared.Config.Summons)
 local Combat = require(Shared.Config.Combat)
@@ -58,10 +73,32 @@ local DIZZY_SPIN_HZ = 0.8
 local PROJECTILE_Y_PLAYER = 2.5 -- chest height of a hero
 local PROJECTILE_Y_ENEMY = 2.2
 local PROJECTILE_SPIN = 18 -- rad/s, the wrench tumbles
-local POOL_PARK: { [number]: number } =
-	{ [1] = 30, [2] = 10, [3] = 1, [4] = 30, [11] = 1, [12] = 1, [13] = 1, [21] = 12 }
+local POOL_PARK: { [number]: number } = {
+	[1] = 30,
+	[2] = 10,
+	[3] = 1,
+	[4] = 30,
+	[11] = 1,
+	[12] = 1,
+	[13] = 1,
+	[21] = 12,
+	-- [v3] Hermit Crabs come in swarms; bosses, mini-bosses and Keepers are one at a time.
+	[30] = 30,
+	[37] = 1,
+	[38] = 1,
+	[39] = 1,
+	[40] = 1,
+	[41] = 1,
+}
 local POOL_PREWARM: { [number]: number } = { [1] = 8, [2] = 2 }
 local DEFAULT_PARK = 8
+-- [v3]
+local REDUCED_FLASH_GAP = 0.25 -- reduceFlashes: at most one hit flash per entity per this many seconds
+local REDUCED_FLASH_MIX = 0.45 -- ... and a soft lighten instead of a full white neon flash
+local SHIELD_BUBBLE_SCALE = 1.25 -- bubble diameter × the model's widest radius × 2
+local SHIELD_BUBBLE_TRANSPARENCY = 0.65
+local KEEPER_TINT = 0.45 -- how far a Keeper's body leans toward its crack tint
+local DECOY_TRANSPARENCY = 0.35 -- star glass: see-through, so nobody mistakes it for Vela
 
 local State = Protocol.EntityState
 local Flag = Protocol.EntityFlag
@@ -93,6 +130,7 @@ type ModelData = {
 	hpBack: Frame,
 	hpFill: Frame,
 	ring: BasePart?, -- summons: owner party-color ring (not in `parts`: never flashes)
+	bubble: BasePart?, -- [v3] Shielded shell bubble, built on first use (not in `parts` either)
 }
 
 type View = {
@@ -145,6 +183,9 @@ local chunkCountForSeq = 0
 local lastSnapshotAt = 0
 
 local timeScale = 1
+local twistScale = 1 -- [v3] Prism Climb "Big Ones": every enemy drawn this much bigger
+local reduceFlashes = false
+local allyOpacity = VFX.AllyOpacity
 local animClock = 0
 local hitStopUntil = 0
 local targetId = 0
@@ -216,20 +257,29 @@ local function modifierScale(variant: number): number
 	return if mod then mod.scale else 1
 end
 
--- Model:ScaleTo factor on top of the rig unit: Elite / mini-boss modifier, Mega Gizmo.
+-- Model:ScaleTo factor on top of the rig unit: Elite / mini-boss modifier, Mega Gizmo, and [v3] the
+-- Big Ones Twist (enemies only: summons belong to the players).
 local function dynamicScale(typeId: number, flags: number, variant: number): number
-	if variant <= 0 then
-		return 1
-	end
 	if hasFlag(flags, Flag.Summon) or summonKey(typeId) ~= nil then
+		if variant <= 0 then
+			return 1
+		end
 		local def = summonDef(typeId)
 		local mega = def and def.mega
 		return if mega and type(mega.scale) == "number" then mega.scale else 1
 	end
-	if hasFlag(flags, Flag.Elite) or hasFlag(flags, Flag.Boss) then
-		return modifierScale(variant)
+	local scale = twistScale
+	if variant > 0 and (hasFlag(flags, Flag.Elite) or hasFlag(flags, Flag.Boss)) then
+		scale *= modifierScale(variant)
 	end
-	return 1
+	return scale
+end
+
+-- [v3] The current climb's Twist record (nil outside Prism Climb or below Climb.TwistFromFloor).
+local function currentTwist(): Twists.Twist?
+	local ev = ClientState.twist()
+	local id = if ev then ev.twistId else nil
+	return if type(id) == "string" then (Climb.Twists :: any)[id] else nil
 end
 
 -- Palette.Party color for a summon owner: you = cyan, party members by their colorIndex.
@@ -347,6 +397,7 @@ local function newData(typeId: number, radius: number): ModelData
 		hpBack = hpBack,
 		hpFill = hpFill,
 		ring = nil,
+		bubble = nil,
 	}
 end
 
@@ -488,7 +539,9 @@ end
 -- [v2] Shared rigs. Geometry is authored in "rig units" (the rig's own radius below); `piece`
 -- multiplies sizes and offsets by data.unit, so a mini-boss is the same rig built bigger.
 
-type Skin = { body: string, accent: string, weak: string, shade: string }
+-- trim = the biome's small decoration color (Glimmerwood mushroom caps, Coralcrest shells);
+-- crack = [v3] Keeper crack-line color ("" = none).
+type Skin = { body: string, accent: string, weak: string, shade: string, trim: string, biome: string, crack: string }
 
 -- Authored radius of each rig: unit = Config radius / this.
 local RIG_RADIUS: { [string]: number } = {
@@ -584,14 +637,7 @@ local function rigBrute(d: ModelData, s: Skin)
 	piece(d, "block", Vector3.new(1.3, 0.4, 0.2), Vector3.new(0, 3.2, -1.62), s.shade) -- grumpy mouth
 	for _, m in { { 0.8, 0.5, 1.0 }, { -0.7, -0.6, 0.8 } } do
 		piece(d, "cyl", Vector3.new(0.5, 0.25, 0.25), Vector3.new(m[1], 5.35, m[2]), Palette.Parchment, UPRIGHT)
-		piece(
-			d,
-			"cyl",
-			Vector3.new(0.35, m[3], m[3]),
-			Vector3.new(m[1], 5.6, m[2]),
-			Palette.Glimmerwood.MushroomCap,
-			UPRIGHT
-		)
+		piece(d, "cyl", Vector3.new(0.35, m[3], m[3]), Vector3.new(m[1], 5.6, m[2]), s.trim, UPRIGHT)
 	end
 	d.height = 5.9
 end
@@ -704,14 +750,7 @@ local function rigSpawner(d: ModelData, s: Skin)
 	piece(d, "block", Vector3.new(2.0, 0.4, 3.6), Vector3.new(0, 2.85, 0.2), s.accent)
 	for _, m in { { 0.6, 0.9, 0.8 }, { -0.5, -0.4, 1.0 } } do
 		piece(d, "cyl", Vector3.new(0.5, 0.3, 0.3), Vector3.new(m[1], 3.3, m[2]), Palette.Parchment, UPRIGHT)
-		piece(
-			d,
-			"cyl",
-			Vector3.new(0.35, m[3], m[3]),
-			Vector3.new(m[1], 3.55, m[2]),
-			Palette.Glimmerwood.MushroomCap,
-			UPRIGHT
-		)
+		piece(d, "cyl", Vector3.new(0.35, m[3], m[3]), Vector3.new(m[1], 3.55, m[2]), s.trim, UPRIGHT)
 	end
 	for _, z in { -1.2, 1.3 } do
 		piece(d, "wedge", Vector3.new(0.3, 0.7, 0.6), Vector3.new(1.2, 2.5, z), s.shade, CFrame.Angles(0, 0, -0.8))
@@ -827,6 +866,216 @@ local function decoratePuffcap(d: ModelData, s: Skin)
 	d.height = 6.6
 end
 
+---------------------------------------------------------------------------------------------
+-- [v3] Coralcrest Shores. The Shellfolk keep their rig's body plan; one small biome prop per rig
+-- tells the islands apart at a glance (shell, claws, coral, tortoise dome, spikes, tentacles).
+
+local C = Palette.Coralcrest
+
+local function decoHermitCrab(d: ModelData, s: Skin)
+	-- A spiral shell on the back, sitting on the rig's cap.
+	piece(d, "cyl", Vector3.new(0.5, 1.6, 1.6), Vector3.new(0, 2.35, 0.35), s.trim, UPRIGHT)
+	piece(d, "cyl", Vector3.new(0.45, 1.1, 1.1), Vector3.new(0, 2.75, 0.45), s.accent, UPRIGHT)
+	piece(d, "cyl", Vector3.new(0.4, 0.6, 0.6), Vector3.new(0, 3.1, 0.5), s.trim, UPRIGHT)
+	for _, side in { 1, -1 } do
+		piece(d, "block", Vector3.new(0.5, 0.4, 0.6), Vector3.new(0.6 * side, 0.8, -1.55), s.accent)
+	end
+	d.height = 3.3
+end
+
+local function decoCrabKnight(d: ModelData, s: Skin)
+	-- One oversized pincer and a coral plume: a knight, not a stump.
+	piece(d, "block", Vector3.new(1.4, 1.0, 1.6), Vector3.new(2.4, 1.3, -1.2), s.accent)
+	piece(d, "wedge", Vector3.new(1.2, 0.6, 1.2), Vector3.new(2.4, 2.1, -1.4), s.accent)
+	piece(d, "wedge", Vector3.new(0.3, 1.3, 1.7), Vector3.new(0, 6.0, 0.1), C.Dominant)
+	d.height = 6.6
+end
+
+local function decoCoralCannon(d: ModelData, s: Skin)
+	for _, b in { { 0.7, 3.9, 0.3, -0.5 }, { -0.7, 3.9, 0.3, 0.5 }, { 0, 4.2, 0.45, 0 } } do
+		piece(
+			d,
+			"block",
+			Vector3.new(0.3, 1.2, 0.3),
+			Vector3.new(b[1], b[2], b[3]),
+			C.Dominant,
+			CFrame.Angles(0, 0, b[4])
+		)
+	end
+	piece(d, "ball", Vector3.new(0.4, 0.4, 0.4), Vector3.new(0, 4.85, 0.45), s.trim)
+	d.height = 5.0
+end
+
+local function decoTortoise(d: ModelData, s: Skin)
+	-- A sand-shell dome on the back; the rig's accent spikes poke through it.
+	piece(d, "cyl", Vector3.new(0.9, 3.4, 3.4), Vector3.new(0, 2.95, 0.3), s.trim, UPRIGHT)
+	piece(d, "cyl", Vector3.new(0.6, 2.3, 2.3), Vector3.new(0, 3.55, 0.3), s.accent, UPRIGHT)
+	d.height = 4.0
+end
+
+local function decoUrchin(d: ModelData, s: Skin)
+	-- Spikes all around the ball (blocks pointing out from the centre).
+	for i = 0, 7 do
+		local a = i * math.pi / 4
+		local dir = Vector3.new(math.cos(a), 0.15, math.sin(a)).Unit
+		piece(
+			d,
+			"block",
+			Vector3.new(0.18, 0.18, 0.8),
+			Vector3.new(0, 1.3, 0) + dir * 1.35,
+			s.trim,
+			CFrame.lookAt(Vector3.zero, dir)
+		)
+	end
+	for i = 0, 3 do
+		local a = i * math.pi / 2 + math.pi / 4
+		local dir = Vector3.new(math.cos(a) * 0.6, 0.8, math.sin(a) * 0.6).Unit
+		piece(
+			d,
+			"block",
+			Vector3.new(0.18, 0.18, 0.7),
+			Vector3.new(0, 1.3, 0) + dir * 1.3,
+			s.trim,
+			CFrame.lookAt(Vector3.zero, dir)
+		)
+	end
+end
+
+local function decoJelly(d: ModelData, s: Skin)
+	for _, p in { { 0.45, 0.45 }, { -0.45, 0.45 }, { 0.45, -0.45 }, { -0.45, -0.45 } } do
+		piece(d, "block", Vector3.new(0.15, 1.2, 0.15), Vector3.new(p[1], -0.1, p[2]), s.trim)
+	end
+end
+
+local function decoCoralNest(d: ModelData, _s: Skin)
+	for _, b in { { 0.8, 3.6, -0.6, -0.4 }, { -0.8, 3.7, -0.4, 0.4 }, { 0, 3.9, 0.9, 0.1 } } do
+		piece(
+			d,
+			"block",
+			Vector3.new(0.35, 1.6, 0.35),
+			Vector3.new(b[1], b[2], b[3]),
+			C.Dominant,
+			CFrame.Angles(0, 0, b[4])
+		)
+	end
+	d.height = 4.6
+end
+
+local BIOME_DECOR: { [string]: { [string]: (ModelData, Skin) -> () } } = {
+	Coralcrest = {
+		Swarmer = decoHermitCrab,
+		Brute = decoCrabKnight,
+		Shooter = decoCoralCannon,
+		Charger = decoTortoise,
+		Bomber = decoUrchin,
+		Support = decoJelly,
+		Spawner = decoCoralNest,
+	},
+}
+
+-- Sir Pinchington (Brute rig): two giant claws with weak-spot joints and a shell helmet.
+local function decoratePinchington(d: ModelData, s: Skin)
+	for _, side in { 1, -1 } do
+		piece(d, "block", Vector3.new(1.7, 1.3, 2.1), Vector3.new(2.5 * side, 1.5, -1.7), C.Dominant)
+		piece(d, "wedge", Vector3.new(1.5, 0.7, 1.6), Vector3.new(2.5 * side, 2.5, -1.9), C.Dominant)
+		piece(d, "ball", Vector3.new(0.45, 0.45, 0.45), Vector3.new(2.5 * side, 1.5, -0.55), s.weak, nil, NEON)
+	end
+	piece(d, "cyl", Vector3.new(0.7, 2.6, 2.6), Vector3.new(0, 5.9, 0), s.trim, UPRIGHT)
+	for i = 0, 2 do
+		local x = (i - 1) * 0.8
+		piece(d, "wedge", Vector3.new(0.3, 0.9, 0.6), Vector3.new(x, 6.65, 0), C.Dominant)
+	end
+	d.height = 7.1
+end
+
+-- Grand Puffer (Bomber rig): a crown of long spikes, side fins and a little shell crown.
+local function decorateGrandPuffer(d: ModelData, s: Skin)
+	decoUrchin(d, s)
+	for i = 0, 5 do
+		local a = i * math.pi / 3
+		local dir = Vector3.new(math.cos(a) * 0.5, 0.85, math.sin(a) * 0.5).Unit
+		piece(
+			d,
+			"block",
+			Vector3.new(0.2, 0.2, 1.2),
+			Vector3.new(0, 1.3, 0) + dir * 1.5,
+			C.Dominant,
+			CFrame.lookAt(Vector3.zero, dir)
+		)
+	end
+	for _, side in { 1, -1 } do
+		piece(d, "wedge", Vector3.new(0.15, 0.9, 1.0), Vector3.new(1.35 * side, 1.2, 0.3), C.Dominant)
+	end
+	piece(d, "cyl", Vector3.new(0.35, 0.9, 0.9), Vector3.new(0, 3.35, 0), s.trim, UPRIGHT)
+	d.height = 3.7
+end
+
+-- Queen Clatterclaw (04 §4): a huge crab carrying a shell castle; the castle gate is her weak spot.
+local function rigQueen(d: ModelData, s: Skin)
+	piece(d, "block", Vector3.new(9, 3, 7.5), Vector3.new(0, 2.8, 0), s.body)
+	piece(d, "block", Vector3.new(8, 1.2, 6.5), Vector3.new(0, 4.9, 0.2), s.shade)
+	-- The shell castle: a keep, four towers with coral roofs, crenellations.
+	piece(d, "block", Vector3.new(5.6, 2.6, 4.6), Vector3.new(0, 6.8, 0.5), s.trim)
+	for _, t in { { 2.6, -1.6 }, { -2.6, -1.6 }, { 2.6, 2.6 }, { -2.6, 2.6 } } do
+		piece(d, "cyl", Vector3.new(4.0, 1.5, 1.5), Vector3.new(t[1], 7.4, t[2]), s.trim, UPRIGHT)
+		piece(d, "wedge", Vector3.new(1.5, 1.4, 1.5), Vector3.new(t[1], 10.1, t[2]), C.Dominant)
+	end
+	piece(d, "block", Vector3.new(2.4, 3.2, 2.4), Vector3.new(0, 9.4, 0.5), s.trim)
+	piece(d, "wedge", Vector3.new(2.4, 1.8, 2.4), Vector3.new(0, 11.9, 0.5), s.accent)
+	for i = 0, 3 do
+		piece(d, "block", Vector3.new(0.6, 0.6, 0.6), Vector3.new(-2.1 + i * 1.4, 8.4, -1.8), s.trim)
+	end
+	piece(d, "block", Vector3.new(1.4, 1.6, 0.2), Vector3.new(0, 6.4, -1.82), s.weak, nil, NEON) -- castle gate
+	for _, side in { 1, -1 } do
+		-- Claws reach forward; eyes on stalks peek over them.
+		piece(d, "block", Vector3.new(1.4, 1.4, 3.2), Vector3.new(4.4 * side, 2.6, -3.6), s.body)
+		piece(d, "block", Vector3.new(2.8, 2.2, 2.8), Vector3.new(4.9 * side, 2.9, -5.8), C.Dominant)
+		piece(d, "wedge", Vector3.new(2.6, 1.3, 2.4), Vector3.new(4.9 * side, 4.6, -5.9), C.Dominant)
+		piece(d, "block", Vector3.new(0.5, 1.8, 0.5), Vector3.new(1.4 * side, 5.0, -3.4), s.body)
+		piece(d, "ball", Vector3.new(0.95, 0.95, 0.95), Vector3.new(1.4 * side, 6.2, -3.4), Palette.Parchment)
+		piece(d, "block", Vector3.new(0.45, 0.45, 0.2), Vector3.new(1.4 * side, 6.2, -3.9), Palette.Ink)
+	end
+	for _, z in { -1.8, 0.4, 2.6 } do
+		for _, side in { 1, -1 } do
+			piece(
+				d,
+				"block",
+				Vector3.new(3.0, 0.6, 0.6),
+				Vector3.new(5.4 * side, 1.2, z),
+				s.shade,
+				CFrame.Angles(0, 0, -0.5 * side)
+			)
+		end
+	end
+	d.height = 12.8
+end
+
+-- Crack Keepers (04 §8.2): the boss rig with glowing violet crack lines zig-zagging over the body.
+-- halfX = the body's half width (the lines sit just outside it), yBase = the lowest crack point.
+local CRACK_ZIG = { { -2.6, 0 }, { -1.4, 1.4 }, { -0.2, 0.3 }, { 1.2, 1.7 }, { 2.6, 0.6 } } -- { z, y }
+local function decorateCracks(d: ModelData, s: Skin, halfX: number, yBase: number)
+	if s.crack == "" then
+		return
+	end
+	for _, side in { 1, -1 } do
+		for i = 1, #CRACK_ZIG - 1 do
+			local a, b = CRACK_ZIG[i], CRACK_ZIG[i + 1]
+			local pa = Vector3.new(halfX * side, yBase + a[2], a[1])
+			local pb = Vector3.new(halfX * side, yBase + b[2], b[1])
+			local len = (pb - pa).Magnitude
+			piece(
+				d,
+				"block",
+				Vector3.new(0.2, 0.2, len),
+				(pa + pb) / 2,
+				s.crack,
+				CFrame.lookAt(Vector3.zero, pb - pa),
+				NEON
+			)
+		end
+	end
+end
+
 local RIG_BUILDERS: { [string]: (ModelData, Skin) -> () } = {
 	Swarmer = rigSwarmer,
 	Brute = rigBrute,
@@ -838,19 +1087,39 @@ local RIG_BUILDERS: { [string]: (ModelData, Skin) -> () } = {
 	Boss = rigThornhorn,
 }
 
+-- The "Boss" rig differs per boss. Keepers are deep copies, so their attacks name their boss.
+local function bossRigFor(def: any): (ModelData, Skin) -> ()
+	if def.key == "queenClatterclaw" or (def.attacks and def.attacks.TideRise) then
+		return rigQueen
+	end
+	return rigThornhorn
+end
+
 local DECORATORS: { [string]: (ModelData, Skin) -> () } = {
 	bristleback = decorateBristleback,
 	puffcapMother = decoratePuffcap,
+	sirPinchington = decoratePinchington,
+	grandPuffer = decorateGrandPuffer,
 }
 
 local function skinFor(def: any): Skin
 	local G = Palette.Glimmerwood
 	local skin = def.skin
+	local coral = def.biome == "Coralcrest" or (def.attacks and def.attacks.TideRise ~= nil)
+	local body = if skin and skin.body then skin.body elseif coral then C.EnemyBody else G.EnemyBody
+	local crack = ""
+	if type(def.tintHex) == "string" then
+		body = "#" .. Color.lerpHex(body, def.tintHex, KEEPER_TINT):ToHex()
+		crack = Palette.PrismClimb.Accent
+	end
 	return {
-		body = if skin and skin.body then skin.body else G.EnemyBody,
-		accent = if skin and skin.accent then skin.accent else G.Accent,
+		body = body,
+		accent = if skin and skin.accent then skin.accent elseif coral then C.Accent else G.Accent,
 		weak = def.weakSpotHex or Palette.WeakSpotMagenta,
-		shade = G.Bark,
+		shade = if coral then C.Rock else G.Bark,
+		trim = if coral then C.Shell else G.MushroomCap,
+		biome = if coral then "Coralcrest" else "Glimmerwood",
+		crack = crack,
 	}
 end
 
@@ -858,14 +1127,28 @@ local function buildFromRig(typeId: number, radius: number): ModelData
 	local def = enemyDef(typeId)
 	local d = newData(typeId, radius)
 	local rig = if def and type(def.rig) == "string" then def.rig else "Swarmer"
-	local build = RIG_BUILDERS[rig] or rigSwarmer
+	local build: (ModelData, Skin) -> () = if rig == "Boss" and def
+		then bossRigFor(def)
+		else RIG_BUILDERS[rig] or rigSwarmer
 	d.rig = rig
 	d.unit = radius / (RIG_RADIUS[rig] or radius)
 	local skin = skinFor(def or {})
 	build(d, skin)
+	local biomeDecor = BIOME_DECOR[skin.biome]
+	local propFor = if biomeDecor and not (def and (def.boss or def.miniBoss)) then biomeDecor[rig] else nil
+	if propFor then
+		propFor(d, skin)
+	end
 	local decorate = def and DECORATORS[def.key]
 	if decorate then
 		decorate(d, skin)
+	end
+	if rig == "Boss" then
+		if build == rigQueen then
+			decorateCracks(d, skin, 4.55, 1.7)
+		else
+			decorateCracks(d, skin, 2.55, 4.4)
+		end
 	end
 	d.height *= d.unit
 	d.pivot *= d.unit
@@ -963,6 +1246,29 @@ local function buildAnvilWall(typeId: number, radius: number): ModelData
 	return d
 end
 
+-- [v3] Vela's Decoy (Spark "Decoy"): a see-through star-glass copy of her, so enemies chase it and
+-- players never mistake it for the real hero.
+local function buildDecoy(typeId: number, radius: number): ModelData
+	local d = newData(typeId, radius)
+	d.rig = "Summon"
+	local glass = Enum.Material.Glass
+	local star = Palette.HeroAccent.vela
+	for _, side in { 1, -1 } do
+		piece(d, "block", Vector3.new(0.5, 1.9, 0.5), Vector3.new(0.35 * side, 0.95, 0), Palette.SkillWhite, nil, glass)
+		piece(d, "block", Vector3.new(0.4, 1.7, 0.4), Vector3.new(0.85 * side, 2.8, 0), Palette.SkillWhite, nil, glass)
+	end
+	piece(d, "block", Vector3.new(1.3, 1.8, 0.7), Vector3.new(0, 2.8, 0), Palette.PlayerCyan, nil, glass)
+	piece(d, "ball", Vector3.new(1.2, 1.2, 1.2), Vector3.new(0, 4.3, 0), Palette.SkillWhite, nil, glass)
+	piece(d, "wedge", Vector3.new(1.4, 2.2, 0.3), Vector3.new(0, 2.6, 0.5), star, CFrame.Angles(0, math.pi, 0), glass) -- cape
+	piece(d, "ball", Vector3.new(0.4, 0.4, 0.4), Vector3.new(0, 5.1, 0), star, nil, NEON) -- star glint
+	for _, part in d.parts do
+		part.Transparency = DECOY_TRANSPARENCY
+	end
+	d.height = 5.3
+	ownerRing(d)
+	return d
+end
+
 local function buildGeneric(typeId: number, radius: number): ModelData
 	local d = newData(typeId, radius)
 	addPart(
@@ -983,6 +1289,7 @@ local BUILDERS: { [number]: (number, number) -> ModelData } = {
 	[20] = buildGizmo,
 	[21] = buildTurret,
 	[22] = buildAnvilWall,
+	[23] = buildDecoy,
 }
 
 local function builderFor(typeId: number): (number, number) -> ModelData
@@ -1011,6 +1318,9 @@ local function resetData(d: ModelData)
 	d.crown.Visible = false
 	d.nameLabel.Visible = false
 	d.hpBack.Visible = false
+	if d.bubble then
+		d.bubble.Transparency = 1
+	end
 end
 
 local function poolFor(typeId: number): Pool.Pool<ModelData>
@@ -1045,7 +1355,11 @@ local function setTint(view: View, tint: number)
 	view.tint = tint
 	local d = view.data
 	for i, part in d.parts do
-		if tint == 1 then
+		if tint == 1 and reduceFlashes then
+			-- Reduce Flashes (05 §7): a soft lighten in the model's own material, no neon pop.
+			part.Color = d.colors[i]:Lerp(WHITE, REDUCED_FLASH_MIX)
+			part.Material = d.materials[i]
+		elseif tint == 1 then
 			part.Color = WHITE
 			part.Material = NEON
 		elseif tint == 2 then
@@ -1144,6 +1458,58 @@ local function applyScale(view: View)
 	end
 end
 
+-- [v3] Shielded (Config/Enemies.Elite.Modifiers *.shieldOfMaxHp): a pale shell bubble. Snapshots carry
+-- no shield amount (contract gap), so it shows for the whole life of a Shielded record.
+local function bubbleFor(d: ModelData): BasePart
+	local existing = d.bubble
+	if existing then
+		return existing
+	end
+	-- Built at the model's current scale: a later Model:ScaleTo resizes it with everything else.
+	local widest = math.max(d.radius, d.height / 2)
+	local dia = widest * 2 * SHIELD_BUBBLE_SCALE * d.scale
+	local bubble = Instance.new("Part")
+	bubble.Name = "ShieldBubble"
+	bubble.Shape = Enum.PartType.Ball
+	bubble.Size = Vector3.new(dia, dia, dia)
+	bubble.Material = Enum.Material.ForceField
+	bubble.Color = Color.fromHex(Palette.Coralcrest.Shell)
+	bubble.Transparency = 1
+	bubble.Anchored = false
+	bubble.Massless = true
+	bubble.CanCollide = false
+	bubble.CanQuery = false
+	bubble.CanTouch = false
+	bubble.CastShadow = false
+	local offset = CFrame.new(0, d.height * 0.5 * d.scale, 0)
+	bubble.CFrame = d.root.CFrame * offset
+	local weld = Instance.new("Weld")
+	weld.Part0 = d.root
+	weld.Part1 = bubble
+	weld.C0 = offset
+	weld.Parent = bubble
+	bubble.Parent = d.model
+	d.bubble = bubble
+	return bubble
+end
+
+local function isShielded(view: View): boolean
+	if view.summonKind or view.variant <= 0 then
+		return false
+	end
+	local mod = Enemies.Elite.Modifiers[view.variant] :: any
+	return mod ~= nil and type(mod.shieldOfMaxHp) == "number" and mod.shieldOfMaxHp > 0
+end
+
+local function applyBubble(view: View)
+	local d = view.data
+	if isShielded(view) then
+		bubbleFor(d).Transparency = SHIELD_BUBBLE_TRANSPARENCY
+	elseif d.bubble then
+		d.bubble.Transparency = 1
+	end
+end
+
 local function releaseStars(view: View)
 	local stars = view.stars
 	if stars then
@@ -1198,6 +1564,7 @@ local function createView(e: SnapshotCodec.Entity, time: number): View
 	dizzyPending[e.id] = nil
 	views[e.id] = view
 	applyScale(view)
+	applyBubble(view)
 	applyOwner(view)
 	updatePlate(view)
 	if e.id == targetId then
@@ -1223,7 +1590,11 @@ local function burstFor(typeId: number, scale: number, x: number, z: number, hei
 	if VFXController and VFXController.deathBurst then
 		local def = enemyDef(typeId)
 		local summon = summonDef(typeId)
-		local bodyHex = if summon then Palette.HeroAccent.mox elseif def and def.skin then def.skin.body else nil
+		local bodyHex = if summon and summon.key == "decoy"
+			then Palette.HeroAccent.vela
+			elseif summon then Palette.HeroAccent.mox
+			elseif def and def.skin then def.skin.body
+			else nil
 		VFXController.deathBurst(
 			Vector3.new(x, height * 0.5, z),
 			defRadius(typeId) * scale,
@@ -1286,6 +1657,7 @@ local function applySample(e: SnapshotCodec.Entity, time: number)
 	view.lastSeq = latestSeq
 	if scaleDirty then
 		applyScale(view) -- Mega Gizmo grows / shrinks mid-life
+		applyBubble(view)
 	end
 	if platesDirty then
 		updatePlate(view)
@@ -1352,8 +1724,7 @@ type Projectile = {
 	id: number,
 	kind: number,
 	ownerUserId: number,
-	path: { number },
-	lengths: { number }, -- per hop
+	path: { number }, -- flat x1, z1, x2, z2, ... (Logic/ProjectilePath)
 	total: number,
 	speed: number,
 	born: number,
@@ -1470,6 +1841,61 @@ local PROJECTILE_BUILDERS: { [number]: () -> ProjModel } = {
 		addTrail(pm, Palette.DangerRed, 0.6)
 		return pm
 	end,
+	-- [v3] Vela: slim cyan/white bolts with a pale star glint at the tip (06 §7.1, HeroAccent.vela).
+	[PKind.StarBolt] = function()
+		local pm = newProjModel()
+		projPart(pm, "block", Vector3.new(0.18, 0.18, 1.6), CFrame.identity, Palette.SkillWhite, 0)
+		projPart(pm, "block", Vector3.new(0.32, 0.32, 0.32), CFrame.new(0, 0, -0.85), Palette.PlayerCyan, 0)
+		projPart(pm, "block", Vector3.new(0.4, 0.08, 0.08), CFrame.new(0, 0, -0.85), Palette.HeroAccent.vela, 0)
+		addTrail(pm, Palette.PlayerCyan, 0.3)
+		return pm
+	end,
+	-- The Star Count bolt: fat and bright, with two crossed glints so it reads as "special" at a glance.
+	[PKind.BigStarBolt] = function()
+		local pm = newProjModel()
+		projPart(pm, "ball", Vector3.new(1.4, 1.4, 1.4), CFrame.identity, Palette.PlayerCyan, 0.35)
+		projPart(pm, "ball", Vector3.new(0.8, 0.8, 0.8), CFrame.identity, Palette.SkillWhite, 0)
+		projPart(pm, "block", Vector3.new(2.2, 0.16, 0.16), CFrame.identity, Palette.HeroAccent.vela, 0)
+		projPart(pm, "block", Vector3.new(0.16, 2.2, 0.16), CFrame.identity, Palette.HeroAccent.vela, 0)
+		addTrail(pm, Palette.HeroAccent.vela, 1.2)
+		return pm
+	end,
+	[PKind.HopBolt] = function()
+		local pm = newProjModel()
+		projPart(pm, "block", Vector3.new(0.16, 0.16, 1.3), CFrame.identity, Palette.SkillWhite, 0)
+		projPart(pm, "ball", Vector3.new(0.3, 0.3, 0.3), CFrame.new(0, 0, -0.7), Palette.PlayerCyan, 0)
+		addTrail(pm, Palette.PlayerCyan, 0.25)
+		return pm
+	end,
+	-- Coralcrest enemies: still red with an Ember core, bigger and slower than ours (06 §7.1).
+	[PKind.Bubble] = function()
+		local pm = newProjModel()
+		projPart(pm, "ball", Vector3.new(1.6, 1.6, 1.6), CFrame.identity, Palette.DangerRed, 0.55)
+		projPart(pm, "ball", Vector3.new(0.7, 0.7, 0.7), CFrame.identity, Palette.Ember, 0)
+		projPart(pm, "ball", Vector3.new(0.35, 0.35, 0.35), CFrame.new(0.4, 0.45, -0.3), Palette.SkillWhite, 0.2)
+		addTrail(pm, Palette.DangerRed, 0.8)
+		return pm
+	end,
+	[PKind.Spike] = function()
+		local pm = newProjModel()
+		projPart(pm, "wedge", Vector3.new(0.45, 0.45, 1.9), CFrame.Angles(0, math.pi, 0), Palette.DangerRed, 0.15)
+		projPart(pm, "ball", Vector3.new(0.55, 0.55, 0.55), CFrame.new(0, 0, 0.5), Palette.Ember, 0)
+		addTrail(pm, Palette.DangerRed, 0.5)
+		return pm
+	end,
+}
+
+local ENEMY_KINDS: { [number]: boolean } = {
+	[PKind.EnemyBolt] = true,
+	[PKind.ThornVolley] = true,
+	[PKind.Bubble] = true,
+	[PKind.Spike] = true,
+}
+-- Kinds that spin around their flight axis (the wrench tumbles, star glints twinkle).
+local SPIN_KINDS: { [number]: number } = {
+	[PKind.Wrench] = PROJECTILE_SPIN,
+	[PKind.BigStarBolt] = PROJECTILE_SPIN * 0.5,
+	[PKind.StarBolt] = PROJECTILE_SPIN * 0.7,
 }
 
 local function resetProjModel(pm: ProjModel)
@@ -1482,6 +1908,10 @@ local function resetProjModel(pm: ProjModel)
 	end
 end
 
+local function isEnemyKind(kind: number): boolean
+	return ENEMY_KINDS[kind] == true
+end
+
 local function projectilePool(kind: number): Pool.Pool<ProjModel>?
 	local pool = projectilePools[kind]
 	if pool then
@@ -1491,52 +1921,85 @@ local function projectilePool(kind: number): Pool.Pool<ProjModel>?
 	if build == nil then
 		return nil
 	end
-	local newPool = Pool.new(build, resetProjModel, Budgets.MaxPlayerProjectiles, function(pm: ProjModel)
+	local park = if isEnemyKind(kind) then Budgets.MaxEnemyProjectiles else Budgets.MaxPlayerProjectiles
+	local newPool = Pool.new(build, resetProjModel, park, function(pm: ProjModel)
 		pm.model:Destroy()
 	end)
 	projectilePools[kind] = newPool
 	return newPool
 end
 
-local function isEnemyKind(kind: number): boolean
-	return kind == PKind.EnemyBolt or kind == PKind.ThornVolley
+-- [v3] A projectile that already reached its path end locally may still get the server's "end" with
+-- hit = true a moment later: remember where it stopped for a short while so the hit spark still plays.
+type Arrived = { kind: number, ownerUserId: number, x: number, y: number, z: number, at: number }
+local arrived: { [number]: Arrived } = {}
+local arrivedFree: { Arrived } = {}
+local ARRIVED_KEEP_SECONDS = 0.5
+
+local function hitEffects(kind: number, _ownerUserId: number, x: number, y: number, z: number, hit: boolean)
+	local VFXController = controller("VFXController")
+	local pos = Vector3.new(x, y, z)
+	if hit and VFXController and VFXController.projectileHit then
+		VFXController.projectileHit(pos, isEnemyKind(kind), kind)
+	end
+	if kind == PKind.Bubble and hit then
+		local Audio = controller("AudioController")
+		if Audio and Audio.play then
+			Audio.play("BubblePop", pos)
+		end
+	end
 end
 
-local function endProjectile(p: Projectile, hit: boolean)
+-- how: "end" (the server said so), "arrived" (flew its whole path), "clear" (area change: no effects)
+local function endProjectile(p: Projectile, hit: boolean, how: string)
 	if projectiles[p.id] ~= p then
 		return
 	end
 	projectiles[p.id] = nil
 	projectileCount -= 1
-	if hit then
+	if how ~= "clear" then
+		hitEffects(p.kind, p.ownerUserId, p.x, p.y, p.z, hit)
+		-- Star Burst and friends: where a bolt stops matters even without a hit (VFXController decides).
 		local VFXController = controller("VFXController")
-		if VFXController and VFXController.projectileHit then
-			VFXController.projectileHit(Vector3.new(p.x, p.y, p.z), isEnemyKind(p.kind))
+		if VFXController and VFXController.projectileEnd then
+			VFXController.projectileEnd(p.kind, p.ownerUserId, Vector3.new(p.x, p.y, p.z))
 		end
+	end
+	if how == "arrived" then
+		local rec: Arrived = table.remove(arrivedFree) or { kind = 0, ownerUserId = 0, x = 0, y = 0, z = 0, at = 0 }
+		rec.kind, rec.ownerUserId, rec.x, rec.y, rec.z, rec.at = p.kind, p.ownerUserId, p.x, p.y, p.z, os.clock()
+		arrived[p.id] = rec
 	end
 	local pool = projectilePools[p.kind]
 	if pool then
 		pool:Release(p.pm)
 	end
-	table.clear(p.lengths)
 	table.insert(projectileRecords, p)
 end
 
--- Position `dist` studs along the path; returns x, z and the hop direction.
-local function pathPoint(p: Projectile, dist: number): (number, number, number, number)
-	local path = p.path
-	for i, len in p.lengths do
-		local ax, az = path[i * 2 - 1], path[i * 2]
-		local bx, bz = path[i * 2 + 1], path[i * 2 + 2]
-		if dist <= len or i == #p.lengths then
-			local t = if len > 1e-6 then math.clamp(dist / len, 0, 1) else 1
-			local dx, dz = bx - ax, bz - az
-			local inv = if len > 1e-6 then 1 / len else 0
-			return ax + dx * t, az + dz * t, dx * inv, dz * inv
-		end
-		dist -= len
+local function onProjectileEnded(id: number, hit: boolean)
+	local p = projectiles[id]
+	if p then
+		endProjectile(p, hit, "end")
+		return
 	end
-	return path[1], path[2], 0, -1
+	local rec = arrived[id]
+	if rec then
+		arrived[id] = nil
+		if hit then
+			hitEffects(rec.kind, rec.ownerUserId, rec.x, rec.y, rec.z, true)
+		end
+		table.insert(arrivedFree, rec)
+	end
+end
+
+local function sweepArrived(now: number)
+	for id, rec in arrived do
+		if now - rec.at > ARRIVED_KEEP_SECONDS then
+			arrived[id] = nil
+			table.insert(arrivedFree, rec)
+		end
+	end
 end
 
 local function spawnProjectile(ev: { [string]: any })
@@ -1544,8 +2007,13 @@ local function spawnProjectile(ev: { [string]: any })
 	if type(id) ~= "number" or type(kind) ~= "number" or type(path) ~= "table" or type(speed) ~= "number" then
 		return
 	end
-	if #path < 4 or speed <= 0 or projectiles[id] then
+	if #path < 4 or #path % 2 ~= 0 or speed <= 0 or projectiles[id] then
 		return
+	end
+	for _, v in path do
+		if type(v) ~= "number" or v ~= v or math.abs(v) > SnapshotCodec.MAX_COORD then
+			return -- a malformed path would put a bolt at NaN / far away
+		end
 	end
 	local cap = Budgets.MaxPlayerProjectiles + Budgets.MaxEnemyProjectiles
 	if projectileCount >= cap then
@@ -1562,7 +2030,6 @@ local function spawnProjectile(ev: { [string]: any })
 			kind = 0,
 			ownerUserId = 0,
 			path = {},
-			lengths = {},
 			total = 0,
 			speed = 0,
 			born = 0,
@@ -1574,38 +2041,42 @@ local function spawnProjectile(ev: { [string]: any })
 	p.id, p.kind, p.ownerUserId, p.path, p.speed = id, kind, owner, path, speed
 	p.born = os.clock()
 	p.y = if isEnemyKind(kind) then PROJECTILE_Y_ENEMY else PROJECTILE_Y_PLAYER
-	local total = 0
-	for i = 1, #path // 2 - 1 do
-		local dx, dz = path[i * 2 + 1] - path[i * 2 - 1], path[i * 2 + 2] - path[i * 2]
-		local len = math.sqrt(dx * dx + dz * dz)
-		p.lengths[i] = len
-		total += len
-	end
-	p.total = total
+	p.total = ProjectilePath.length(path)
 	p.x, p.z = path[1], path[2]
+	arrived[id] = nil
 	local pm = pool:Get()
 	p.pm = pm
-	-- Allies' bolts drop to 40% so your own stay readable (06 §7.2); enemies' never fade.
-	if not isEnemyKind(kind) and owner ~= localPlayer.UserId then
+	local ally = not isEnemyKind(kind) and owner ~= localPlayer.UserId
+	-- Allies' bolts drop to 40% (× the allyVfx setting) so your own stay readable (06 §7.2);
+	-- enemies' never fade.
+	if ally then
 		for i, part in pm.parts do
-			part.Transparency = 1 - (1 - pm.base[i]) * VFX.AllyOpacity
+			part.Transparency = 1 - (1 - pm.base[i]) * allyOpacity
 		end
 	end
 	pm.root.CFrame = CFrame.new(p.x, p.y, p.z)
 	pm.model.Parent = enemyFolder
 	if pm.trail then
 		pm.trail:Clear()
-		pm.trail.Enabled = true
+		-- Battery Saver draws allies' bolts as plain shapes (06 §5.3: "ally VFX as simple").
+		local VFXController = controller("VFXController")
+		local saver = VFXController and VFXController.isBatterySaver and VFXController.isBatterySaver()
+		pm.trail.Enabled = not (ally and saver)
 	end
 	projectiles[id] = p
 	projectileCount += 1
 
 	local Audio = controller("AudioController")
 	if Audio and Audio.play then
+		local at = Vector3.new(p.x, 1, p.z)
 		if kind == PKind.TurretShot then
-			Audio.play("TurretShot", Vector3.new(p.x, 1, p.z))
+			Audio.play("TurretShot", at)
 		elseif kind == PKind.Wrench and owner ~= localPlayer.UserId then
-			Audio.play("BoltWrenchCast", Vector3.new(p.x, 1, p.z))
+			Audio.play("BoltWrenchCast", at)
+		elseif kind == PKind.BigStarBolt then
+			Audio.play("StarBoltCast", at)
+		elseif (kind == PKind.StarBolt or kind == PKind.HopBolt) and owner ~= localPlayer.UserId then
+			Audio.play(if kind == PKind.StarBolt then "QuickShotCast" else "HopBackCast", at)
 		end
 	end
 	for _, fn in table.clone(projectileListeners) do
@@ -1624,38 +2095,52 @@ local function onProjectiles(batch: any)
 			if ev.op == "spawn" then
 				spawnProjectile(ev)
 			elseif ev.op == "end" and type(ev.id) == "number" then
-				local p = projectiles[ev.id]
-				if p then
-					endProjectile(p, ev.hit == true)
-				end
+				onProjectileEnded(ev.id, ev.hit == true)
 			end
 		end
 	end
 end
 
+local LOOK_AHEAD = 0.5 -- studs: the second sample that gives the flight direction
+
 local function updateProjectiles(now: number)
 	if projectileCount == 0 then
+		if next(arrived) ~= nil then
+			sweepArrived(now)
+		end
 		return
 	end
 	for _, p in projectiles do
-		local dist = (now - p.born) * p.speed
+		local age = now - p.born
+		local dist = age * p.speed
 		if dist >= p.total then
-			endProjectile(p, false) -- arrived; the server's "end" (if any) finds nothing to do
+			endProjectile(p, false, "arrived") -- arrived; a late server "end" still finds it in `arrived`
 			continue
 		end
-		local x, z, dx, dz = pathPoint(p, dist)
+		local x, z = ProjectilePath.pointAt(p.path, dist)
+		local ax, az = ProjectilePath.pointAt(p.path, dist + LOOK_AHEAD)
 		p.x, p.z = x, z
+		local dx, dz = ax - x, az - z
+		if dx * dx + dz * dz < 1e-8 then
+			dx, dz = 0, -1 -- the very end of a hop: keep any forward direction
+		end
 		local cf = CFrame.lookAt(Vector3.new(x, p.y, z), Vector3.new(x + dx, p.y, z + dz))
-		if p.kind == PKind.Wrench then
-			cf *= CFrame.Angles(0, (now - p.born) * PROJECTILE_SPIN, 0)
+		local spin = SPIN_KINDS[p.kind]
+		if spin then
+			cf *= if p.kind == PKind.Wrench then CFrame.Angles(0, age * spin, 0) else CFrame.Angles(0, 0, age * spin)
 		end
 		p.pm.root.CFrame = cf
 	end
+	sweepArrived(now)
 end
 
 local function clearProjectiles()
 	for _, p in projectiles do
-		endProjectile(p, false)
+		endProjectile(p, false, "clear")
+	end
+	for id, rec in arrived do
+		arrived[id] = nil
+		table.insert(arrivedFree, rec)
 	end
 end
 
@@ -1866,7 +2351,11 @@ function EntityRenderer.flash(id: number)
 	if view == nil then
 		return
 	end
-	view.flashUntil = os.clock() + VFX.HitFlashSeconds
+	local now = os.clock()
+	if reduceFlashes and now < view.flashUntil + REDUCED_FLASH_GAP then
+		return -- a fast hit stream would strobe; one soft flash per gap is enough feedback
+	end
+	view.flashUntil = now + VFX.HitFlashSeconds
 	setTint(view, 1)
 end
 
@@ -2088,7 +2577,36 @@ function EntityRenderer.Start()
 		releaseAllViews()
 		clearProjectiles()
 	end))
+	-- [v3] Settings (reduceFlashes, allyVfx) and the climb's Twist (Big Ones scale).
+	local function syncSettings()
+		local profile = ClientState.get()
+		local s = profile and profile.settings
+		reduceFlashes = s ~= nil and s.reduceFlashes == true
+		local ally = if s and type(s.allyVfx) == "number" then math.clamp(s.allyVfx, 0, 1) else 1
+		allyOpacity = VFX.AllyOpacity * ally
+	end
+	local function applyTwist()
+		local scale = Twists.enemyScale(currentTwist())
+		if scale == twistScale then
+			return
+		end
+		twistScale = scale
+		for _, view in views do
+			if view.summonKind == nil then
+				applyScale(view)
+				updatePlate(view)
+			end
+		end
+	end
+	syncSettings()
+	applyTwist()
+
 	trove:Add(ClientState.onChanged(function(what: string)
+		if what == "profile" or what == "settings" then
+			syncSettings()
+		elseif what == "twist" then
+			applyTwist()
+		end
 		if what == "room" and ClientState.inHub() then
 			releaseAllViews() -- the hub has no enemies; the run's stream may simply stop
 			clearProjectiles()

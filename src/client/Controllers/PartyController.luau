@@ -7,6 +7,9 @@
 -- server's Ready countdown shows here as "Starting in N…" (the HUD shows the big number).
 -- Incoming invites pop a small accept card anywhere; party leaders wear a 🚩 over their heads.
 -- From L10 a "Daily Goals" tab switches to DailyController (same panel size, so it reads as tabs).
+-- [v3] Prism Climb: the Map hands over a Floor (setClimb). A climb only starts when every member is
+-- Ready (the leader's CLIMB stays grey until then), then Request StartClimb runs the same countdown,
+-- shown here as "Floor N".
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,6 +24,8 @@ local ClientState = require(Shared.Net.ClientState)
 local UI = require(Shared.Config.UI)
 local Social = require(Shared.Config.Social)
 local Glimmerwood = require(Shared.Config.Glimmerwood)
+local Coralcrest = require(Shared.Config.Coralcrest)
+local Climb = require(Shared.Config.Climb)
 local Palette = require(Shared.Config.Palette)
 local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
@@ -75,6 +80,8 @@ local boardTrove = trove:Extend()
 local flagsTrove = trove:Extend()
 
 local pendingZone: string? = nil -- zone the Map handed over (leader's GO uses it)
+local pendingFloor: number? = nil -- [v3] Prism Climb Floor the Map handed over (instead of a zone)
+local crackColor = Color.fromHex(Palette.PrismClimb.Dominant)
 local boardRows: { Types.PartySummary } = {}
 local countdownEndsAt = 0
 local busy = false
@@ -132,8 +139,21 @@ local function fireIntent(action: number, arg: any)
 	Remotes.wait().Intent:FireServer(action, arg)
 end
 
+local function zoneDef(zoneId: string?): any
+	if zoneId == nil then
+		return nil
+	end
+	return (Glimmerwood.Zones :: any)[zoneId] or (Coralcrest.Zones :: any)[zoneId]
+end
+
 local function zoneText(zoneId: string?): string
-	local z = zoneId and (Glimmerwood.Zones :: any)[zoneId]
+	if zoneId == Climb.ZoneId then
+		-- The leader's own pick first; everyone else reads the Floor the server put in the party.
+		local party = ClientState.party()
+		local floor = pendingFloor or (if party then party.floor else nil)
+		return if floor then string.format("Prism Climb Floor %d", floor) else "Prism Climb"
+	end
+	local z = zoneDef(zoneId)
 	if z == nil then
 		return "?"
 	end
@@ -141,8 +161,33 @@ local function zoneText(zoneId: string?): string
 end
 
 local function zoneShort(zoneId: string?): string
-	local z = zoneId and (Glimmerwood.Zones :: any)[zoneId]
+	if zoneId == Climb.ZoneId then
+		return "Climb"
+	end
+	local z = zoneDef(zoneId)
 	return if z then (z.label or zoneId) else "–"
+end
+
+-- What the party is about to play: the Map's Floor wins over a zone (it was picked last).
+local function plannedTarget(party: Types.PartyView?): string?
+	if pendingFloor then
+		return Climb.ZoneId
+	end
+	return (party and party.zoneId) or pendingZone
+end
+
+-- (ready, total) for everyone but the leader; a climb needs all of them (Beta rule).
+local function readyCount(party: Types.PartyView): (number, number)
+	local ready, total = 0, 0
+	for _, m in party.members do
+		if m.userId ~= party.leaderUserId then
+			total += 1
+			if m.ready then
+				ready += 1
+			end
+		end
+	end
+	return ready, total
 end
 
 local function myMember(party: Types.PartyView?): Types.PartyMemberView?
@@ -259,6 +304,18 @@ local function startZone(zoneId: string)
 	end
 	if run(Protocol.RequestKind.StartZone, zoneId) then
 		playSound("UIConfirm")
+	end
+end
+
+local function startClimb(floor: number)
+	local HUD = controller("HUDController")
+	if HUD and HUD.setTravelRetry then
+		HUD.setTravelRetry(function()
+			request(Protocol.RequestKind.StartClimb, floor)
+		end)
+	end
+	if run(Protocol.RequestKind.StartClimb, floor) then
+		playSound("CrackOpen")
 	end
 end
 
@@ -382,14 +439,20 @@ end
 local function refreshStatus()
 	local party = ClientState.party()
 	local left = countdownLeft()
+	local target = plannedTarget(party)
 	if party == nil then
-		statusLabel.Text = if pendingZone
-			then string.format("Make a party, then play %s together!", zoneText(pendingZone))
+		statusLabel.Text = if target
+			then string.format("Make a party, then play %s together!", zoneText(target))
 			else "Make a party to play with friends!"
 	elseif left > 0 then
-		statusLabel.Text = string.format("Starting %s in %d…", zoneText(party.zoneId or pendingZone), left)
-	elseif party.zoneId or pendingZone then
-		statusLabel.Text = "Zone: " .. zoneText(party.zoneId or pendingZone)
+		statusLabel.Text = string.format("Starting %s in %d…", zoneText(target), left)
+	elseif target == Climb.ZoneId then
+		local ready, total = readyCount(party)
+		statusLabel.Text = if ready < total
+			then string.format("%s: everyone Ready? (%d/%d)", zoneText(target), ready, total)
+			else zoneText(target) .. ": all Ready!"
+	elseif target then
+		statusLabel.Text = "Zone: " .. zoneText(target)
 	elseif ClientState.isLeader() then
 		statusLabel.Text = "Pick a zone on the Map, then tap GO!"
 	else
@@ -407,7 +470,14 @@ local function refreshButtons()
 	if party == nil then
 		return
 	end
-	if leader then
+	if leader and pendingFloor then
+		local ready, total = readyCount(party)
+		local allReady = ready >= total
+		readyToy.setText(
+			if allReady then string.format("CLIMB! F%d", pendingFloor) else string.format("Ready %d/%d", ready, total)
+		)
+		readyToy.setColor(if allReady then crackColor else Theme.Disabled)
+	elseif leader then
 		local zone = party.zoneId or pendingZone
 		readyToy.setText(if zone then "GO! " .. zoneShort(zone) else "Pick a zone")
 		readyToy.setColor(if zone then Theme.Cyan else Theme.Gold)
@@ -576,6 +646,15 @@ local function onReadyOrGo()
 	if party == nil then
 		return
 	end
+	if ClientState.isLeader() and pendingFloor then
+		local ready, total = readyCount(party)
+		if ready < total then
+			toast("Everyone needs to be Ready!", "flag")
+			return
+		end
+		task.spawn(startClimb, pendingFloor)
+		return
+	end
 	if ClientState.isLeader() then
 		local zone = party.zoneId or pendingZone
 		if zone == nil then
@@ -600,6 +679,7 @@ local function onLeave()
 		task.spawn(function()
 			if run(Protocol.RequestKind.PartyLeave, nil) then
 				pendingZone = nil
+				pendingFloor = nil
 			end
 		end)
 	end)
@@ -855,6 +935,10 @@ function PartyController.open()
 	if not ClientState.isUnlocked(Social.Party.UnlockId) then
 		return
 	end
+	if ClientState.isKilled("party") then
+		toast(UI.Toasts.featureOff)
+		return
+	end
 	if not menu.open() then
 		return
 	end
@@ -886,8 +970,24 @@ end
 
 -- Extension (contract gap): the zone the Map's PLAY WITH FRIENDS chose; the leader's GO plays it.
 function PartyController.setZone(zoneId: string?)
-	if zoneId == nil or (Glimmerwood.Zones :: any)[zoneId] ~= nil then
+	if zoneId == nil or zoneDef(zoneId) ~= nil then
 		pendingZone = zoneId
+		pendingFloor = nil
+		if menu and menu.isOpen() then
+			refreshStatus()
+			refreshButtons()
+		end
+	end
+end
+
+-- Extension (contract gap): the Prism Climb Floor the Map's crack chose; the leader's CLIMB plays it
+-- once every member is Ready. nil clears it.
+function PartyController.setClimb(floor: number?)
+	if floor == nil or (floor == math.floor(floor) and floor >= Climb.MinFloor and floor <= Climb.MaxFloor) then
+		pendingFloor = floor
+		if floor then
+			pendingZone = nil
+		end
 		if menu and menu.isOpen() then
 			refreshStatus()
 			refreshButtons()
@@ -918,6 +1018,8 @@ function PartyController.Start()
 				hideInvite()
 			end
 			refresh()
+		elseif what == "live" and ClientState.isKilled("party") then
+			menu.close()
 		elseif what == "level" or what == "stats" then
 			if menu.isOpen() and ClientState.party() == nil then
 				drawCards(nil)
@@ -927,6 +1029,7 @@ function PartyController.Start()
 	trove:Add(StateEvents.on(E.PartyState, function(ev)
 		if ev.party == nil and ev.reason == "kicked" then
 			pendingZone = nil
+			pendingFloor = nil
 		end
 	end))
 	trove:Add(StateEvents.on(E.PartyInvite, showInvite))
@@ -948,6 +1051,7 @@ function PartyController.Start()
 		menu.close()
 		hideInvite()
 		countdownEndsAt = 0
+		pendingFloor = nil -- the climb started; the next one is picked on the Map again
 	end))
 	trove:Connect(Players.PlayerAdded, function(player: Player)
 		watchPlayer(player)

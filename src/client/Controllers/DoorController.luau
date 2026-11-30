@@ -10,6 +10,11 @@
 -- [v2] Portals: the server shows the two end portals of a run by making their parts visible and
 -- setting the model's "Open" attribute. The client adds the life: the gate grows open from a thin
 -- line, then breathes softly (LocalTransparencyModifier, local only) while it stays open.
+--
+-- [v3] Coralcrest runs and Prism Climb floors reuse the same door slabs and end portals ("Next
+-- Floor" is the "next" portal). Runs rebuild their rooms often (every zone, every floor), so each
+-- door's connection now lives with the door and is dropped when it streams out or is destroyed,
+-- instead of piling up for the whole session.
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,6 +38,7 @@ local DoorController = {}
 local registry: Types.Registry
 local trove = Trove.new()
 local tweens: { [BasePart]: Tween } = {}
+local doorConns: { [BasePart]: RBXScriptConnection } = {}
 local slideInfo = TweenInfo.new(VFX.DoorSlideSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local growInfo = TweenInfo.new(PORTAL_OPEN_SECONDS, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
@@ -78,13 +84,27 @@ local function slide(slab: BasePart)
 end
 
 local function watchDoor(instance: Instance)
-	if not instance:IsA("BasePart") then
+	if not instance:IsA("BasePart") or doorConns[instance] then
 		return
 	end
 	local slab = instance
-	trove:Connect(slab:GetAttributeChangedSignal("Open"), function()
+	doorConns[slab] = slab:GetAttributeChangedSignal("Open"):Connect(function()
 		slide(slab)
 	end)
+end
+
+local function unwatchDoor(instance: Instance)
+	local slab = instance :: BasePart
+	local conn = doorConns[slab]
+	if conn then
+		conn:Disconnect()
+		doorConns[slab] = nil
+	end
+	local tween = tweens[slab]
+	if tween then
+		tween:Cancel()
+		tweens[slab] = nil
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -193,6 +213,7 @@ function DoorController.Start()
 		watchDoor(slab)
 	end
 	trove:Connect(CollectionService:GetInstanceAddedSignal(Protocol.Tag.Door), watchDoor)
+	trove:Connect(CollectionService:GetInstanceRemovedSignal(Protocol.Tag.Door), unwatchDoor)
 
 	for _, gate in CollectionService:GetTagged(Protocol.Tag.Portal) do
 		watchPortal(gate)
@@ -207,6 +228,10 @@ function DoorController.Destroy()
 		tween:Cancel()
 	end
 	table.clear(tweens)
+	for _, conn in doorConns do
+		conn:Disconnect()
+	end
+	table.clear(doorConns)
 	for gate in portals do
 		unwatchPortal(gate)
 	end

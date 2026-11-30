@@ -71,6 +71,45 @@ local Palette = {
 		MushroomCap = "#C9A9E8", -- soft lilac caps; never cyan, never full green
 	},
 
+	-- [v3] Coralcrest Shores (06 §2.3)
+	Coralcrest = {
+		Dominant = "#F28AA0", -- Coral Pink
+		Accent = "#F6DDA5", -- Sunny Sand (<= 60% saturation)
+		Ground = "#EBCB96", -- Wet sand
+		Shadow = "#6E6A9E",
+		Fog = "#FFE0E6",
+		EnemyBody = "#3D3A5C",
+		Shell = "#F7E8D8", -- shells, sandbar rims
+		Rock = "#8C7F8F",
+		Palm = "#4E8C6E", -- palm leaves (blue-leaning, never Mint Green)
+		Trunk = "#7A5A44",
+		Water = "#7FC8D9", -- tide pools / tide (the Frost Blue ring marks the Slow)
+	},
+	-- [v3] Prism Climb: the crack tint on keepers and the climb sky (Prism Heart violet)
+	PrismClimb = {
+		Dominant = "#5B3FA8",
+		Accent = "#C86BD9",
+		Ground = "#8A78C4",
+		Shadow = "#2E2266",
+		Fog = "#B9A6F0",
+	},
+	-- [v3] Nameplate frames (cosmetics; never a gameplay color)
+	Nameplate = {
+		founder = "#C9A9E8",
+		supporter = "#F6D77A",
+		premium = "#DDEBFF",
+		beta = "#8A8FB0",
+	},
+	-- [v3] Color-blind presets (05 §7): swaps for the reserved colors that collide. Shapes (▲/▼,
+	-- hatch on telegraphs, rarity markers, the crown) carry the meaning everywhere anyway.
+	-- Red stays red (danger also has its hatch); "better/heal" green moves away from red for red-green
+	-- presets, and Slow moves off blue-green for tritanopia.
+	ColorBlind = {
+		protanopia = { MintGreen = "#3DA5FF" },
+		deuteranopia = { MintGreen = "#3DA5FF" },
+		tritanopia = { FrostBlue = "#C9A9E8" },
+	},
+
 	-- Hub-only accents
 	PrismCrystal = "#DDEBFF",
 	GoldenTrail = "#F6D77A", -- soft gold floor dots: "follow me" (pale, never Rare Gold)
@@ -80,6 +119,8 @@ local Palette = {
 	SunfallCoveTint = "#FFF1DD",
 	LumenSquareTint = "#FFF0DA",
 	GlimmerwoodTint = "#F2FFF0",
+	CoralcrestTint = "#FFF0F3",
+	PrismClimbTint = "#F3ECFF",
 }
 
 return Palette

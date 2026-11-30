@@ -53,6 +53,44 @@ Theme.BasePx = UI.ButtonBasePx
 Theme.PressDropPx = UI.PressDropPx
 Theme.PressBounce = UI.PressBounce
 
+-- Color-blind presets (05 §7, Palette.ColorBlind): only the reserved colors that collide move;
+-- shapes (▲/▼, rarity markers, crowns) already carry every meaning. Mutates the Theme fields above
+-- so new UI picks them up; open screens repaint on Theme.onColorsChanged.
+local colorListeners: { () -> () } = {}
+local currentPreset = "off"
+
+local function paletteColor(name: string, preset: string): Color3
+	local swaps = (Palette.ColorBlind :: any)[preset]
+	local hex = swaps and swaps[name] or (Palette :: any)[name]
+	return Color.fromHex(hex)
+end
+
+function Theme.setColorBlind(preset: string)
+	if preset == currentPreset then
+		return
+	end
+	currentPreset = if (Palette.ColorBlind :: any)[preset] then preset else "off"
+	Theme.Better = paletteColor("MintGreen", currentPreset)
+	Theme.Health = Theme.Better
+	for _, fn in table.clone(colorListeners) do
+		task.spawn(fn)
+	end
+end
+
+function Theme.colorBlind(): string
+	return currentPreset
+end
+
+function Theme.onColorsChanged(fn: () -> ()): () -> ()
+	table.insert(colorListeners, fn)
+	return function()
+		local i = table.find(colorListeners, fn)
+		if i then
+			table.remove(colorListeners, i)
+		end
+	end
+end
+
 -- 06 §8 shape markers per rarity: color is never the only signal (05 §7).
 Theme.RarityMarkerText = { "", "●", "●●", "★" }
 

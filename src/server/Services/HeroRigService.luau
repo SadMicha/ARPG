@@ -5,6 +5,13 @@
 --   Brann: about 3 heads tall, the widest silhouette of the cast, a big stone hammer on his back.
 --   Mox [v2]: the smallest hero, big head with teal goggles, a backpack workshop (gears, chimney,
 --             antenna) and a glowing teal wrench in hand (Palette.HeroAccent.mox).
+--   Vela [v3]: the thinnest hero, a hood, a long cape tail and a folding star-crossbow held ready
+--             (Palette.HeroAccent.vela pale star glints).
+--
+-- [v3] Placeholder cosmetics: ShopService sets PlayerAttr.Skin/Glow/Back/Follower (cosmetic ids);
+-- each change recolors the limbs (skin), lights the weapon (glow), adds a back item or a little
+-- follower orb (hub only), all from Config/Shop.Cosmetics[id].colorHex. The nameplate wears the
+-- equipped nameplate's (or the Founder's) color. Respawning uses LoadCharacterAsync.
 --
 -- Brann goes to StarterPlayer.StarterCharacter (every player spawns as him); templates of both go
 -- to ReplicatedStorage.HeroModels.<Name> (Bag, Hero station and Show-off viewports clone them).
@@ -27,6 +34,9 @@ local Palette = require(Shared.Config.Palette)
 local Items = require(Shared.Config.Items)
 local Combat = require(Shared.Config.Combat)
 local UIConfig = require(Shared.Config.UI)
+local Shop = require(Shared.Config.Shop)
+local Social = require(Shared.Config.Social)
+local Protocol = require(Shared.Net.Protocol)
 local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
@@ -56,6 +66,18 @@ local HEX_APRON = "#B9825A"
 local HEX_HAIR = "#7A3E2A"
 local HEX_PACK = "#8A5A3C"
 local HEX_METAL = "#A9B4C2"
+
+-- Vela colors not in Config/Palette yet (reported as a contract gap); match her prologue statue.
+local HEX_CLOAK = "#7A5BB0"
+local HEX_LEGGINGS = "#5B4A7A"
+local HEX_HAIR_VELA = "#3A2E4F"
+
+-- [v3] Cosmetic placeholders.
+local COSMETIC_ATTRIBUTE = "Cosmetic" -- parts added for a look (removed before re-dressing)
+local BASE_COLOR_ATTRIBUTE = "BaseColor" -- a limb's color before a skin tint
+local SKIN_TINT = 0.6
+local SKIN_LIMBS = { "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+local LOOK_ATTRS = { "Skin", "Glow", "Back", "Follower", "InHub", "Nameplate", "Founder" }
 
 local HeroRigService = {}
 
@@ -493,7 +515,179 @@ local function buildMox(): Model
 	return model
 end
 
-local BUILDERS: { [string]: () -> Model } = { brann = buildBrann, mox = buildMox }
+-- Vela (02 §2, 06 §7.1): the thinnest silhouette. Same 2-stud legs and root as the others, a narrow
+-- torso, a hood with a point (her one bold triangle), a cape tail down to the knees and a small
+-- crossbow held forward with a pale star on its tip.
+local V_TORSO = Vector3.new(2.2, 2, 1.1)
+local V_HEAD = Vector3.new(1.6, 1.6, 1.6)
+local V_ARM = Vector3.new(0.85, 2, 0.85)
+local V_LEG = Vector3.new(0.95, 2, 0.95)
+
+local function buildVela(): Model
+	local model = Instance.new("Model")
+	model.Name = "Vela"
+	model:SetAttribute(RIG_ATTRIBUTE, "vela")
+	local accent = Palette.HeroAccent.vela
+
+	local torsoCF = CFrame.new(0, V_LEG.Y + V_TORSO.Y / 2, 0)
+	local root = limb(model, "HumanoidRootPart", V_TORSO, torsoCF, hex(HEX_CLOAK), false)
+	root.Transparency = 1
+	local torso = limb(model, "Torso", V_TORSO, torsoCF, hex(accent), true)
+	local headCF = torsoCF * CFrame.new(0, V_TORSO.Y / 2 + V_HEAD.Y / 2, 0)
+	local head = limb(model, "Head", V_HEAD, headCF, hex(HEX_SKIN), true)
+	local armX = V_TORSO.X / 2 + V_ARM.X / 2
+	local rightArm = limb(model, "Right Arm", V_ARM, torsoCF * CFrame.new(armX, 0, 0), hex(HEX_CLOAK), false)
+	local leftArm = limb(model, "Left Arm", V_ARM, torsoCF * CFrame.new(-armX, 0, 0), hex(HEX_CLOAK), false)
+	local legX = V_TORSO.X / 2 - V_LEG.X / 2 - 0.05
+	local legY = -V_TORSO.Y / 2 - V_LEG.Y / 2
+	local rightLeg = limb(model, "Right Leg", V_LEG, torsoCF * CFrame.new(legX, legY, 0), hex(HEX_LEGGINGS), false)
+	local leftLeg = limb(model, "Left Leg", V_LEG, torsoCF * CFrame.new(-legX, legY, 0), hex(HEX_LEGGINGS), false)
+
+	motor("RootJoint", root, torso, ROOT_ROT, ROOT_ROT)
+	motor("Neck", torso, head, CFrame.new(0, V_TORSO.Y / 2, 0) * ROOT_ROT, CFrame.new(0, -V_HEAD.Y / 2, 0) * ROOT_ROT)
+	motor(
+		"Right Shoulder",
+		torso,
+		rightArm,
+		CFrame.new(V_TORSO.X / 2, 0.5, 0) * RIGHT_ROT,
+		CFrame.new(-V_ARM.X / 2, 0.5, 0) * RIGHT_ROT
+	)
+	motor(
+		"Left Shoulder",
+		torso,
+		leftArm,
+		CFrame.new(-V_TORSO.X / 2, 0.5, 0) * LEFT_ROT,
+		CFrame.new(V_ARM.X / 2, 0.5, 0) * LEFT_ROT
+	)
+	motor(
+		"Right Hip",
+		torso,
+		rightLeg,
+		CFrame.new(legX, -V_TORSO.Y / 2, 0) * RIGHT_ROT,
+		CFrame.new(0, V_LEG.Y / 2, 0) * RIGHT_ROT
+	)
+	motor(
+		"Left Hip",
+		torso,
+		leftLeg,
+		CFrame.new(-legX, -V_TORSO.Y / 2, 0) * LEFT_ROT,
+		CFrame.new(0, V_LEG.Y / 2, 0) * LEFT_ROT
+	)
+
+	-- Face under the hood, a fringe of dark hair, the pointed hood itself.
+	local front = -V_HEAD.Z / 2 - 0.05
+	for _, s in { -1, 1 } do
+		deco(head, "Eye", Vector3.new(0.3, 0.42, 0.1), headCF * CFrame.new(s * 0.38, 0, front), hex(HEX_EYES))
+	end
+	deco(
+		head,
+		"Fringe",
+		Vector3.new(V_HEAD.X + 0.05, 0.4, 0.3),
+		headCF * CFrame.new(0, V_HEAD.Y / 2 - 0.25, front + 0.1),
+		hex(HEX_HAIR_VELA)
+	)
+	deco(
+		head,
+		"Hood",
+		Vector3.new(V_HEAD.X + 0.3, V_HEAD.Y * 0.6, V_HEAD.Z + 0.3),
+		headCF * CFrame.new(0, V_HEAD.Y * 0.3, 0.1),
+		hex(HEX_CLOAK)
+	)
+	wedgeDeco(
+		head,
+		"HoodPoint",
+		Vector3.new(0.8, 1.1, 1.2),
+		headCF * CFrame.new(0, V_HEAD.Y / 2 + 0.6, 0.45),
+		hex(HEX_CLOAK)
+	)
+
+	-- Belt with a star buckle, and the long cape tail (the widest thing behind her).
+	deco(
+		torso,
+		"Belt",
+		Vector3.new(V_TORSO.X + 0.1, 0.35, V_TORSO.Z + 0.1),
+		torsoCF * CFrame.new(0, -0.7, 0),
+		hex(HEX_LEGGINGS)
+	)
+	local buckle = deco(
+		torso,
+		"StarBuckle",
+		Vector3.new(0.45, 0.45, 0.15),
+		torsoCF * CFrame.new(0, -0.7, -V_TORSO.Z / 2 - 0.1) * CFrame.Angles(0, 0, math.rad(45)),
+		hex(accent)
+	)
+	buckle.Material = Enum.Material.Neon
+	buckle.CastShadow = false
+	deco(
+		torso,
+		"Cape",
+		Vector3.new(V_TORSO.X + 0.4, 3.2, 0.2),
+		torsoCF * CFrame.new(0, -0.5, V_TORSO.Z / 2 + 0.15) * CFrame.Angles(math.rad(8), 0, 0),
+		hex(HEX_CLOAK)
+	)
+	wedgeDeco(
+		torso,
+		"CapeTail",
+		Vector3.new(V_TORSO.X + 0.4, 1.2, 0.2),
+		torsoCF * CFrame.new(0, -2.6, V_TORSO.Z / 2 + 0.38) * CFrame.Angles(0, 0, math.pi),
+		Color.darken(hex(HEX_CLOAK), 0.1)
+	)
+
+	for _, arm in { rightArm, leftArm } do
+		deco(
+			arm,
+			"Bracer",
+			Vector3.new(V_ARM.X + 0.12, 0.6, V_ARM.Z + 0.12),
+			arm.CFrame * CFrame.new(0, -V_ARM.Y / 2 + 0.4, 0),
+			hex(HEX_LEGGINGS)
+		)
+	end
+	for _, leg in { rightLeg, leftLeg } do
+		deco(
+			leg,
+			"Boot",
+			Vector3.new(V_LEG.X + 0.12, 0.7, V_LEG.Z + 0.3),
+			leg.CFrame * CFrame.new(0, -V_LEG.Y / 2 + 0.35, -0.1),
+			hex(HEX_BOOTS)
+		)
+	end
+
+	-- The folding star-crossbow: stock in the right hand pointing forward, a crosswise bow and a
+	-- pale star at the tip (the weapon head that rarity tints).
+	local hand = rightArm.CFrame * CFrame.new(0, -V_ARM.Y / 2 - 0.1, -0.2)
+	local grip = hand * CFrame.Angles(math.rad(-90), 0, 0) * CFrame.new(0, 0.7, 0)
+	local stock = deco(rightArm, "CrossbowStock", Vector3.new(0.35, 1.8, 0.35), grip, hex(HEX_WOOD))
+	stock:SetAttribute("WeaponHandle", true)
+	local bow = deco(rightArm, "CrossbowBow", Vector3.new(2, 0.25, 0.3), grip * CFrame.new(0, 0.7, 0), hex(HEX_STONE))
+	bow:SetAttribute("WeaponHead", true)
+	bow:SetAttribute(WEAPON_BASE_ATTRIBUTE, HEX_STONE)
+	local star = deco(
+		rightArm,
+		"CrossbowStar",
+		Vector3.new(0.4, 0.4, 0.15),
+		grip * CFrame.new(0, 1.05, 0) * CFrame.Angles(0, 0, math.rad(45)),
+		hex(accent)
+	)
+	star.Material = Enum.Material.Neon
+	star.CastShadow = false
+
+	local humanoid = Instance.new("Humanoid")
+	humanoid.RigType = Enum.HumanoidRigType.R6
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	humanoid.BreakJointsOnDeath = false
+	humanoid.UseJumpPower = false
+	humanoid.JumpHeight = if Combat.JumpInZones then HUB_JUMP_HEIGHT else 0
+	humanoid.WalkSpeed = Combat.MoveSpeed
+	local animator = Instance.new("Animator")
+	animator.Parent = humanoid
+	humanoid.Parent = model
+
+	model.PrimaryPart = root
+	return model
+end
+
+local BUILDERS: { [string]: () -> Model } = { brann = buildBrann, mox = buildMox, vela = buildVela }
 
 local function setCollisionGroup(model: Instance)
 	for _, d in model:GetDescendants() do
@@ -558,6 +752,121 @@ local function weaponItem(player: Player): Types.Item?
 	return if hero and hero.gear then hero.gear.Weapon else nil
 end
 
+-- [v3] Cosmetic placeholders -------------------------------------------------------------
+
+local PA = Protocol.PlayerAttr
+
+-- The colorHex of the cosmetic id in a player attribute, or nil ("" / unknown / no color).
+local function cosmeticHex(player: Player, attr: string): string?
+	local id = player:GetAttribute(attr)
+	if type(id) ~= "string" or id == "" then
+		return nil
+	end
+	local def = (Shop.Cosmetics :: any)[id]
+	return if def and type(def.colorHex) == "string" then def.colorHex else nil
+end
+
+local function markCosmetic(inst: Instance)
+	inst:SetAttribute(COSMETIC_ATTRIBUTE, true)
+end
+
+-- Skin: the limbs lean toward the skin's color (their own color is kept as BaseColor, so taking a
+-- skin off restores it exactly).
+local function applySkin(player: Player, character: Model)
+	local skin = cosmeticHex(player, PA.Skin)
+	for _, name in SKIN_LIMBS do
+		local part = character:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			local stored = part:GetAttribute(BASE_COLOR_ATTRIBUTE)
+			local base: Color3 = if typeof(stored) == "Color3" then stored else part.Color
+			part:SetAttribute(BASE_COLOR_ATTRIBUTE, base)
+			part.Color = if skin then base:Lerp(hex(skin), SKIN_TINT) else base
+		end
+	end
+end
+
+-- Glow on the weapon head, a back item, and (hub only, 91 §perf) a little follower orb.
+local function applyExtras(player: Player, character: Model)
+	local glow = cosmeticHex(player, PA.Glow)
+	if glow then
+		for _, d in character:GetDescendants() do
+			if d:IsA("BasePart") and d:GetAttribute("WeaponHead") then
+				local light = Instance.new("PointLight")
+				light.Color = hex(glow)
+				light.Range = 8
+				light.Brightness = 1.2
+				light.Shadows = false
+				markCosmetic(light)
+				light.Parent = d
+			end
+		end
+	end
+	local torso = character:FindFirstChild("Torso")
+	if torso == nil or not torso:IsA("BasePart") then
+		return
+	end
+	local back = cosmeticHex(player, PA.Back)
+	if back then
+		local item = wedgeDeco(
+			torso,
+			"BackItem",
+			Vector3.new(0.2, 1.8, 1.6),
+			torso.CFrame * CFrame.new(0, 0.7, torso.Size.Z / 2 + 0.9) * CFrame.Angles(0, math.pi / 2, 0),
+			hex(back)
+		)
+		markCosmetic(item)
+	end
+	local follower = cosmeticHex(player, PA.Follower)
+	if follower and player:GetAttribute(PA.InHub) == true then
+		local orb = deco(
+			torso,
+			"Follower",
+			Vector3.new(0.7, 0.7, 0.7),
+			torso.CFrame * CFrame.new(1.8, 2.2, 0.8),
+			hex(follower),
+			Enum.PartType.Ball
+		)
+		orb.Material = Enum.Material.Neon
+		orb.CastShadow = false
+		markCosmetic(orb)
+	end
+end
+
+-- The nameplate's outline wears the equipped nameplate's color, else the Founder frame. A hero
+-- on the Show-off Stage (PlayerAttr.OnStage, set by HubService) is named hub-wide; owning the rule
+-- here means a respawn or rig swap on stage keeps it (addNameplate rebuilds the gui).
+local function applyNameplate(player: Player, character: Model)
+	local head = character:FindFirstChild("Head")
+	local gui = if head then head:FindFirstChild("Nameplate") else nil
+	local label = if gui then gui:FindFirstChild("Name") else nil
+	if gui == nil or not gui:IsA("BillboardGui") or label == nil or not label:IsA("TextLabel") then
+		return
+	end
+	gui.MaxDistance = if player:GetAttribute(PA.OnStage) == true
+		then Social.Showoff.nameplateDistance
+		else NAMEPLATE_MAX_DISTANCE
+	local plate = cosmeticHex(player, PA.Nameplate)
+	if plate == nil and player:GetAttribute(PA.Founder) == true then
+		plate = Palette.Nameplate.founder
+	end
+	label.TextStrokeColor3 = hex(plate or Palette.Ink)
+end
+
+local function applyLooks(player: Player)
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	for _, d in character:GetDescendants() do
+		if d:GetAttribute(COSMETIC_ATTRIBUTE) then
+			d:Destroy()
+		end
+	end
+	applySkin(player, character)
+	applyExtras(player, character)
+	applyNameplate(player, character)
+end
+
 -- The hero the character should look like: the save's active hero once it is loaded (until then
 -- the StarterCharacter, Brann, stands in).
 local function wantedHero(player: Player): string?
@@ -593,7 +902,7 @@ local function swapRig(player: Player, heroId: string)
 	end
 	local AntiCheat = registry.Services.AntiCheatService
 	if AntiCheat and AntiCheat.allowTeleport then
-		AntiCheat.allowTeleport(player)
+		AntiCheat.allowTeleport(player, pivot)
 	end
 	rig.Parent = Workspace
 	player.Character = rig
@@ -614,7 +923,11 @@ local function onCharacterAdded(player: Player, character: Model)
 		-- Not our rig (spawned before StarterCharacter existed): respawn as the hero.
 		task.defer(function()
 			if player.Parent == Players and player.Character == character then
-				player:LoadCharacter()
+				-- Yields until the new character exists; a failure just leaves the old one standing.
+				local ok, err = pcall(player.LoadCharacterAsync, player)
+				if not ok then
+					warn("[HeroRigService] LoadCharacterAsync failed:", err)
+				end
 			end
 		end)
 		return
@@ -649,6 +962,8 @@ local function onCharacterAdded(player: Player, character: Model)
 	addNameplate(player, character)
 	applyJump(player)
 	HeroRigService.setWeaponLook(player, weaponItem(player))
+	player:SetAttribute(PA.ActiveHero, rigId)
+	applyLooks(player)
 end
 
 local function onPlayerAdded(player: Player)
@@ -662,6 +977,20 @@ local function onPlayerAdded(player: Player)
 	end
 	trove:Connect(player.CharacterAdded, function(character: Model)
 		onCharacterAdded(player, character)
+	end)
+	-- ShopService (looks), HubService (InHub) and DataService (Founder) set these at any time.
+	for _, key in LOOK_ATTRS do
+		local attr = (PA :: any)[key] or key
+		trove:Connect(player:GetAttributeChangedSignal(attr), function()
+			applyLooks(player)
+		end)
+	end
+	-- Stage on/off only changes the nameplate's reach: no need to re-dress the whole rig.
+	trove:Connect(player:GetAttributeChangedSignal(PA.OnStage), function()
+		local character = player.Character
+		if character then
+			applyNameplate(player, character)
+		end
 	end)
 	if player.Character then
 		task.spawn(onCharacterAdded, player, player.Character)

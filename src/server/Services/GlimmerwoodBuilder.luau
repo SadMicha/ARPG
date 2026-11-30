@@ -1,24 +1,32 @@
 --!strict
--- Glimmerwood biome kit (docs/tech/ARCHITECTURE.md §5.12; 04 §3; 06 §2.3, §3, §5.2).
--- Builds ONE zone run from a Types.ZoneRunPlan (Logic/RoomPlan) out of Parts and WedgeParts: a
--- glowing mushroom forest at golden hour. Emerald canopies, Lantern Gold mushroom lanterns, bark
--- trunks, lilac caps; never cyan, never full green, so heals, your skills and Rare loot stay the
--- loudest things on screen.
+-- Glimmerwood biome kit and the shared run-room kit (docs/tech/ARCHITECTURE.md §5.12, §5.23, §5.24;
+-- 04 §3; 06 §2.3, §3, §5.2).
+-- Builds ONE zone run from a Types.ZoneRunPlan (Logic/RoomPlan) out of Parts and WedgeParts.
+--
+-- Two layers live in this file:
+--   * The run kit (`GlimmerwoodBuilder.Kit`): room shells, corridors, RoomBounds, spawn points, the
+--     start clearing, Healing Fountains, doors, end portals and the three bonus rooms. It is the same
+--     for every biome, so it takes a Theme (colors + a few prop hooks) and keeps ONE table of built
+--     run slots. CoralcrestBuilder and ClimbBuilder build through it, which is why their door/portal/
+--     bonus functions simply delegate here.
+--   * The Glimmerwood theme: a glowing mushroom forest at golden hour. Emerald canopies, Lantern Gold
+--     mushroom lanterns, bark trunks, lilac caps; never cyan, never full green, so heals, your skills
+--     and Rare loot stay the loudest things on screen.
 --
 -- Workspace.World.Run_<slot>
 --   <liveRoomId>  Model (Atomic)       floor, entry corridor, soft walls, props, RoomBounds,
---                                      SpawnPoint, bonus objects, arena rocks, Healing Fountains
+--                                      SpawnPoint, bonus objects, arena extras, Healing Fountains
 --   Persistent    Folder               exit doors and the two end portals (Persistent models), so
 --                                      they exist on the client before the hero walks up
---   Underlay      Part                 dark forest floor under the whole run
+--   Underlay      Part                 the ground between rooms (deep forest, or the sea)
 --
--- The run is cloned per run: build() makes a fresh copy from the plan, destroy() removes it.
 -- Building is synchronous and cheap (≤ 5 rooms × a few dozen Parts); everything is assembled
--- detached and parented once, so it replicates as one burst.
+-- detached and parented once, so it replicates as one burst. Run doors use the v1 slab attributes
+-- (ClosedCFrame / OpenCFrame / Open), so DoorController animates them unchanged. Room layout numbers
+-- come from the biome Config; the numbers at the top of this file are art direction, not tuning.
 --
--- Run doors use the v1 slab attributes (ClosedCFrame / OpenCFrame / Open), so DoorController
--- animates them unchanged. Room layout numbers come from Config/Glimmerwood; the numbers at the
--- top of this file are art direction (sizes of props and fixtures), not tuning.
+-- [v3] build(..., opts) takes `tintHex` (Prism Climb's crack tint: every biome color leans toward it,
+-- gameplay colors such as the heal ring and the portals do not) and `hasNext` (the Next portal).
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -34,9 +42,6 @@ local RoomPlan = require(Shared.Logic.RoomPlan)
 local Color = require(Shared.Util.Color)
 
 local GW = Palette.Glimmerwood
-local Run = Glimmerwood.Run
-local Bonus = Glimmerwood.Bonus
-local Arena = Glimmerwood.Arena
 
 -- Colors the Palette does not list (reported as a contract gap). Low saturation on purpose.
 local HEX_STONE = "#8FA3A8" -- blue-grey forest stone
@@ -47,18 +52,18 @@ local HEX_LILY = "#3E8A63"
 local HEX_CRYSTAL = Palette.PrismCrystal -- smash crystals and Thornhorn's rocks: ice-white
 local HEX_CHEST = "#8A6440"
 
--- Geometry (art direction).
+-- Geometry (art direction, shared by every biome).
 local FLOOR_THICKNESS = 4
 local WALL_HEIGHT = 14 -- invisible soft walls
 local WALL_THICKNESS = 2
 local BOUNDS_HEIGHT = 200
 local DOOR_HEIGHT = 10
 local SPAWN_ROOT_Y = 3.5
-local UNDERLAY_TOP_Y = -0.3 -- forest floor outside the rooms, just under the floors (no z-fighting)
+local UNDERLAY_TOP_Y = -0.3 -- ground outside the rooms, just under the floors (no z-fighting)
 local UNDERLAY_MARGIN = 60
 local SHADOW_MIN_SIZE = 2
-local MAX_LIGHTS_PER_ROOM = 8 -- 06 §5.2: ≤ 8 mushroom lanterns per room
-local RIM_TREE_STEP = 9 -- background trees around each room, outside the walls
+local MAX_LIGHTS_PER_ROOM = 8 -- 06 §5.2: ≤ 8 lights per room
+local RIM_STEP = 9 -- background props around each room, outside the walls
 local TRAIL_STONE_EVERY = 2 -- one flat stepping stone per N golden-trail points
 -- The start clearing in front of room 1: the party lands here next to the Healing Fountain.
 local START_PAD_DEPTH = 20
@@ -70,6 +75,7 @@ local START_SPAWN_Z = 7
 local FOUNTAIN_BASIN = 11 -- diameter; the heal itself uses Combat.Fountain.radius (ZoneService)
 local CRYSTAL_ROCK_SIZE = 5
 local PORTAL_WIDTH = 7
+local TINT_AMOUNT = 0.35 -- [v3] how far biome colors lean toward a climb's crack tint
 
 local GlimmerwoodBuilder = {}
 
@@ -83,24 +89,77 @@ type PortalRec = {
 	open: boolean,
 }
 
-type SlotRec = {
+export type SlotRec = {
 	slot: number,
 	model: Model,
 	persistent: Folder,
 	doors: { [string]: DoorRec }, -- liveRoomId -> its exit door
 	portals: { [string]: PortalRec }, -- "hub" | "next"
 	hasNext: boolean,
-	rocks: { { number } },
 	bonus: { BasePart },
 	fountains: { { x: number, z: number, roomId: string } },
 	startX: number,
 	startZ: number,
+	-- Biome-specific facts the theme hooks record (Glimmerwood: rocks; Coralcrest: pools, sandbars,
+	-- the flood slab). Living on the slot means a rebuild of the slot can never leave stale ones.
+	extras: { [string]: any },
+}
+
+-- Per-room build context: a seeded Random (same seed = same diorama on every server) and the
+-- room's light budget.
+export type Ctx = {
+	rng: Random,
+	lights: number,
+	slot: SlotRec,
+}
+
+-- What a biome gives the kit. Colors are hex strings (the kit applies a climb tint to them);
+-- hooks build the biome's own pieces. Every hook places Parts on the Y = 0 floor.
+export type Theme = {
+	id: string, -- Config/<Biome>.Biome.id
+	config: any, -- the biome Config (Run, Layouts, Bonus, Arena, Zones)
+	ground: string,
+	dominant: string, -- foliage / coral: door caps, vines
+	accent: string, -- lamps, chest bands, the Lantern Guard ring
+	shadow: string,
+	structure: string, -- door posts, portal pillars, lintels (bark / driftwood)
+	emblem: string, -- door emblem, fountain crown, portal caps (mushroom cap / shell)
+	stone: string,
+	stoneDark: string,
+	water: string,
+	underlay: () -> Color3,
+	prop: (ctx: Ctx, parent: Instance, prop: any, x: number, z: number) -> (),
+	rimPlant: (ctx: Ctx, parent: Instance, x: number, z: number) -> (),
+	lamp: (ctx: Ctx, parent: Instance, x: number, z: number, footprint: number, height: number) -> (),
+	floorPatches: (ctx: Ctx, parent: Instance, cx: number, cz: number, sx: number, sz: number, count: number) -> (),
+	corridorDecor: (ctx: Ctx, parent: Instance, x: number, cz: number, width: number, len: number) -> (),
+	arenaRing: (ctx: Ctx, parent: Instance, x: number, z: number, isBoss: boolean) -> (),
+	-- Optional: fight/elite room extras (Coralcrest tide pools) and arena extras (rocks, sandbars).
+	roomExtras: ((ctx: Ctx, parent: Instance, room: Types.RoomPlan, layout: any, liveRoomId: string) -> ())?,
+	arenaExtras: ((ctx: Ctx, parent: Instance, room: Types.RoomPlan, bossDef: any, liveRoomId: string) -> ())?,
+}
+
+export type BuildOpts = {
+	tintHex: string?, -- [v3] Prism Climb: lean every biome color toward this
+	hasNext: boolean?, -- [v3] show the Next portal (default: the zone has a `next`)
 }
 
 local registry: Types.Registry
 local slots: { [number]: SlotRec } = {}
+local activeTint: Color3? = nil -- set only while build() runs (it never yields)
 
+-- Biome colors: follow the climb tint while a tinted run is being built.
 local function hex(h: string): Color3
+	local c = Color.fromHex(h)
+	if activeTint then
+		return c:Lerp(activeTint, TINT_AMOUNT)
+	end
+	return c
+end
+
+-- Gameplay colors (heal ring, portals, golden trail, hazard rings): never tinted, they must read
+-- the same in every biome (06 §2.1 reserved colors).
+local function pure(h: string): Color3
 	return Color.fromHex(h)
 end
 
@@ -173,25 +232,15 @@ local function newModel(parent: Instance, name: string, mode: Enum.ModelStreamin
 	return m
 end
 
-local function pointLight(parent: BasePart, colorHex: string, range: number, brightness: number): PointLight
+local function pointLight(parent: BasePart, color: Color3, range: number, brightness: number): PointLight
 	local light = Instance.new("PointLight")
-	light.Color = hex(colorHex)
+	light.Color = color
 	light.Range = range
 	light.Brightness = brightness
 	light.Shadows = false -- only the sun casts shadows (06 §5.2)
 	light.Parent = parent
 	return light
 end
-
----------------------------------------------------------------------------------------------
--- Per-room build context: a seeded Random (same seed = same diorama on every server) and the
--- room's light budget.
-
-type Ctx = {
-	rng: Random,
-	lights: number,
-	slot: SlotRec,
-}
 
 local function tilt(ctx: Ctx): CFrame
 	-- Environment pieces lean 3-5° so the diorama reads hand-made (06 §3.1).
@@ -210,7 +259,8 @@ local function takeLight(ctx: Ctx): boolean
 end
 
 ---------------------------------------------------------------------------------------------
--- Biome kit: props. Every prop sits on the Y = 0 floor; blockers collide with their footprint only.
+-- Glimmerwood theme: props. Every prop sits on the Y = 0 floor; blockers collide with their
+-- footprint only.
 
 -- Round emerald tree: bark trunk + 2-3 stacked canopy blobs. `solidBody` = blocks heroes.
 local function tree(
@@ -269,7 +319,7 @@ local function mushroom(
 	solidBody: boolean
 )
 	local stemH = height * 0.7
-	local stem = cylinder(parent, "Stem", footprint * 0.45, stemH, Vector3.new(x, stemH / 2, z), hex(HEX_STEM))
+	cylinder(parent, "Stem", footprint * 0.45, stemH, Vector3.new(x, stemH / 2, z), hex(HEX_STEM))
 	if solidBody then
 		-- The cap overhangs; the blocker is the stem footprint widened to the authored size.
 		local blocker = block(
@@ -305,12 +355,11 @@ local function mushroom(
 	local gills = cylinder(parent, "Glow", capSize * 0.8, 0.2, Vector3.new(x, stemH - 0.05, z), hex(GW.Accent))
 	gills.CastShadow = false
 	if takeLight(ctx) then
-		pointLight(gills, GW.Accent, 12, 0.9)
+		pointLight(gills, hex(GW.Accent), 12, 0.9)
 	end
 	if height >= 4 then
 		tag(cap, Protocol.Tag.Occluder)
 	end
-	local _ = stem
 end
 
 -- Mossy boulder: a stack of tilted blue-grey blocks with a moss cap.
@@ -409,16 +458,7 @@ local function pond(ctx: Ctx, parent: Instance, x: number, z: number, sx: number
 	end
 end
 
-local function stump(
-	ctx: Ctx,
-	parent: Instance,
-	x: number,
-	z: number,
-	sx: number,
-	sz: number,
-	h: number,
-	solidBody: boolean
-)
+local function stump(parent: Instance, x: number, z: number, sx: number, sz: number, h: number, solidBody: boolean)
 	local d = math.min(sx, sz)
 	local body = cylinder(parent, "Stump", d, h, Vector3.new(x, h / 2, z), hex(GW.Bark))
 	if solidBody then
@@ -428,11 +468,10 @@ local function stump(
 	top.CastShadow = false
 	ball(parent, "StumpShroom", Vector3.new(1, 0.5, 1), Vector3.new(x + d * 0.3, h + 0.3, z), hex(GW.MushroomCap)).CastShadow =
 		false
-	local _ = ctx
 end
 
 -- One authored prop (Config/Glimmerwood.Layouts[*].props) in world space.
-local function buildProp(ctx: Ctx, parent: Instance, prop: any, x: number, z: number)
+local function gwProp(ctx: Ctx, parent: Instance, prop: any, x: number, z: number)
 	local kind = prop.kind
 	if kind == "tree" then
 		tree(ctx, parent, x, z, math.min(prop.sizeX, prop.sizeZ), prop.height, true)
@@ -445,17 +484,145 @@ local function buildProp(ctx: Ctx, parent: Instance, prop: any, x: number, z: nu
 	elseif kind == "pond" then
 		pond(ctx, parent, x, z, prop.sizeX, prop.sizeZ)
 	elseif kind == "stump" then
-		stump(ctx, parent, x, z, prop.sizeX, prop.sizeZ, prop.height, true)
+		stump(parent, x, z, prop.sizeX, prop.sizeZ, prop.height, true)
 	else
 		warn("[GlimmerwoodBuilder] unknown prop kind:", kind)
 	end
 end
 
+local function gwRimPlant(ctx: Ctx, parent: Instance, x: number, z: number)
+	local roll = ctx.rng:NextNumber()
+	if roll < 0.65 then
+		tree(ctx, parent, x, z, ctx.rng:NextNumber(2.5, 4), ctx.rng:NextNumber(10, 16), false)
+	elseif roll < 0.85 then
+		mushroom(ctx, parent, x, z, ctx.rng:NextNumber(2.5, 4), ctx.rng:NextNumber(4, 7), false)
+	else
+		rock(ctx, parent, x, z, ctx.rng:NextNumber(3, 5), ctx.rng:NextNumber(3, 5), ctx.rng:NextNumber(2, 4), false)
+	end
+end
+
+local function gwLamp(ctx: Ctx, parent: Instance, x: number, z: number, footprint: number, height: number)
+	mushroom(ctx, parent, x, z, footprint, height, false)
+end
+
+-- Flat moss patches: variety on the floor without changing how it walks.
+local function gwFloorPatches(ctx: Ctx, parent: Instance, cx: number, cz: number, sx: number, sz: number, count: number)
+	for _ = 1, count do
+		local w = ctx.rng:NextNumber(4, 9)
+		local d = ctx.rng:NextNumber(4, 9)
+		local x = cx + ctx.rng:NextNumber(-sx / 2 + w / 2, sx / 2 - w / 2)
+		local z = cz + ctx.rng:NextNumber(-sz / 2 + d / 2, sz / 2 - d / 2)
+		local patch = block(
+			parent,
+			"MossPatch",
+			Vector3.new(w, 0.1, d),
+			CFrame.new(x, 0.02, z) * CFrame.Angles(0, ctx.rng:NextNumber(0, math.pi), 0),
+			if ctx.rng:NextNumber() < 0.5
+				then Color.darken(hex(GW.Ground), 0.08)
+				else hex(GW.Ground):Lerp(hex(GW.Dominant), 0.2)
+		)
+		patch.CastShadow = false
+	end
+end
+
+-- Bushes line the path so it reads as a forest trail, not a bridge.
+local function gwCorridorDecor(ctx: Ctx, parent: Instance, x: number, cz: number, width: number, len: number)
+	local zTop = cz + len / 2
+	for _, s in { -1, 1 } do
+		for k = 0, 1 do
+			local bz = zTop - len * (0.25 + k * 0.5)
+			ball(
+				parent,
+				"Bush",
+				Vector3.new(3.2, 2.2, 3.6),
+				Vector3.new(x + s * (width / 2 + 1.8), 0.9, bz),
+				if k == 0 then hex(GW.Dominant) else Color.darken(hex(GW.Dominant), 0.1)
+			)
+		end
+	end
+	mushroom(ctx, parent, x + width / 2 + 3.5, cz, 2.4, 3.2, false)
+end
+
+-- The re-dress: giant mushrooms (mini-bosses) or antler-like dead trees (Thornhorn) outside the
+-- flat, pillar-free floor (01 §13).
+local function gwArenaRing(ctx: Ctx, parent: Instance, x: number, z: number, isBoss: boolean)
+	if isBoss then
+		tree(ctx, parent, x, z, 3.5, 18, false)
+	else
+		mushroom(ctx, parent, x, z, 5, 8, false)
+	end
+end
+
+local function buildCrystalRock(ctx: Ctx, parent: Instance, index: number, x: number, z: number)
+	-- Low (never hides a telegraph) and solid: Old Thornhorn crashes into it.
+	local s = CRYSTAL_ROCK_SIZE
+	local base = solid(
+		block(
+			parent,
+			"CrystalRock",
+			Vector3.new(s, 2, s),
+			CFrame.new(x, 1, z) * CFrame.Angles(0, index, 0),
+			hex(HEX_STONE_DARK)
+		)
+	)
+	base:SetAttribute(Protocol.Attr.RockIndex, index)
+	tag(base, Protocol.Tag.CrystalRock)
+	for i = 1, 3 do
+		local h = 2.2 + i * 0.5
+		local shard = wedge(
+			parent,
+			"RockCrystal",
+			Vector3.new(1.3, h, 1.5),
+			CFrame.new(x + (i - 2) * 1.2, 2 + h / 2 - 0.3, z + ((i % 2) - 0.5) * 1.2)
+				* CFrame.Angles(0, i * 1.9, math.rad((i - 2) * 12)),
+			if i == 2 then Color.darken(pure(HEX_CRYSTAL), 0.1) else pure(HEX_CRYSTAL)
+		)
+		shard.CastShadow = false
+	end
+	local rocks = ctx.slot.extras.rocks
+	table.insert(rocks, { x, z })
+end
+
+-- Old Thornhorn (and its Crack Keeper) crash into crystal rocks; mini-bosses get a clean floor.
+local function gwArenaExtras(ctx: Ctx, parent: Instance, room: Types.RoomPlan, bossDef: any, _liveRoomId: string)
+	if bossDef and bossDef.boss then
+		for i, r in Glimmerwood.Arena.crystalRocks do
+			buildCrystalRock(ctx, parent, i, room.cx + r[1], room.cz + r[2])
+		end
+	end
+end
+
+local GLIMMERWOOD: Theme = {
+	id = Glimmerwood.Biome.id,
+	config = Glimmerwood,
+	ground = GW.Ground,
+	dominant = GW.Dominant,
+	accent = GW.Accent,
+	shadow = GW.Shadow,
+	structure = GW.Bark,
+	emblem = GW.MushroomCap,
+	stone = HEX_STONE,
+	stoneDark = HEX_STONE_DARK,
+	water = HEX_WATER,
+	underlay = function(): Color3
+		-- Dark moss, so the gaps between rooms read as deep woods.
+		return hex(GW.Dominant):Lerp(hex(GW.Shadow), 0.55)
+	end,
+	prop = gwProp,
+	rimPlant = gwRimPlant,
+	lamp = gwLamp,
+	floorPatches = gwFloorPatches,
+	corridorDecor = gwCorridorDecor,
+	arenaRing = gwArenaRing,
+	roomExtras = nil,
+	arenaExtras = gwArenaExtras,
+}
+
 ---------------------------------------------------------------------------------------------
--- Room shell
+-- Kit: room shell
 
 local function softWall(parent: Instance, size: Vector3, pos: Vector3)
-	local w = block(parent, "SoftWall", size, CFrame.new(pos), hex(HEX_STONE))
+	local w = block(parent, "SoftWall", size, CFrame.new(pos), pure(HEX_STONE))
 	w.Transparency = 1
 	w.CanCollide = true
 	w.CastShadow = false
@@ -508,28 +675,9 @@ local function floorSlab(parent: Instance, name: string, cx: number, cz: number,
 	lip.CastShadow = false
 end
 
--- Flat moss patches: variety on the floor without changing how it walks.
-local function mossPatches(ctx: Ctx, parent: Instance, cx: number, cz: number, sx: number, sz: number, count: number)
-	for _ = 1, count do
-		local w = ctx.rng:NextNumber(4, 9)
-		local d = ctx.rng:NextNumber(4, 9)
-		local x = cx + ctx.rng:NextNumber(-sx / 2 + w / 2, sx / 2 - w / 2)
-		local z = cz + ctx.rng:NextNumber(-sz / 2 + d / 2, sz / 2 - d / 2)
-		local patch = block(
-			parent,
-			"MossPatch",
-			Vector3.new(w, 0.1, d),
-			CFrame.new(x, 0.02, z) * CFrame.Angles(0, ctx.rng:NextNumber(0, math.pi), 0),
-			if ctx.rng:NextNumber() < 0.5
-				then Color.darken(hex(GW.Ground), 0.08)
-				else hex(GW.Ground):Lerp(hex(GW.Dominant), 0.2)
-		)
-		patch.CastShadow = false
-	end
-end
-
--- Background forest outside the walls (non-colliding; the soft walls keep heroes in).
-local function rimForest(
+-- Background props outside the walls (non-colliding; the soft walls keep heroes in).
+local function rimDecor(
+	theme: Theme,
 	ctx: Ctx,
 	parent: Instance,
 	cx: number,
@@ -542,32 +690,22 @@ local function rimForest(
 	local function skip(x: number, opening: Opening?): boolean
 		return opening ~= nil and math.abs(x - opening.x) < opening.width / 2 + 5
 	end
-	local function plant(x: number, z: number)
-		local roll = ctx.rng:NextNumber()
-		if roll < 0.65 then
-			tree(ctx, parent, x, z, ctx.rng:NextNumber(2.5, 4), ctx.rng:NextNumber(10, 16), false)
-		elseif roll < 0.85 then
-			mushroom(ctx, parent, x, z, ctx.rng:NextNumber(2.5, 4), ctx.rng:NextNumber(4, 7), false)
-		else
-			rock(ctx, parent, x, z, ctx.rng:NextNumber(3, 5), ctx.rng:NextNumber(3, 5), ctx.rng:NextNumber(2, 4), false)
-		end
-	end
 	local offset = 6
 	local x = cx - sx / 2
 	while x <= cx + sx / 2 do
 		if not skip(x, north) then
-			plant(x + ctx.rng:NextNumber(-2, 2), cz + sz / 2 + offset + ctx.rng:NextNumber(0, 3))
+			theme.rimPlant(ctx, parent, x + ctx.rng:NextNumber(-2, 2), cz + sz / 2 + offset + ctx.rng:NextNumber(0, 3))
 		end
 		if not skip(x, south) then
-			plant(x + ctx.rng:NextNumber(-2, 2), cz - sz / 2 - offset - ctx.rng:NextNumber(0, 3))
+			theme.rimPlant(ctx, parent, x + ctx.rng:NextNumber(-2, 2), cz - sz / 2 - offset - ctx.rng:NextNumber(0, 3))
 		end
-		x += RIM_TREE_STEP
+		x += RIM_STEP
 	end
-	local z = cz - sz / 2 + RIM_TREE_STEP / 2
+	local z = cz - sz / 2 + RIM_STEP / 2
 	while z <= cz + sz / 2 do
-		plant(cx + sx / 2 + offset + ctx.rng:NextNumber(0, 3), z)
-		plant(cx - sx / 2 - offset - ctx.rng:NextNumber(0, 3), z)
-		z += RIM_TREE_STEP
+		theme.rimPlant(ctx, parent, cx + sx / 2 + offset + ctx.rng:NextNumber(0, 3), z)
+		theme.rimPlant(ctx, parent, cx - sx / 2 - offset - ctx.rng:NextNumber(0, 3), z)
+		z += RIM_STEP
 	end
 end
 
@@ -577,7 +715,7 @@ local function roomBounds(parent: Instance, roomId: string, cx: number, cz: numb
 		"RoomBounds",
 		Vector3.new(sx, BOUNDS_HEIGHT, sz),
 		CFrame.new(cx, BOUNDS_HEIGHT / 2 - 10, cz),
-		hex(HEX_STONE)
+		pure(HEX_STONE)
 	)
 	b.Transparency = 1
 	b.CastShadow = false
@@ -586,7 +724,7 @@ local function roomBounds(parent: Instance, roomId: string, cx: number, cz: numb
 end
 
 local function spawnPoint(parent: Instance, roomId: string, spawnId: string, x: number, z: number)
-	local p = block(parent, "SpawnPoint_" .. spawnId, Vector3.new(2, 0.2, 2), CFrame.new(x, 0.1, z), hex(HEX_STONE))
+	local p = block(parent, "SpawnPoint_" .. spawnId, Vector3.new(2, 0.2, 2), CFrame.new(x, 0.1, z), pure(HEX_STONE))
 	p.Transparency = 1
 	p.CastShadow = false
 	p:SetAttribute(Protocol.Attr.RoomId, roomId)
@@ -594,37 +732,24 @@ local function spawnPoint(parent: Instance, roomId: string, spawnId: string, x: 
 	tag(p, Protocol.Tag.SpawnPoint)
 end
 
--- Straight path along -Z between two rooms, with walls and a lantern post on each side.
-local function corridor(ctx: Ctx, parent: Instance, x: number, zTop: number, zBottom: number)
+-- Straight path along -Z between two rooms, with walls and the biome's dressing on each side.
+local function corridor(theme: Theme, ctx: Ctx, parent: Instance, x: number, zTop: number, zBottom: number)
 	local len = zTop - zBottom
 	if len <= 0 then
 		return
 	end
 	local cz = (zTop + zBottom) / 2
-	local width = Run.corridorWidth
-	floorSlab(parent, "Path", x, cz, width, len, Color.darken(hex(GW.Ground), 0.06))
+	local width = theme.config.Run.corridorWidth
+	floorSlab(parent, "Path", x, cz, width, len, Color.darken(hex(theme.ground), 0.06))
 	local t = WALL_THICKNESS
 	softWall(parent, Vector3.new(t, WALL_HEIGHT, len + 2 * t), Vector3.new(x + width / 2 + t / 2, WALL_HEIGHT / 2, cz))
 	softWall(parent, Vector3.new(t, WALL_HEIGHT, len + 2 * t), Vector3.new(x - width / 2 - t / 2, WALL_HEIGHT / 2, cz))
-	-- Bushes line the path so it reads as a forest trail, not a bridge.
-	for _, s in { -1, 1 } do
-		for k = 0, 1 do
-			local bz = zTop - len * (0.25 + k * 0.5)
-			ball(
-				parent,
-				"Bush",
-				Vector3.new(3.2, 2.2, 3.6),
-				Vector3.new(x + s * (width / 2 + 1.8), 0.9, bz),
-				if k == 0 then hex(GW.Dominant) else Color.darken(hex(GW.Dominant), 0.1)
-			)
-		end
-	end
-	mushroom(ctx, parent, x + width / 2 + 3.5, cz, 2.4, 3.2, false)
+	theme.corridorDecor(ctx, parent, x, cz, width, len)
 end
 
 -- Flat stepping stones along the golden trail: a quiet world-space hint under the client's
 -- bright trail dots (VFXController.showTrail).
-local function trailStones(parent: Instance, trail: { number })
+local function trailStones(theme: Theme, parent: Instance, trail: { number })
 	local n = #trail // 2
 	for i = 2, n - 1, TRAIL_STONE_EVERY do
 		local x, z = trail[i * 2 - 1], trail[i * 2]
@@ -634,32 +759,32 @@ local function trailStones(parent: Instance, trail: { number })
 			1.6,
 			0.12,
 			Vector3.new(x, 0.06, z),
-			hex(GW.Ground):Lerp(hex(Palette.GoldenTrail), 0.35)
+			hex(theme.ground):Lerp(pure(Palette.GoldenTrail), 0.35)
 		)
 		stone.CastShadow = false
 	end
 end
 
 ---------------------------------------------------------------------------------------------
--- Fixtures: Healing Fountain, doors, portals, bonus objects, crystal rocks
+-- Kit: fixtures (Healing Fountain, doors, portals, bonus objects)
 
-local function buildFountain(ctx: Ctx, parent: Instance, roomId: string, x: number, z: number)
+local function buildFountain(theme: Theme, ctx: Ctx, parent: Instance, roomId: string, x: number, z: number)
 	local m = Instance.new("Model")
 	m.Name = "HealingFountain"
 	m.Parent = parent
 	-- Walk-in basin: the heal triggers inside Combat.Fountain.radius, so only the column collides.
-	local basin = cylinder(m, "Basin", FOUNTAIN_BASIN, 0.8, Vector3.new(x, 0.4, z), hex(HEX_STONE))
-	local water = cylinder(m, "Water", FOUNTAIN_BASIN - 1.6, 0.85, Vector3.new(x, 0.45, z), hex(HEX_WATER))
+	local basin = cylinder(m, "Basin", FOUNTAIN_BASIN, 0.8, Vector3.new(x, 0.4, z), hex(theme.stone))
+	local water = cylinder(m, "Water", FOUNTAIN_BASIN - 1.6, 0.85, Vector3.new(x, 0.45, z), hex(theme.water))
 	water.Transparency = 0.15
-	neon(cylinder(m, "HealRing", FOUNTAIN_BASIN + 0.4, 0.2, Vector3.new(x, 0.85, z), hex(Palette.MintGreen))).Transparency =
+	neon(cylinder(m, "HealRing", FOUNTAIN_BASIN + 0.4, 0.2, Vector3.new(x, 0.85, z), pure(Palette.MintGreen))).Transparency =
 		0.35
-	solid(cylinder(m, "Column", 1.6, 4, Vector3.new(x, 2, z), hex(HEX_STONE_DARK)))
-	-- A mushroom cap crowns the column: the biome's fountain, same gameplay read as the prologue's.
-	ball(m, "Crown", Vector3.new(4.4, 1.8, 4.4), Vector3.new(x, 4.6, z), hex(GW.MushroomCap))
-	local top = cylinder(m, "BowlWater", 3, 0.4, Vector3.new(x, 4.05, z), hex(HEX_WATER))
+	solid(cylinder(m, "Column", 1.6, 4, Vector3.new(x, 2, z), hex(theme.stoneDark)))
+	-- The biome's crown tops the column: same gameplay read as the prologue's fountain.
+	ball(m, "Crown", Vector3.new(4.4, 1.8, 4.4), Vector3.new(x, 4.6, z), hex(theme.emblem))
+	local top = cylinder(m, "BowlWater", 3, 0.4, Vector3.new(x, 4.05, z), hex(theme.water))
 	top.Transparency = 0.15
 	if takeLight(ctx) then
-		pointLight(top, Palette.MintGreen, 12, 0.8)
+		pointLight(top, pure(Palette.MintGreen), 12, 0.8)
 	end
 	local id = Protocol.InteractId.Fountain .. "_" .. roomId
 	basin:SetAttribute(Protocol.Attr.InteractId, id)
@@ -678,15 +803,15 @@ local function rideOnSlab(slab: BasePart, part: BasePart)
 	weld.Parent = part
 end
 
-local function buildDoor(slot: SlotRec, liveRoomId: string, x: number, z: number)
+local function buildDoor(theme: Theme, slot: SlotRec, liveRoomId: string, x: number, z: number)
 	local doorId = liveRoomId .. ":exit"
-	local w = Run.doorWidth
+	local w = theme.config.Run.doorWidth
 	local m = newModel(slot.persistent, "Door_" .. doorId, Enum.ModelStreamingMode.Persistent)
 	m:SetAttribute(Protocol.Attr.DoorId, doorId)
 	m:SetAttribute(Protocol.Attr.RunSlot, slot.slot)
 	m:SetAttribute("Open", false)
 
-	-- Two living tree-trunk posts and a bark lintel with a mushroom lantern on top.
+	-- Two posts topped with the biome's foliage and a lintel with a lamp on top.
 	for _, s in { -1, 1 } do
 		solid(
 			cylinder(
@@ -695,15 +820,15 @@ local function buildDoor(slot: SlotRec, liveRoomId: string, x: number, z: number
 				2.6,
 				DOOR_HEIGHT + 2,
 				Vector3.new(x + s * (w / 2 + 1.3), (DOOR_HEIGHT + 2) / 2, z),
-				hex(GW.Bark)
+				hex(theme.structure)
 			)
 		)
 		ball(
 			m,
-			"PostLeaves",
+			"PostCap",
 			Vector3.new(4.4, 3, 4.4),
 			Vector3.new(x + s * (w / 2 + 1.3), DOOR_HEIGHT + 2.6, z),
-			hex(GW.Dominant)
+			hex(theme.dominant)
 		)
 	end
 	block(
@@ -711,21 +836,22 @@ local function buildDoor(slot: SlotRec, liveRoomId: string, x: number, z: number
 		"Lintel",
 		Vector3.new(w + 5, 1.6, 2.4),
 		CFrame.new(x, DOOR_HEIGHT + 2.6, z),
-		Color.darken(hex(GW.Bark), 0.1)
+		Color.darken(hex(theme.structure), 0.1)
 	)
-	local lamp = ball(m, "Lantern", Vector3.new(1.6, 1.8, 1.6), Vector3.new(x, DOOR_HEIGHT + 4.1, z), hex(GW.Accent))
+	local lamp = ball(m, "Lantern", Vector3.new(1.6, 1.8, 1.6), Vector3.new(x, DOOR_HEIGHT + 4.1, z), hex(theme.accent))
 	lamp.CastShadow = false
-	pointLight(lamp, GW.Accent, 14, 0.8)
+	pointLight(lamp, hex(theme.accent), 14, 0.8)
 
 	local closedCF = CFrame.new(x, DOOR_HEIGHT / 2, z)
-	local openCF = closedCF * CFrame.new(0, -DOOR_HEIGHT - 0.5, 0) -- sinks into the moss: no swing arc
-	local slab = solid(block(m, "Slab", Vector3.new(w, DOOR_HEIGHT, 1.2), closedCF, Color.darken(hex(GW.Bark), 0.05)))
+	local openCF = closedCF * CFrame.new(0, -DOOR_HEIGHT - 0.5, 0) -- sinks into the floor: no swing arc
+	local slab =
+		solid(block(m, "Slab", Vector3.new(w, DOOR_HEIGHT, 1.2), closedCF, Color.darken(hex(theme.structure), 0.05)))
 	slab:SetAttribute(Protocol.Attr.DoorId, doorId)
 	slab:SetAttribute("ClosedCFrame", closedCF)
 	slab:SetAttribute("OpenCFrame", openCF)
 	slab:SetAttribute("Open", false)
 	tag(slab, Protocol.Tag.Door)
-	-- Vines and a lilac mushroom emblem facing the hero who walks up from +Z.
+	-- Vines and an emblem facing the hero who walks up from +Z.
 	for i = -1, 1 do
 		rideOnSlab(
 			slab,
@@ -734,34 +860,35 @@ local function buildDoor(slot: SlotRec, liveRoomId: string, x: number, z: number
 				"Vine",
 				Vector3.new(0.5, DOOR_HEIGHT - 1, 0.3),
 				closedCF * CFrame.new(i * w * 0.3, 0, 0.7),
-				hex(GW.Dominant)
+				hex(theme.dominant)
 			)
 		)
 	end
-	local emblem = ball(m, "Emblem", Vector3.new(2.6, 1.4, 0.6), Vector3.zero, hex(GW.MushroomCap))
+	local emblem = ball(m, "Emblem", Vector3.new(2.6, 1.4, 0.6), Vector3.zero, hex(theme.emblem))
 	emblem.CFrame = closedCF * CFrame.new(0, 1.2, 0.8)
 	rideOnSlab(slab, emblem)
 
 	slot.doors[liveRoomId] = { model = m, slab = slab, closedCF = closedCF, openCF = openCF, open = false }
 end
 
-local function buildPortal(slot: SlotRec, portalId: string, x: number, z: number, colorHex: string)
+local function buildPortal(theme: Theme, slot: SlotRec, portalId: string, x: number, z: number, gateColor: Color3)
 	local m = newModel(slot.persistent, "Portal_" .. portalId, Enum.ModelStreamingMode.Persistent)
 	m:SetAttribute(Protocol.Attr.PortalId, portalId)
 	m:SetAttribute(Protocol.Attr.RunSlot, slot.slot)
 	m:SetAttribute("Open", false)
 	-- The stone ring is always there: it foreshadows "something opens here".
-	local base = cylinder(m, "Base", PORTAL_WIDTH + 3, 0.4, Vector3.new(x, 0.2, z), hex(HEX_STONE))
+	local base = cylinder(m, "Base", PORTAL_WIDTH + 3, 0.4, Vector3.new(x, 0.2, z), hex(theme.stone))
 	base.CastShadow = false
 	local parts: { [BasePart]: number } = {}
 	for _, s in { -1, 1 } do
-		parts[cylinder(m, "Pillar", 1.6, 9, Vector3.new(x + s * (PORTAL_WIDTH / 2 + 1), 4.5, z), hex(GW.Bark))] = 0
+		parts[cylinder(m, "Pillar", 1.6, 9, Vector3.new(x + s * (PORTAL_WIDTH / 2 + 1), 4.5, z), hex(theme.structure))] =
+			0
 		parts[ball(
 			m,
 			"PillarCap",
 			Vector3.new(2.8, 1.4, 2.8),
 			Vector3.new(x + s * (PORTAL_WIDTH / 2 + 1), 9.4, z),
-			hex(GW.MushroomCap)
+			hex(theme.emblem)
 		)] =
 			0
 	end
@@ -770,19 +897,19 @@ local function buildPortal(slot: SlotRec, portalId: string, x: number, z: number
 		"Arch",
 		Vector3.new(PORTAL_WIDTH + 3.5, 1.4, 1.6),
 		CFrame.new(x, 9.6, z),
-		Color.darken(hex(GW.Bark), 0.1)
+		Color.darken(hex(theme.structure), 0.1)
 	)] =
 		0
-	local gate = neon(block(m, "Gate", Vector3.new(PORTAL_WIDTH, 8.2, 0.4), CFrame.new(x, 4.9, z), hex(colorHex)))
+	local gate = neon(block(m, "Gate", Vector3.new(PORTAL_WIDTH, 8.2, 0.4), CFrame.new(x, 4.9, z), gateColor))
 	parts[gate] = 0.2
 	local core = neon(
-		block(m, "GateCore", Vector3.new(PORTAL_WIDTH * 0.55, 5, 0.5), CFrame.new(x, 4.9, z), hex(Palette.SkillWhite))
+		block(m, "GateCore", Vector3.new(PORTAL_WIDTH * 0.55, 5, 0.5), CFrame.new(x, 4.9, z), pure(Palette.SkillWhite))
 	)
 	parts[core] = 0.35
 	gate:SetAttribute(Protocol.Attr.PortalId, portalId)
 	gate:SetAttribute(Protocol.Attr.RunSlot, slot.slot)
 	tag(gate, Protocol.Tag.Portal)
-	local light = pointLight(gate, colorHex, 18, 2)
+	local light = pointLight(gate, gateColor, 18, 2)
 	light.Enabled = false
 	for p in parts do
 		p.Transparency = 1
@@ -797,20 +924,21 @@ local function bonusObject(part: BasePart, kind: string, slot: SlotRec)
 	table.insert(slot.bonus, part)
 end
 
-local function buildChest(ctx: Ctx, parent: Instance, x: number, z: number)
+local function buildChest(theme: Theme, ctx: Ctx, parent: Instance, x: number, z: number)
 	local body = solid(block(parent, "Chest", Vector3.new(4, 2.4, 2.8), CFrame.new(x, 1.2, z), hex(HEX_CHEST)))
-	-- Lid and bands welded to the body so removeBonusObject takes the whole chest.
+	-- Lid and bands parented to the body so removeBonusObject takes the whole chest.
 	local lid =
 		wedge(parent, "ChestLid", Vector3.new(4.2, 1, 2.9), CFrame.new(x, 2.9, z), Color.darken(hex(HEX_CHEST), 0.1))
 	lid.Parent = body
 	for _, s in { -1, 1 } do
-		local band = block(body, "ChestBand", Vector3.new(0.4, 3.4, 3), CFrame.new(x + s * 1.3, 1.7, z), hex(GW.Accent))
+		local band =
+			block(body, "ChestBand", Vector3.new(0.4, 3.4, 3), CFrame.new(x + s * 1.3, 1.7, z), hex(theme.accent))
 		band.CastShadow = false
 	end
-	local lock = block(body, "ChestLock", Vector3.new(0.8, 0.8, 0.3), CFrame.new(x, 1.9, z - 1.5), hex(GW.Accent))
+	local lock = block(body, "ChestLock", Vector3.new(0.8, 0.8, 0.3), CFrame.new(x, 1.9, z - 1.5), hex(theme.accent))
 	lock.CastShadow = false
 	if takeLight(ctx) then
-		pointLight(lock, GW.Accent, 10, 0.7)
+		pointLight(lock, hex(theme.accent), 10, 0.7)
 	end
 	bonusObject(body, Protocol.BonusKind.Treasure, ctx.slot)
 end
@@ -822,7 +950,7 @@ local function buildSmashCrystal(ctx: Ctx, parent: Instance, index: number, x: n
 			"SmashCrystal",
 			Vector3.new(2.4, 5, 2.4),
 			CFrame.new(x, 2.5, z) * CFrame.Angles(0, index * 1.3, 0),
-			hex(HEX_CRYSTAL)
+			pure(HEX_CRYSTAL)
 		)
 	)
 	for i = 1, 2 do
@@ -832,68 +960,39 @@ local function buildSmashCrystal(ctx: Ctx, parent: Instance, index: number, x: n
 			Vector3.new(1.2, 3 - i * 0.6, 1.2),
 			CFrame.new(x + (i * 2 - 3) * 1.4, (3 - i * 0.6) / 2, z + 0.6)
 				* CFrame.Angles(0, i * 2, math.rad((i * 2 - 3) * 14)),
-			Color.darken(hex(HEX_CRYSTAL), 0.12)
+			Color.darken(pure(HEX_CRYSTAL), 0.12)
 		)
 		shard.CastShadow = false
 	end
 	core:SetAttribute("CrystalIndex", index)
 	if takeLight(ctx) then
-		pointLight(core, HEX_CRYSTAL, 10, 0.6)
+		pointLight(core, pure(HEX_CRYSTAL), 10, 0.6)
 	end
 	bonusObject(core, Protocol.BonusKind.CrystalSmash, ctx.slot)
 end
 
-local function buildLanternCircle(ctx: Ctx, parent: Instance, x: number, z: number, radius: number)
+local function buildLanternCircle(theme: Theme, ctx: Ctx, parent: Instance, x: number, z: number, radius: number)
 	-- Gold ground ring = "stand here" (ground circles are never loot; red is never used here).
-	local ring = cylinder(parent, "GuardCircle", radius * 2, 0.15, Vector3.new(x, 0.08, z), hex(GW.Accent))
+	local ring = cylinder(parent, "GuardCircle", radius * 2, 0.15, Vector3.new(x, 0.08, z), hex(theme.accent))
 	ring.Transparency = 0.45
 	ring.CastShadow = false
-	local inner = cylinder(ring, "GuardInner", radius * 2 - 1.2, 0.17, Vector3.new(x, 0.09, z), hex(GW.Ground))
+	local inner = cylinder(ring, "GuardInner", radius * 2 - 1.2, 0.17, Vector3.new(x, 0.09, z), hex(theme.ground))
 	inner.CastShadow = false
 	-- The lantern on a short post: non-colliding so a hero can stand right on the centre.
-	block(ring, "LanternPost", Vector3.new(0.6, 4, 0.6), CFrame.new(x, 2, z), hex(GW.Bark))
-	local lamp = ball(ring, "Lantern", Vector3.new(1.6, 1.9, 1.6), Vector3.new(x, 4.6, z), hex(GW.Accent))
+	block(ring, "LanternPost", Vector3.new(0.6, 4, 0.6), CFrame.new(x, 2, z), hex(theme.structure))
+	local lamp = ball(ring, "Lantern", Vector3.new(1.6, 1.9, 1.6), Vector3.new(x, 4.6, z), hex(theme.accent))
 	lamp.CastShadow = false
 	if takeLight(ctx) then
-		pointLight(lamp, GW.Accent, 16, 1)
+		pointLight(lamp, hex(theme.accent), 16, 1)
 	end
 	bonusObject(ring, Protocol.BonusKind.LanternGuard, ctx.slot)
 end
 
-local function buildCrystalRock(ctx: Ctx, parent: Instance, index: number, x: number, z: number)
-	-- Low (never hides a telegraph) and solid: Old Thornhorn crashes into it.
-	local s = CRYSTAL_ROCK_SIZE
-	local base = solid(
-		block(
-			parent,
-			"CrystalRock",
-			Vector3.new(s, 2, s),
-			CFrame.new(x, 1, z) * CFrame.Angles(0, index, 0),
-			hex(HEX_STONE_DARK)
-		)
-	)
-	base:SetAttribute(Protocol.Attr.RockIndex, index)
-	tag(base, Protocol.Tag.CrystalRock)
-	for i = 1, 3 do
-		local h = 2.2 + i * 0.5
-		local shard = wedge(
-			parent,
-			"RockCrystal",
-			Vector3.new(1.3, h, 1.5),
-			CFrame.new(x + (i - 2) * 1.2, 2 + h / 2 - 0.3, z + ((i % 2) - 0.5) * 1.2)
-				* CFrame.Angles(0, i * 1.9, math.rad((i - 2) * 12)),
-			if i == 2 then Color.darken(hex(HEX_CRYSTAL), 0.1) else hex(HEX_CRYSTAL)
-		)
-		shard.CastShadow = false
-	end
-	table.insert(ctx.slot.rocks, { x, z })
-end
-
 ---------------------------------------------------------------------------------------------
--- Rooms
+-- Kit: rooms
 
-local function layoutById(id: string): any
-	for _, layout in Glimmerwood.Layouts do
+local function layoutById(theme: Theme, id: string): any
+	for _, layout in theme.config.Layouts do
 		if layout.id == id then
 			return layout
 		end
@@ -909,7 +1008,75 @@ local function boundsFor(room: Types.RoomPlan, extraTop: number): (number, numbe
 	return room.cx, (top + bottom) / 2, room.sizeX, top - bottom
 end
 
-local function buildRoom(slot: SlotRec, plan: Types.ZoneRunPlan, index: number, liveRoomId: string, parent: Instance)
+local function bonusRoom(theme: Theme, ctx: Ctx, m: Model, room: Types.RoomPlan)
+	local Bonus = theme.config.Bonus
+	local cx, cz, sx, sz = room.cx, room.cz, room.sizeX, room.sizeZ
+	local kind = room.bonusKind
+	if kind == Protocol.BonusKind.Treasure then
+		local c = Bonus.treasure.chest
+		buildChest(theme, ctx, m, cx + c[1], cz + c[2])
+	elseif kind == Protocol.BonusKind.CrystalSmash then
+		for i, c in Bonus.crystalSmash.crystals do
+			buildSmashCrystal(ctx, m, i, cx + c[1], cz + c[2])
+		end
+	elseif kind == Protocol.BonusKind.LanternGuard then
+		local cfg = Bonus.lanternGuard
+		buildLanternCircle(theme, ctx, m, cx + cfg.circle[1], cz + cfg.circle[2], cfg.radius)
+		for _, p in cfg.spawnPoints do
+			-- Little burrow mounds show where the enemies come from.
+			ball(
+				m,
+				"Burrow",
+				Vector3.new(4, 1.2, 4),
+				Vector3.new(cx + p[1], 0.2, cz + p[2]),
+				Color.darken(hex(theme.structure), 0.2)
+			).CastShadow =
+				false
+		end
+	end
+	-- Corner lamps make the bonus room glow warmer than a fight room.
+	for _, corner in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+		theme.lamp(ctx, m, cx + corner[1] * (sx / 2 - 4), cz + corner[2] * (sz / 2 - 4), 3, 4.5)
+	end
+end
+
+local function arenaRoom(theme: Theme, ctx: Ctx, m: Model, room: Types.RoomPlan, liveRoomId: string)
+	local Arena = theme.config.Arena
+	local Run = theme.config.Run
+	local cx, cz, sx, sz = room.cx, room.cz, room.sizeX, room.sizeZ
+	-- The boss comes from the plan itself, so a Prism Climb floor (zone "climb") finds its Keeper.
+	local pack = room.packs[1]
+	local bossDef = if pack then (Enemies :: any)[pack.enemy] else nil
+	buildFountain(theme, ctx, m, liveRoomId, cx + Arena.fountain[1], cz + Arena.fountain[2])
+	spawnPoint(m, liveRoomId, "boss", cx + Arena.bossSpawn[1], cz + Arena.bossSpawn[2])
+	-- Loot fountain spot: a flat dais (no blocker; the loot sprays from here).
+	local lf = Arena.lootFountain
+	local dais = cylinder(m, "LootDais", 7, 0.25, Vector3.new(cx + lf[1], 0.12, cz + lf[2]), hex(theme.stone))
+	dais.CastShadow = false
+	if theme.arenaExtras then
+		theme.arenaExtras(ctx, m, room, bossDef, liveRoomId)
+	end
+	local isBoss = bossDef ~= nil and bossDef.boss == true
+	local ringR = math.min(sx, sz) / 2 + 7
+	for i = 1, 12 do
+		local a = i / 12 * math.pi * 2
+		local x, z = cx + math.cos(a) * ringR, cz + math.sin(a) * ringR
+		if math.abs(x - room.entranceX) < Run.corridorWidth and z > cz then
+			continue -- keep the way in clear
+		end
+		theme.arenaRing(ctx, m, x, z, isBoss)
+	end
+end
+
+local function buildRoom(
+	theme: Theme,
+	slot: SlotRec,
+	plan: Types.ZoneRunPlan,
+	index: number,
+	liveRoomId: string,
+	parent: Instance
+)
+	local Run = theme.config.Run
 	local room = plan.rooms[index]
 	local prev = plan.rooms[index - 1]
 	local ctx: Ctx = { rng = Random.new(plan.seed * 31 + index * 977 + slot.slot), lights = 0, slot = slot }
@@ -919,16 +1086,16 @@ local function buildRoom(slot: SlotRec, plan: Types.ZoneRunPlan, index: number, 
 
 	local cx, cz, sx, sz = room.cx, room.cz, room.sizeX, room.sizeZ
 	local isArena = room.kind == "arena"
-	local ground = hex(GW.Ground)
+	local ground = hex(theme.ground)
 	if isArena then
 		-- The arena's floor shifts toward the shadow tint: the mood changes before the big fight.
-		ground = hex(GW.Ground):Lerp(hex(GW.Shadow), 0.18)
+		ground = hex(theme.ground):Lerp(hex(theme.shadow), 0.18)
 	elseif room.kind == "bonus" then
-		ground = hex(GW.Ground):Lerp(hex(GW.Accent), 0.08)
+		ground = hex(theme.ground):Lerp(hex(theme.accent), 0.08)
 	end
 
 	floorSlab(m, "Floor", cx, cz, sx, sz, ground)
-	mossPatches(ctx, m, cx, cz, sx, sz, if isArena then 4 else 6)
+	theme.floorPatches(ctx, m, cx, cz, sx, sz, if isArena then 4 else 6)
 
 	local padWidth = START_PAD_WIDTH
 	if index == 1 then
@@ -938,7 +1105,7 @@ local function buildRoom(slot: SlotRec, plan: Types.ZoneRunPlan, index: number, 
 	local north: Opening = { x = room.entranceX, width = if index == 1 then padWidth else Run.corridorWidth }
 	local south: Opening? = if isArena then nil else { x = room.exitX, width = Run.doorWidth }
 	edgeWalls(m, cx, cz, sx, sz, north, south)
-	rimForest(ctx, m, cx, cz, sx, sz, north, south)
+	rimDecor(theme, ctx, m, cx, cz, sx, sz, north, south)
 
 	local extraTop: number
 	if index == 1 then
@@ -946,7 +1113,8 @@ local function buildRoom(slot: SlotRec, plan: Types.ZoneRunPlan, index: number, 
 		local padCz = plan.originZ + START_PAD_DEPTH / 2
 		floorSlab(m, "StartClearing", room.entranceX, padCz, padWidth, START_PAD_DEPTH, ground)
 		edgeWalls(m, room.entranceX, padCz, padWidth, START_PAD_DEPTH, nil, { x = room.entranceX, width = padWidth })
-		rimForest(
+		rimDecor(
+			theme,
 			ctx,
 			m,
 			room.entranceX,
@@ -959,7 +1127,7 @@ local function buildRoom(slot: SlotRec, plan: Types.ZoneRunPlan, index: number, 
 		-- Fountain on the side that faces the room centre, the landing spot on the other side.
 		local side = if cx >= room.entranceX then 1 else -1
 		local fx = room.entranceX + side * math.max(0, padWidth / 2 - START_FOUNTAIN_INSET)
-		buildFountain(ctx, m, liveRoomId, fx, plan.originZ + START_FOUNTAIN_Z)
+		buildFountain(theme, ctx, m, liveRoomId, fx, plan.originZ + START_FOUNTAIN_Z)
 		slot.startX = room.entranceX - side * START_SPAWN_SIDE
 		slot.startZ = plan.originZ + START_SPAWN_Z
 		spawnPoint(m, liveRoomId, "start", slot.startX, slot.startZ)
@@ -967,93 +1135,42 @@ local function buildRoom(slot: SlotRec, plan: Types.ZoneRunPlan, index: number, 
 	else
 		local zTop = prev.exitZ
 		local zBottom = cz + sz / 2
-		corridor(ctx, m, room.entranceX, zTop, zBottom)
+		corridor(theme, ctx, m, room.entranceX, zTop, zBottom)
 		extraTop = zTop - zBottom
 	end
 
 	local bx, bz, bsx, bsz = boundsFor(room, extraTop)
 	roomBounds(m, liveRoomId, bx, bz, bsx, bsz)
 	spawnPoint(m, liveRoomId, "entrance", room.entranceX, room.entranceZ - 2)
-	trailStones(m, room.trail)
+	trailStones(theme, m, room.trail)
 
 	if room.kind == "fight" or room.kind == "elite" then
-		local layout = layoutById(room.layoutId)
+		local layout = layoutById(theme, room.layoutId)
 		if layout then
 			for _, prop in layout.props do
-				buildProp(ctx, m, prop, cx + RoomPlan.mirrorX(prop.x, room.mirror), cz + prop.z)
+				theme.prop(ctx, m, prop, cx + RoomPlan.mirrorX(prop.x, room.mirror), cz + prop.z)
+			end
+			if theme.roomExtras then
+				theme.roomExtras(ctx, m, room, layout, liveRoomId)
 			end
 		end
 		if room.kind == "elite" then
-			-- Purple is UI-only (Elite nameplates); the elite room says "danger ahead" with a darker
-			-- canopy ring and two extra lanterns at the door instead.
+			-- Purple is UI-only (Elite nameplates); the elite room says "danger ahead" with two
+			-- extra lamps at the door instead.
 			for _, s in { -1, 1 } do
-				mushroom(ctx, m, room.exitX + s * (Run.doorWidth / 2 + 4), room.exitZ + 3, 2.6, 3.6, false)
+				theme.lamp(ctx, m, room.exitX + s * (Run.doorWidth / 2 + 4), room.exitZ + 3, 2.6, 3.6)
 			end
 		end
 	elseif room.kind == "bonus" then
-		local kind = room.bonusKind
-		if kind == Protocol.BonusKind.Treasure then
-			local c = Bonus.treasure.chest
-			buildChest(ctx, m, cx + c[1], cz + c[2])
-		elseif kind == Protocol.BonusKind.CrystalSmash then
-			for i, c in Bonus.crystalSmash.crystals do
-				buildSmashCrystal(ctx, m, i, cx + c[1], cz + c[2])
-			end
-		elseif kind == Protocol.BonusKind.LanternGuard then
-			local cfg = Bonus.lanternGuard
-			buildLanternCircle(ctx, m, cx + cfg.circle[1], cz + cfg.circle[2], cfg.radius)
-			for _, p in cfg.spawnPoints do
-				-- Little burrow mounds show where the beetles come from.
-				ball(
-					m,
-					"Burrow",
-					Vector3.new(4, 1.2, 4),
-					Vector3.new(cx + p[1], 0.2, cz + p[2]),
-					Color.darken(hex(GW.Bark), 0.2)
-				).CastShadow =
-					false
-			end
-		end
-		-- Corner mushrooms make the bonus room glow warmer than a fight room.
-		for _, corner in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
-			mushroom(ctx, m, cx + corner[1] * (sx / 2 - 4), cz + corner[2] * (sz / 2 - 4), 3, 4.5, false)
-		end
+		bonusRoom(theme, ctx, m, room)
 	elseif isArena then
-		local zone = (Glimmerwood.Zones :: any)[plan.zoneId]
-		local bossKey = if zone then zone.boss else ""
-		local bossDef = (Enemies :: any)[bossKey]
-		buildFountain(ctx, m, liveRoomId, cx + Arena.fountain[1], cz + Arena.fountain[2])
-		spawnPoint(m, liveRoomId, "boss", cx + Arena.bossSpawn[1], cz + Arena.bossSpawn[2])
-		-- Loot fountain spot: a flat mossy dais (no blocker; the loot sprays from here).
-		local lf = Arena.lootFountain
-		local dais = cylinder(m, "LootDais", 7, 0.25, Vector3.new(cx + lf[1], 0.12, cz + lf[2]), hex(HEX_STONE))
-		dais.CastShadow = false
-		if bossDef and bossDef.boss then
-			for i, r in Arena.crystalRocks do
-				buildCrystalRock(ctx, m, i, cx + r[1], cz + r[2])
-			end
-		end
-		-- The re-dress: a ring of giant mushrooms (mini-bosses) or antler-like dead trees (Thornhorn)
-		-- outside the flat, pillar-free floor (01 §13).
-		local ringR = math.min(sx, sz) / 2 + 7
-		for i = 1, 12 do
-			local a = i / 12 * math.pi * 2
-			local x, z = cx + math.cos(a) * ringR, cz + math.sin(a) * ringR
-			if math.abs(x - room.entranceX) < Run.corridorWidth and z > cz then
-				continue -- keep the way in clear
-			end
-			if bossDef and bossDef.boss then
-				tree(ctx, m, x, z, 3.5, 18, false)
-			else
-				mushroom(ctx, m, x, z, 5, 8, false)
-			end
-		end
+		arenaRoom(theme, ctx, m, room, liveRoomId)
 	end
 	return m
 end
 
 ---------------------------------------------------------------------------------------------
--- Lifecycle
+-- Kit: lifecycle
 
 local function worldFolder(): Instance
 	local folder = Workspace:FindFirstChild("World")
@@ -1065,6 +1182,110 @@ local function worldFolder(): Instance
 	end
 	return folder :: Instance
 end
+
+local function destroySlot(slot: number)
+	local rec = slots[slot]
+	slots[slot] = nil
+	if rec then
+		rec.model:Destroy()
+	end
+	-- A stale copy from an earlier server state (should not happen, but never stack two runs).
+	local folder = Workspace:FindFirstChild("World")
+	local stale = if folder then folder:FindFirstChild("Run_" .. slot) else nil
+	if stale then
+		stale:Destroy()
+	end
+end
+
+-- Builds a whole run with `theme` into `slot` (replacing whatever stood there).
+local function buildRun(
+	plan: Types.ZoneRunPlan,
+	slot: number,
+	liveRoomId: (planId: string) -> string,
+	theme: Theme,
+	opts: BuildOpts?
+): Model
+	destroySlot(slot)
+
+	local model = Instance.new("Model")
+	model.Name = "Run_" .. slot
+	model:SetAttribute(Protocol.Attr.RunSlot, slot)
+	model:SetAttribute("ZoneId", plan.zoneId)
+	model:SetAttribute("Biome", theme.id)
+	local persistent = Instance.new("Folder")
+	persistent.Name = "Persistent"
+	persistent.Parent = model
+
+	local zone = (theme.config.Zones :: any)[plan.zoneId]
+	local hasNext = zone ~= nil and zone.next ~= nil
+	if opts and opts.hasNext ~= nil then
+		hasNext = opts.hasNext :: boolean
+	end
+	local rec: SlotRec = {
+		slot = slot,
+		model = model,
+		persistent = persistent,
+		doors = {},
+		portals = {},
+		hasNext = hasNext,
+		bonus = {},
+		fountains = {},
+		startX = plan.originX,
+		startZ = plan.originZ + START_PAD_DEPTH / 2,
+		extras = { rocks = {} },
+	}
+	slots[slot] = rec
+
+	activeTint = if opts and opts.tintHex then Color.fromHex(opts.tintHex) else nil
+	local ok, err = pcall(function()
+		-- The ground between rooms (deep woods, open sea).
+		local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, plan.originZ + START_PAD_DEPTH
+		for _, room in plan.rooms do
+			minX = math.min(minX, room.cx - room.sizeX / 2)
+			maxX = math.max(maxX, room.cx + room.sizeX / 2)
+			minZ = math.min(minZ, room.cz - room.sizeZ / 2)
+		end
+		if minX < maxX then
+			local sizeX = maxX - minX + UNDERLAY_MARGIN * 2
+			local sizeZ = maxZ - minZ + UNDERLAY_MARGIN * 2
+			local under = solid(
+				block(
+					model,
+					"Underlay",
+					Vector3.new(sizeX, 2, sizeZ),
+					CFrame.new((minX + maxX) / 2, UNDERLAY_TOP_Y - 1, (minZ + maxZ) / 2),
+					theme.underlay()
+				)
+			)
+			under.CastShadow = false
+			under.CanQuery = false
+		end
+
+		local Arena = theme.config.Arena
+		for index, room in plan.rooms do
+			local live = liveRoomId(room.id)
+			buildRoom(theme, rec, plan, index, live, model)
+			if room.kind ~= "arena" then
+				buildDoor(theme, rec, live, room.exitX, room.exitZ)
+			else
+				local p = Arena.portals
+				buildPortal(theme, rec, "hub", room.cx + p.hub[1], room.cz + p.hub[2], pure(Palette.PlayerCyan))
+				buildPortal(theme, rec, "next", room.cx + p.next[1], room.cz + p.next[2], hex(theme.accent))
+			end
+		end
+	end)
+	activeTint = nil
+	if not ok then
+		destroySlot(slot)
+		error(err, 0)
+	end
+
+	model.Parent = worldFolder()
+	return model
+end
+
+---------------------------------------------------------------------------------------------
+-- Lifecycle
 
 function GlimmerwoodBuilder.Init(reg: Types.Registry)
 	registry = reg
@@ -1079,86 +1300,19 @@ function GlimmerwoodBuilder.Start()
 end
 
 ---------------------------------------------------------------------------------------------
--- Public API
+-- Public API (slot functions work for any biome built through the kit)
 
-function GlimmerwoodBuilder.build(plan: Types.ZoneRunPlan, slot: number, liveRoomId: (planId: string) -> string): Model
-	GlimmerwoodBuilder.destroy(slot)
-
-	local model = Instance.new("Model")
-	model.Name = "Run_" .. slot
-	model:SetAttribute(Protocol.Attr.RunSlot, slot)
-	model:SetAttribute("ZoneId", plan.zoneId)
-	local persistent = Instance.new("Folder")
-	persistent.Name = "Persistent"
-	persistent.Parent = model
-
-	local zone = (Glimmerwood.Zones :: any)[plan.zoneId]
-	local rec: SlotRec = {
-		slot = slot,
-		model = model,
-		persistent = persistent,
-		doors = {},
-		portals = {},
-		hasNext = zone ~= nil and zone.next ~= nil,
-		rocks = {},
-		bonus = {},
-		fountains = {},
-		startX = plan.originX,
-		startZ = plan.originZ + START_PAD_DEPTH / 2,
-	}
-	slots[slot] = rec
-
-	-- Forest floor under everything: dark moss, so the gaps between rooms read as deep woods.
-	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, plan.originZ + START_PAD_DEPTH
-	for _, room in plan.rooms do
-		minX = math.min(minX, room.cx - room.sizeX / 2)
-		maxX = math.max(maxX, room.cx + room.sizeX / 2)
-		minZ = math.min(minZ, room.cz - room.sizeZ / 2)
-	end
-	if minX < maxX then
-		local sizeX = maxX - minX + UNDERLAY_MARGIN * 2
-		local sizeZ = maxZ - minZ + UNDERLAY_MARGIN * 2
-		local under = solid(
-			block(
-				model,
-				"Underlay",
-				Vector3.new(sizeX, 2, sizeZ),
-				CFrame.new((minX + maxX) / 2, UNDERLAY_TOP_Y - 1, (minZ + maxZ) / 2),
-				hex(GW.Dominant):Lerp(hex(GW.Shadow), 0.55)
-			)
-		)
-		under.CastShadow = false
-		under.CanQuery = false
-	end
-
-	for index, room in plan.rooms do
-		local live = liveRoomId(room.id)
-		buildRoom(rec, plan, index, live, model)
-		if room.kind ~= "arena" then
-			buildDoor(rec, live, room.exitX, room.exitZ)
-		else
-			local p = Arena.portals
-			buildPortal(rec, "hub", room.cx + p.hub[1], room.cz + p.hub[2], Palette.PlayerCyan)
-			buildPortal(rec, "next", room.cx + p.next[1], room.cz + p.next[2], GW.Accent)
-		end
-	end
-
-	model.Parent = worldFolder()
-	return model
+function GlimmerwoodBuilder.build(
+	plan: Types.ZoneRunPlan,
+	slot: number,
+	liveRoomId: (planId: string) -> string,
+	opts: BuildOpts?
+): Model
+	return buildRun(plan, slot, liveRoomId, GLIMMERWOOD, opts)
 end
 
 function GlimmerwoodBuilder.destroy(slot: number)
-	local rec = slots[slot]
-	slots[slot] = nil
-	if rec then
-		rec.model:Destroy()
-	end
-	-- A stale copy from an earlier server state (should not happen, but never stack two runs).
-	local folder = Workspace:FindFirstChild("World")
-	local stale = if folder then folder:FindFirstChild("Run_" .. slot) else nil
-	if stale then
-		stale:Destroy()
-	end
+	destroySlot(slot)
 end
 
 function GlimmerwoodBuilder.setDoorOpen(slot: number, liveRoomId: string, open: boolean)
@@ -1189,7 +1343,8 @@ function GlimmerwoodBuilder.setPortalsOpen(slot: number, open: boolean)
 		return
 	end
 	for portalId, p in rec.portals do
-		-- The Next Zone portal only appears when there is a next zone (1-3 ends the island).
+		-- The Next portal only appears when there is somewhere to go (1-3 ends an island, Floor 10
+		-- ends the climb).
 		local want = open and (portalId ~= "next" or rec.hasNext)
 		if p.open ~= want then
 			p.open = want
@@ -1214,7 +1369,7 @@ function GlimmerwoodBuilder.getCrystalRocks(slot: number): { { number } }
 		return {}
 	end
 	local out = {}
-	for i, r in rec.rocks do
+	for i, r in rec.extras.rocks do
 		out[i] = { r[1], r[2] }
 	end
 	return out
@@ -1267,5 +1422,27 @@ end
 
 -- Static layout facts ZoneService needs before a build exists (start clearing size).
 GlimmerwoodBuilder.StartPadDepth = START_PAD_DEPTH
+
+-- [v3] The run kit other biome builders build through (CoralcrestBuilder, ClimbBuilder).
+GlimmerwoodBuilder.Kit = {
+	buildRun = buildRun,
+	-- The built run's per-slot record (model, start point, theme extras); nil when the slot is empty.
+	slotRecord = function(slot: number): SlotRec?
+		return slots[slot]
+	end,
+	hex = hex,
+	pure = pure,
+	block = block,
+	wedge = wedge,
+	cylinder = cylinder,
+	ball = ball,
+	solid = solid,
+	neon = neon,
+	tag = tag,
+	pointLight = pointLight,
+	tilt = tilt,
+	takeLight = takeLight,
+	Theme = GLIMMERWOOD,
+}
 
 return GlimmerwoodBuilder

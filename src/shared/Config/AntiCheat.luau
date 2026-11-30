@@ -11,6 +11,10 @@ local AntiCheat = {
 	StationRange = 10,
 	-- Floors sit at Y = 0 and the hub jump peaks near Y = 11: a root far above that is flying.
 	MaxRootHeight = 24,
+	-- After a server move (respawn, travel, rig swap) the speed check pauses this long, and the
+	-- new anchor must lie within walking reach of the server's target (+ this slack, studs).
+	TeleportGraceSeconds = 1.5,
+	TeleportAnchorSlack = 8,
 
 	Score = {
 		speed = 5,

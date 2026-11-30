@@ -67,6 +67,8 @@ return function(t)
 							local plan = CastPlan.plan(def)
 							casts += 1
 							expect(plan.projectiles).toBeLessThanOrEqual(Budgets.MaxProjectilesPerCast)
+							expect(plan.marks).toBeLessThanOrEqual(Budgets.MaxMarksPerCast)
+							expect(plan.chainTargets).toBeLessThanOrEqual(Budgets.MaxChainTargets)
 							expect(plan.summonsPerCast).toBeLessThanOrEqual(Budgets.MaxSummonsPerPlayer)
 							expect(plan.maxActive).toBeLessThanOrEqual(Budgets.MaxSummonsPerPlayer)
 							if plan.summonKind then
@@ -100,6 +102,32 @@ return function(t)
 				end
 			end
 			expect(casts).toBeGreaterThan(0)
+		end)
+
+		it("covers 3 heroes and all 12 launch Legendaries", function()
+			expect(#Heroes.Playable).toBe(3)
+			expect(#Legendaries.List).toBe(Legendaries.LaunchCount)
+			local seen: { [number]: boolean } = {}
+			for _, heroId in Heroes.Playable do
+				for _, lps in legendarySets(heroId) do
+					for _, lp in lps do
+						seen[lp] = true
+					end
+				end
+			end
+			for lp = 1, #Legendaries.List do
+				expect(seen[lp]).toBe(true) -- every Legendary is cast by at least one hero
+			end
+			-- The worst case really is reachable and still inside the budgets.
+			local vela = Heroes.vela :: any
+			local fx = Legendary.effectsFor("vela", { 9, 5 }, Legendaries.List :: any) -- Skywatch + Twinspark
+			local sky = Legendary.resolveSkill(
+				SparkLogic.applyPick((Skills :: any)[vela.skills.super], (Sparks :: any).vela.super, "A"),
+				fx
+			)
+			expect(CastPlan.plan(sky).marks).toBe(Budgets.MaxMarksPerCast)
+			local hop = Legendary.resolveSkill((Skills :: any)[vela.skills.skill2], fx)
+			expect(CastPlan.plan(hop).projectiles).toBe(Budgets.MaxProjectilesPerCast)
 		end)
 
 		it("keeps every summon type within its attack budget and the server cap reachable", function()

@@ -16,11 +16,14 @@ local Types = require(Shared.Types)
 local Remotes = require(Shared.Net.Remotes)
 local PlaceKind = require(Shared.Util.PlaceKind)
 
--- Boot order from the contract (§1.3, v2): data before combat before world, so every Start can
--- rely on the peers it calls having finished Init (and usually Start) already. Builders come before
--- the services that drive them; TravelService is last because it routes arrivals to all the others.
+-- Boot order from the contract (§1.3, v3): data before combat before world, so every Start can
+-- rely on the peers it calls having finished Init (and usually Start) already. LiveConfigService
+-- sits right after the gate so every later module can already read kill switches (it serves the
+-- defaults until its first fetch). Builders come before the services that drive them;
+-- TravelService is last because it routes arrivals to all the others.
 local ORDER = {
 	"AntiCheatService",
+	"LiveConfigService",
 	"DataService",
 	"AnalyticsService",
 	"ProgressionService",
@@ -32,9 +35,13 @@ local ORDER = {
 	"WorldBuilder",
 	"HubBuilder",
 	"GlimmerwoodBuilder",
+	"CoralcrestBuilder",
+	"ClimbBuilder",
 	"HeroRigService",
 	"PartyService",
 	"DailyService",
+	"ShopService",
+	"LeaderboardService",
 	"ChatService",
 	"ZoneService",
 	"HubService",

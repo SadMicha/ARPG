@@ -17,6 +17,11 @@ export type Plan = {
 	maxActive: number, -- this skill's summons alive at once
 	summonDurationMult: number,
 	pulls: boolean,
+	-- Beta
+	marks: number, -- enemies marked (Constellation; Budgets.MaxMarksPerCast)
+	beamHits: number, -- marks × beamsPerMark
+	pierces: boolean, -- projectiles go through enemies
+	chainTargets: number, -- Gleamfork: extra enemies hit on every Nth Attack
 }
 
 local function hasTag(def: { [string]: any }, tag: string): boolean
@@ -47,6 +52,10 @@ function CastPlan.plan(def: { [string]: any }): Plan
 		maxActive = maxActive,
 		summonDurationMult = def.summonDurationMult or 1,
 		pulls = (def.pullRadius or 0) > 0 and (def.pullStuds or 0) > 0,
+		marks = if def.shape == "mark" then (def.marks or 0) else 0,
+		beamHits = if def.shape == "mark" then (def.marks or 0) * (def.beamsPerMark or 1) else 0,
+		pierces = isProjectile and def.pierce == true,
+		chainTargets = def.chainTargets or 0,
 	}
 end
 

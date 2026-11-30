@@ -1,5 +1,5 @@
 --!strict
--- Heroes (02 §1, §7). Alpha: Brann and Mox are playable; Vela stays a "coming soon" statue (Beta).
+-- Heroes (02 §1, §7). Beta: all 3 launch heroes are playable (Brann, Mox, Vela).
 -- Skill data lives in Config/Skills, Spark cards in Config/Sparks, summons in Config/Summons.
 -- Pure data, zero requires: the tests load this file in a plain Luau VM.
 
@@ -7,7 +7,7 @@ local Heroes = {
 	Order = { "brann", "vela", "mox" }, -- statue order, left to right
 
 	Starting = "brann", -- default for new profiles
-	Playable = { "brann", "mox" }, -- hero picker order (prologue statues + hub Hero station)
+	Playable = { "brann", "mox", "vela" }, -- hero picker order (prologue statues + hub Hero station)
 	-- A second/third hero starts at this level in the hub with all 4 buttons (02 §1.2); its save is
 	-- created on the first SwitchHero. The prologue is never replayed.
 	SecondHeroStartLevel = 6,
@@ -44,14 +44,39 @@ local Heroes = {
 		},
 	},
 
+	-- Vela, the Starshot (02 §7.2): ranged, low Health, high damage, the projectile hero.
 	vela = {
 		id = "vela",
 		name = "Vela",
 		title = "The Starshot",
-		playable = false,
+		playable = true,
 		fantasy = "I never miss, and I'm never where you hit.",
-		difficulty = 2,
-		accentHex = "#FFF0B3",
+		difficulty = 2, -- ★★ Medium: no "Good first pick" ribbon
+		startHealth = 160, -- 02 §4.3
+		baseDamage = 14, -- the highest: she lives by hitting from far away
+		weaponType = "crossbow",
+		accentHex = "#FFF0B3", -- pale star glints (06 §7.1)
+		skills = {
+			attack = "QuickShot",
+			skill1 = "ArrowRain",
+			skill2 = "HopBack",
+			super = "Constellation",
+		},
+		special = {
+			id = "StarCount",
+			name = "Star Count",
+			description = "Every fifth Attack shot is a big Star Bolt that goes through.",
+			every = 5, -- 5-pip counter under her ring; the Faster Count Spark sets 4
+			coefMult = 3, -- Star Bolt = 3 × Quick Shot damage
+			pierce = true,
+			width = 1.6, -- Star Bolt half width (a fat bolt is easy to read)
+			projectileSpeed = 100,
+			projectileKind = "StarBolt", -- Protocol.ProjectileKind key
+		},
+		-- Same ▲ +40 first-drop lesson (Loot.Scripted.firstWeapon.baseByHero.vela).
+		starterGear = {
+			Weapon = { b = 24, r = 1, il = 1, s = { { 1, 20 } } },
+		},
 	},
 
 	mox = {

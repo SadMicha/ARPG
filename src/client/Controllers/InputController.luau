@@ -16,6 +16,14 @@
 -- - Input modes: "run" (zones: combat bindings) and "hub" (Lumen Square: no combat; E / ButtonX
 --   are left to the station ProximityPrompts, M opens the Map, H the Hero screen). The mode
 --   follows StateEvent Room; "hub" = combat off.
+--
+-- [v3]
+-- - Vela: Quick Shot auto-aims the first target like Bolt Wrench; Arrow Rain aims like circle
+--   skills; Hop Back aims its fan and the hero hops the OTHER way (hopStuds, a small arc);
+--   Constellation has no aim (shape "mark": the server marks the nearest enemies). Double Hop
+--   is a `charges` skill, so getUses("skill2") already covers it.
+-- - Auto-Attack (settings.autoAttack, off by default): holds Attack while an enemy is inside the
+--   Attack's castRange, the hero is in a fight (not the hub) and input is enabled (menus disable it).
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
@@ -56,6 +64,10 @@ local TARGET_REFRESH = 0.1 -- seconds between auto-aim chevron updates
 local LOCAL_COOLDOWN_SLACK = 0.05 -- fire this early; the server allows Combat.CooldownGrace
 local ACTION_PRIORITY = Enum.ContextActionPriority.High.Value
 local PROMPT_REACH_SLACK = 1 -- studs beyond MaxActivationDistance still counted as "at" a prompt
+-- [v3]
+local HOP_HEIGHT = 2.5 -- studs at the top of Vela's backflip
+local HOP_SECONDS = 0.3 -- the hop's local motion (the server grants skill.travel as a burst)
+local AUTO_ATTACK_REFRESH = 0.15 -- seconds between Auto-Attack target checks
 
 -- Actions bound only in runs/prologue; the hub leaves these keys to ProximityPrompts.
 local COMBAT_ACTIONS = { "ShardfallAttack", "ShardfallSkill1", "ShardfallSkill2", "ShardfallSuper", "ShardfallDodge" }
@@ -488,7 +500,8 @@ local function cast(slotKey: string, explicitX: number?, explicitZ: number?, qui
 	local p = root.Position
 	local ox, oz = p.X, p.Z
 	local tx, tz, target = ox, oz, 0
-	if skill.shape ~= "buff" then
+	-- Buffs (Mega Gizmo) and marks (Constellation) need no aim: they send the hero's own spot.
+	if skill.shape ~= "buff" and skill.shape ~= "mark" then
 		tx, tz, target = aimFor(skill, ox, oz, explicitX, explicitZ)
 	end
 	local dirX, dirZ = Shapes2D.normalize(tx - ox, tz - oz)
@@ -518,7 +531,12 @@ local function cast(slotKey: string, explicitX: number?, explicitZ: number?, qui
 	end
 
 	faceToward(root, dirX, dirZ)
-	if skill.travel and skill.travel > 0 then
+	if skill.hopStuds and skill.hopStuds > 0 then
+		-- Hop Back: shoot toward the aim while flipping away from it.
+		local hop = skill.hopStuds
+		startMotion(ox - dirX * hop, oz - dirZ * hop, HOP_SECONDS, HOP_HEIGHT)
+		moveLockUntil = math.max(moveLockUntil, now + HOP_SECONDS)
+	elseif skill.travel and skill.travel > 0 then
 		startMotion(tx, tz, skill.delay or 0.4, LEAP_HEIGHT)
 		moveLockUntil = math.max(moveLockUntil, now + (skill.delay or 0) + (skill.rootTime or 0))
 	elseif (skill.rootTime or 0) > 0 then
@@ -616,6 +634,37 @@ local function releaseAll()
 	stickyId = 0
 end
 
+-- [v3] Auto-Attack (05 §7 accessibility): is there an enemy the Attack could reach right now?
+local autoAttackAccumulator = 0
+
+local function autoAttackWanted(): boolean
+	local profile = ClientState.get()
+	local s = profile and profile.settings
+	if s == nil or s.autoAttack ~= true then
+		return false
+	end
+	if mode ~= "run" or not canAct() or not ClientState.isUnlocked("attack") then
+		return false
+	end
+	local root = heroRoot()
+	local Renderer = controller("EntityRenderer")
+	if root == nil or Renderer == nil or Renderer.getTargets == nil then
+		return false
+	end
+	local skill = skillFor("attack")
+	local reach = if skill then skill.castRange or skill.range or Combat.AutoAim.fallbackRadius else 0
+	local p = root.Position
+	local n = Renderer.getTargets(candidates)
+	for i = 1, n do
+		local c = candidates[i]
+		local d = reach + c.r
+		if (c.x - p.X) ^ 2 + (c.z - p.Z) ^ 2 <= d * d then
+			return true
+		end
+	end
+	return false
+end
+
 ---------------------------------------------------------------------------------------------
 -- Per-frame upkeep
 
@@ -649,6 +698,15 @@ local function onHeartbeat(dt: number)
 		end
 	end
 
+	autoAttackAccumulator += dt
+	if autoAttackAccumulator >= AUTO_ATTACK_REFRESH then
+		autoAttackAccumulator = 0
+		local want = autoAttackWanted()
+		if want ~= (attackHeldBy.auto == true) then
+			setAttackHeld("auto", want)
+		end
+	end
+
 	if anyAttackHeld() then
 		if canAct() then
 			if now >= (readyAt.attack or 0) - LOCAL_COOLDOWN_SLACK then
@@ -671,8 +729,9 @@ local function onHeartbeat(dt: number)
 			local id = 0
 			if root and canAct() and inputKind ~= "KeyboardMouse" then
 				local skill = skillFor("attack")
+				-- Ranged Attacks (Quick Shot, Bolt Wrench) reach castRange; melee ones their range.
 				local reach = if skill
-					then skill.range or Combat.AutoAim.fallbackRadius
+					then skill.castRange or skill.range or Combat.AutoAim.fallbackRadius
 					else Combat.AutoAim.fallbackRadius
 				id = autoAimTarget(root.Position.X, root.Position.Z, reach)
 			end

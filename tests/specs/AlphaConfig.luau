@@ -115,7 +115,19 @@ return function(t)
 		end)
 
 		it("defines the first 6 Legendaries correctly", function()
-			expect(#Legendaries.List).toBe(6)
+			-- Append-only: the Alpha six keep their lp indices (Beta appends 6 more, BetaConfig checks them).
+			expect(#Legendaries.List >= 6).toBe(true)
+			local alphaIds = {
+				"ThundernapHammer",
+				"QuakestepBoots",
+				"TinkersApron",
+				"PocketWorkshop",
+				"TwinsparkGloves",
+				"PrismcatchCharm",
+			}
+			for lp, id in alphaIds do
+				expect(Legendaries.List[lp].id).toBe(id)
+			end
 			local ids = {}
 			local kinds = {}
 			for _, k in Legendary.Kind do
@@ -293,7 +305,7 @@ return function(t)
 			end
 			expect(n).toBe(6)
 			expect(#Hub.FirstArrivalDim).toBe(3)
-			expect(Hub.Stations.shop.placeholder).toBe(true)
+			expect(Hub.Stations.shop.placeholder).toBe(false) -- [v3] the Shop is live in the Beta
 			for _, text in Lumi.Hub do
 				expect(words(text)).toBeLessThanOrEqual(Lumi.MaxWords)
 			end

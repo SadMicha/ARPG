@@ -150,6 +150,73 @@ local SPECS: { { any } } = {
 			return require("./specs/ConfigIntegrity")
 		end,
 	},
+	-- [v3] Beta
+	{
+		"ClimbScaling",
+		function()
+			return require("./specs/ClimbScaling")
+		end,
+	},
+	{
+		"Twists",
+		function()
+			return require("./specs/Twists")
+		end,
+	},
+	{
+		"ProjectilePath",
+		function()
+			return require("./specs/ProjectilePath")
+		end,
+	},
+	{
+		"Leaderboard",
+		function()
+			return require("./specs/Leaderboard")
+		end,
+	},
+	{
+		"WelcomeGifts",
+		function()
+			return require("./specs/WelcomeGifts")
+		end,
+	},
+	{
+		"ShopGrant",
+		function()
+			return require("./specs/ShopGrant")
+		end,
+	},
+	{
+		"LiveConfigMerge",
+		function()
+			return require("./specs/LiveConfigMerge")
+		end,
+	},
+	{
+		"EquipBest",
+		function()
+			return require("./specs/EquipBest")
+		end,
+	},
+	{
+		"Lantern",
+		function()
+			return require("./specs/Lantern")
+		end,
+	},
+	{
+		"LootSweep",
+		function()
+			return require("./specs/LootSweep")
+		end,
+	},
+	{
+		"BetaConfig",
+		function()
+			return require("./specs/BetaConfig")
+		end,
+	},
 }
 
 local passed, failed = 0, 0

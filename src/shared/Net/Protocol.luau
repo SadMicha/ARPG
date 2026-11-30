@@ -89,6 +89,7 @@ Protocol.TutorialAck = table.freeze({
 	PromptSeen = "promptSeen",
 	SparkCardSeen = "sparkCardSeen", -- the one guided Spark moment was shown (tutorial.sparkTaught)
 	FirstOpenPrefix = "firstOpen:",
+	EquipBestSeen = "equipBestSeen", -- [v3] the Equip Best button's one glow was shown
 })
 
 -- Systems with a Simple Mode first open (05 §3.1 step 3). Keys of tutorial.firstOpens.
@@ -99,6 +100,11 @@ Protocol.FirstOpen = table.freeze({
 	Board = "board",
 	Forge = "forge",
 	Daily = "daily",
+	-- [v3]
+	Shop = "shop",
+	Climb = "climb",
+	Gifts = "gifts",
+	Leaderboard = "leaderboard",
 })
 
 -- Settings keys accepted by SetSetting (Types.Settings).
@@ -112,6 +118,15 @@ Protocol.SettingKeys = table.freeze({
 	sfx = "number",
 	ui = "number",
 	uiScale = "number", -- multiplier on the automatic UI scale, Config/UI.UserScaleRange (05 §7)
+	-- [v3] complete Settings (05 §5.5, §7); allowed values in Config/UI.Settings.Choices / Ranges
+	colorBlind = "string", -- "off" | "protanopia" | "deuteranopia" | "tritanopia"
+	reduceFlashes = "boolean",
+	buttonSize = "string", -- "S" | "M" | "L"
+	buttonOpacity = "number", -- 0.3..1
+	leftHanded = "boolean",
+	autoAttack = "boolean",
+	allyVfx = "number", -- 0..1
+	lootSweep = "boolean",
 })
 
 -- Request:InvokeServer(kind, arg) -> { ok: boolean, err: string?, data: any? }. Max 2/s.
@@ -130,13 +145,37 @@ Protocol.RequestKind = table.freeze({
 	GetMapData = 9, -- arg: nil. data: MapData (hub: islands + zones; run: the room map)
 	GetPartyBoard = 10, -- arg: nil. data: { Types.PartySummary } (<= Config/Social.Party.BoardRows)
 	SetPartyOpen = 11, -- arg: nil. Leader toggles the party's Board listing
+	-- [v3] Beta. Every Beta request first checks its LiveConfig kill switch (err "featureOff").
+	EquipBest = 12, -- arg: nil. data: { itemIds: { number } } equipped (InventoryService; needs
+	--                tutorial.equipTaught; never swaps out a worn Legendary; same checks as Equip)
+	ClaimWelcomeGift = 13, -- arg: nil. data: { index, gift } (DailyService; hub only, L11, one per UTC day)
+	BuyCosmetic = 14, -- arg: Config/Shop.Items id (cosmetics, "stashTab", "supporter"). Gold items are
+	--                   granted now; Robux items: the SERVER prompts (MarketplaceService) and grants in
+	--                   ProcessReceipt / PromptGamePassPurchaseFinished. data: { prompted: boolean }
+	--                   (ShopService; hub only, L15; err "owned" | "maxReached" | "notEnoughGold" |
+	--                   "notForSale" when the id is 0)
+	EquipCosmetic = 15, -- arg: Config/Shop.Cosmetics id. Equips into its category; the id already
+	--                     equipped there unequips it (toggle). Must be owned. (ShopService)
+	Inspect = 16, -- arg: userId of a player in the same hub. data: Types.InspectView (HubService)
+	LeaderboardFetch = 17, -- arg: LeaderboardTab ("top" | "friends"). data: { rows: { LeaderboardRow },
+	--                        me: LeaderboardRow? } (LeaderboardService, cached)
+	StartClimb = 18, -- arg: Floor 1..Config/Climb.MaxFloor (<= climb.bestFloor + 1). Solo: travel now;
+	--                  party leader: Ready countdown, like StartZone (PartyService)
+	ShowoffStage = 19, -- arg: nil. data: { cards: { ShowoffCard } } everyone on the stage now
+	--                    (HubService; joiners draw the cards; changes arrive as ShowoffCard events)
 })
+-- [v3] LeaderboardFetch tabs.
+Protocol.LeaderboardTab = table.freeze({ Top = "top", Friends = "friends" })
 -- MapData (GetMapData):
 --   hub: { islands = { { id, name, unlocked, zones = { { id, name, unlocked, cleared,
 --          recommendedPower, status = "ok" | "hard" | "locked", boss: string, bossName: string?,
---          baseLevel: number } } } } }
+--          baseLevel: number, label: string? } } } } }  (label = short map tag, e.g. "Boss")
 --   run: { zoneId, rooms = { RoomOutline & { cleared: boolean, current: boolean } } }
 --        (RoomOutline: see StateEvent ZoneStart)
+--   [v3] hub islands also list "Coralcrest" (= Config/Coralcrest.Biome.id; island ids are the
+--        Config biome ids, compare against those), and the hub shape gains
+--        climb = { unlocked, bestFloor, maxFloor, nextFloor, recommendedPower, status } (the crack
+--        pin; nextFloor = the hardest Floor the player may start now).
 
 -- Request arg kinds (same kinds as IntentArg; checked by Logic/ArgCheck).
 Protocol.RequestArg = table.freeze({
@@ -151,6 +190,15 @@ Protocol.RequestArg = table.freeze({
 	[9] = "none",
 	[10] = "none",
 	[11] = "none",
+	-- [v3]
+	[12] = "none",
+	[13] = "none",
+	[14] = "string",
+	[15] = "string",
+	[16] = "userId",
+	[17] = "string",
+	[18] = "index",
+	[19] = "none",
 })
 
 -- StateEvents: reliable, batched once per frame per player. Payload fields listed per kind.
@@ -208,7 +256,10 @@ Protocol.StateEvent = table.freeze({
 	-- Enemies (positions come from Snapshots)
 	EntityDied = 40, -- { id, typeId, x, z, elite: boolean } death burst
 	Telegraph = 41, -- { tid, entityId, shape: TelegraphShape, x, z, dirX, dirZ, radius, halfAngle,
-	--                  length, width, duration, followUserId: number?, followFor: number? } red grow-fill
+	--                  length, width, duration, followUserId: number?, followFor: number?,
+	--                  inverted: boolean?, tide: boolean? } red grow-fill
+	--   [v3] inverted = the danger is everywhere EXCEPT this circle (a Coralcrest sandbar); tide =
+	--   this is the Queen's tide flood warning (VFX/audio pick the water look and sound).
 	--   Units: x/z/radius/length in studs; radius (circle, cone) and length (line) are the attack
 	--   reach measured from the attacker's centre; halfAngle in radians (cone); width = the line's
 	--   half-width in studs (0 for circles and cones); duration and followFor in sim seconds
@@ -237,7 +288,10 @@ Protocol.StateEvent = table.freeze({
 	TutorialBeatDone = 61, -- { beat }
 	Funnel = 62, -- { step } debugging echo of an analytics funnel step (Studio only)
 	-- Alpha: zone runs (70-79)
-	ZoneStart = 70, -- { zoneId, name, level, rooms: { RoomOutline }, lumiLine: string? }
+	ZoneStart = 70, -- { zoneId, name, level, rooms: { RoomOutline }, lumiLine: string?,
+	--                 biome: string?, floor: number?, twistId: string? }
+	--   [v3] biome = Config biome id of this run (Climb floors pick one); floor/twistId = set only on
+	--   a Prism Climb run (Config/Climb.Twists id, nil below TwistFromFloor).
 	--   RoomOutline = { index, kind, id: string (live room id), cx, cz, sizeX, sizeZ (studs),
 	--                   bonusKind: BonusKind? }
 	ZoneEnd = 71, -- { zoneId, cleared: boolean, firstClear: boolean, nextZoneId: string? } loot
@@ -247,9 +301,11 @@ Protocol.StateEvent = table.freeze({
 	BonusRoom = 73, -- { roomId, kind, state: "start" | "progress" | "done" | "failed", progress,
 	--                 goal, secondsLeft } Treasure / Crystal Smash / Lantern Guard
 	LumiLine = 74, -- { key: string, text: string } one-line bark with portrait (<= 12 words)
-	Countdown = 75, -- { seconds, reason: "party" | "travel" } 0 = cancelled
+	Countdown = 75, -- { seconds, reason: "party" | "travel", floor: number? } 0 = cancelled
+	--                 [v3] floor = the Prism Climb Floor the party is about to start (nil = a zone)
 	TravelFailed = 76, -- { text } teleport failed after the retries: "Try again" (06 §14)
-	PortalsOpen = 77, -- { hubX, hubZ, nextX, nextZ, nextZoneId: string? } end-of-zone portals
+	PortalsOpen = 77, -- { hubX, hubZ, nextX, nextZ, nextZoneId: string?, nextFloor: number? } end-of-zone
+	--                   portals; [v3] nextFloor = the Prism Climb Next Floor portal's floor (nil = none)
 	-- Alpha: party and Quick Chat (80-89)
 	PartyState = 80, -- { party: PartyView? , reason: string? } nil party = not in one
 	--                  (reason "kicked" | "left" | "disbanded")
@@ -260,6 +316,35 @@ Protocol.StateEvent = table.freeze({
 	DailyGoals = 90, -- { day, goals: { DailyGoalSave }, bonusReady: number } full list on change
 	DailyProgress = 91, -- { index, progress, target } a goal moved (toast when it completes)
 	DailyClaimed = 92, -- { index, gold, itemId: number? } index 0 = bonus chest
+	-- [v3] Beta (100-119)
+	Lantern = 100, -- { bossKey, on: boolean, healthMult, damageMult } Lumi's Lantern for this attempt
+	--                (ZoneService on the arena start; on = false when it ends). HUD lantern icon.
+	LootSweep = 101, -- { roomId, itemIds: { number }, leftIds: { number } } items flying to the Bag
+	--                  (BagAdded / Gold follow as usual); leftIds stay on the ground with "Bag full"
+	--                  (LootService.sweepRoom)
+	Twist = 102, -- { twistId: string?, name: string?, icon: string?, floor } shown before a climb starts
+	--              (nil twistId = no Twist below Climb.TwistFromFloor) (ZoneService)
+	FloorClear = 103, -- { floor, seconds, bestFloor, newBest: boolean, ranked: boolean, nextFloor: number? }
+	--                   ranked = the clear counted for the leaderboard (min time, no AFK) (ZoneService)
+	EndingScene = 104, -- { beat: EndingBeat, at: number, seconds: number } the wordless launch ending,
+	--                    one event per beat to the run's players (ZoneService)
+	WelcomeGift = 105, -- { claimed, canClaim: boolean, today: number?, tomorrow: number?, done: boolean,
+	--                    gotIndex: number? } gift indices into Config/WelcomeGifts.Gifts; gotIndex = just
+	--                    claimed (DailyService, on load / L11 / claim / UTC rollover)
+	ShopGranted = 106, -- { itemId: string, cosmetics: { string }?, stashTabs: number? } a purchase landed
+	--                    (ShopService; Toast follows)
+	LiveConfig = 107, -- { kill: { [string]: boolean }, goldRush, doubleGoals } Config/LiveConfig.ClientKeys
+	--                   (LiveConfigService: on join and on every change)
+	CosmeticsChanged = 108, -- { owned: { [string]: boolean }, equipped: { [string]: string },
+	--                         supporter: boolean } (ShopService; supporter mirrors purchases.supporter,
+	--                         so a pass purchase or refund updates the client)
+	ShowoffCard = 109, -- { userId, card: ShowoffCard? } nil card = stepped off (HubService, hub broadcast)
+	StashTabs = 110, -- { tabs: number } total Stash tabs changed (InventoryService.addStashTab)
+	ClimbState = 111, -- { unlocked, bestFloor, bestTime } after the unlock and every clear (ZoneService)
+	Founder = 112, -- { founder: boolean } granted on a Beta login (DataService)
+	CombatMarks = 113, -- { starCount: number } Vela's Star Count pips (Attack shots since the last
+	--                    Star Bolt), server truth for the HUD; sent to the owner only, on every change
+	--                    (CombatService)
 })
 
 -- CombatEvents (unreliable, Logic/CombatEventCodec). id = entity id, 0 = the recipient's hero.
@@ -346,6 +431,10 @@ Protocol.Funnel = table.freeze({
 	FirstSpark = 10,
 	FirstForge = 11,
 	FirstLegendary = 12,
+	-- [v3] Beta (once per account)
+	CoralcrestReached = 13,
+	StoryComplete = 14,
+	FirstClimb = 15,
 })
 Protocol.FunnelName = table.freeze({
 	"Hero Picked",
@@ -360,6 +449,9 @@ Protocol.FunnelName = table.freeze({
 	"First Spark",
 	"First Forge",
 	"First Legendary",
+	"Coralcrest Reached",
+	"Story Complete",
+	"First Climb",
 })
 
 -- Projectiles remote (06 §17): never streamed. One reliable spawn + one end per projectile, batched
@@ -372,6 +464,24 @@ Protocol.ProjectileKind = table.freeze({
 	TurretShot = 2, -- Turret Pop
 	EnemyBolt = 3, -- Shooter archetype (slow orange-cored red bolt)
 	ThornVolley = 4, -- Old Thornhorn phase 3
+	-- [v3] Vela (player cyan/white with pale star glints) and Coralcrest enemies (red, Ember core)
+	StarBolt = 5, -- Quick Shot (and Split Shot fans)
+	BigStarBolt = 6, -- Star Count Special: every Nth Attack, goes through
+	HopBolt = 7, -- Hop Back fan
+	Bubble = 8, -- Queen Clatterclaw Bubble Barrage
+	Spike = 9, -- Grand Puffer Spike Ring
+})
+-- Logic/ProjectilePath resolves every player projectile at cast time: straight (one segment),
+-- pierce (one segment, every enemy on it hit in order) or bounce (one segment per hop); `path` holds
+-- the hops and the server applies each hit at its arrival time (distance along the path / speed).
+
+-- [v3] The wordless launch ending (04 §5; Config/Coralcrest.Ending beats).
+Protocol.EndingBeat = table.freeze({
+	PrismGlow = 1,
+	SkyCrack = 2,
+	CrackOpens = 3,
+	MapCrack = 4,
+	Done = 5,
 })
 
 -- Bonus room kinds (04 §3.5).
@@ -402,6 +512,10 @@ Protocol.Tag = table.freeze({
 	Portal = "Portal", -- run end portals; attribute PortalId ("hub" | "next")
 	CrystalRock = "CrystalRock", -- Old Thornhorn arena rocks; attribute RockIndex
 	BonusObject = "BonusObject", -- chest / smash crystal / lantern circle; attribute BonusKind
+	-- [v3]
+	TidePool = "TidePool", -- Coralcrest walkable pool (attribute PoolRadius; RoomId); Slows heroes
+	Sandbar = "Sandbar", -- Queen Clatterclaw arena safe spot (attribute PoolRadius = sandbar radius)
+	ShowoffStage = "ShowoffStage", -- the hub stage platform (HubBuilder)
 })
 
 Protocol.Attr = table.freeze({
@@ -415,6 +529,7 @@ Protocol.Attr = table.freeze({
 	RockIndex = "RockIndex",
 	BonusKind = "BonusKind",
 	RunSlot = "RunSlot", -- Dev place: which run slot a run model belongs to
+	PoolRadius = "PoolRadius", -- [v3] TidePool / Sandbar radius in studs
 })
 
 -- Attributes the server sets on Player objects (replicated to every client).
@@ -427,6 +542,22 @@ Protocol.PlayerAttr = table.freeze({
 	LightingPreset = "LightingPreset", -- string: Config/Lighting preset the client tweens to
 	Health = "Health", -- integer, rounded up: allies' party portraits (CombatService.sendHealth)
 	MaxHealth = "MaxHealth",
+	-- [v3] what other players see (ShopService / DataService set them; "" = none)
+	Founder = "Founder", -- boolean
+	Supporter = "Supporter", -- boolean (gold spotlight, Lumen Sprite)
+	Nameplate = "Nameplate", -- equipped nameplate cosmetic id
+	Title = "Title", -- equipped title cosmetic id
+	Skin = "Skin", -- equipped skin for the ACTIVE hero (cosmetics.equipped["skin:<hero>"])
+	Glow = "Glow",
+	Back = "Back",
+	Follower = "Follower",
+	Emote = "Emote",
+	Lantern = "Lantern", -- boolean: Lumi's Lantern active (party portraits show the icon)
+	OnStage = "OnStage", -- boolean: standing on the Show-off Stage (HubService; HeroRigService
+	--                      widens the nameplate's MaxDistance from Config/Social.Showoff)
+	ShopRobux = "ShopRobux", -- boolean: PolicyService allows Robux items for this player (ShopService);
+	--                          the Shop hides Robux prices unless it is true (fail closed)
+	ActiveHero = "ActiveHero", -- hero id (Inspect taps, party portraits)
 })
 
 Protocol.InteractId = table.freeze({

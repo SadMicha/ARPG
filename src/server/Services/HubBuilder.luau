@@ -5,8 +5,13 @@
 -- next to the Map. Parts/WedgeParts only, colors from Config/Palette.
 --
 -- Stations are built NEUTRAL: lit / dim / padlock / glow is per player and drawn on the client
--- (HubController). The one exception is the Shop, which is a dim placeholder for everyone in Alpha
--- (Hub.Stations.shop.placeholder). Builds in Init, only where PlaceKind.hosts("hub").
+-- (HubController). A station with Hub.Stations[id].placeholder is built dim for everyone (none in
+-- the Beta: the Shop is live). Builds in Init, only where PlaceKind.hosts("hub").
+--
+-- [v3] Shared hub moments (one world, so everyone sees them; HubService decides when):
+--   setStageSpotlight(on, gold)  the Show-off Stage spotlight (gold for a Supporter on stage)
+--   setCrackOpen(open)           the Prism crack: the way into Prism Climb after the story ending
+-- plus a "Beta" sign by the spawn while Config/Beta.IsBeta.
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,6 +22,8 @@ local Types = require(Shared.Types)
 local Protocol = require(Shared.Net.Protocol)
 local Hub = require(Shared.Config.Hub)
 local Palette = require(Shared.Config.Palette)
+local Beta = require(Shared.Config.Beta)
+local UIConfig = require(Shared.Config.UI)
 local AntiCheatConfig = require(Shared.Config.AntiCheat)
 local CameraConfig = require(Shared.Config.Camera)
 local Color = require(Shared.Util.Color)
@@ -50,6 +57,15 @@ local DIM_TOWARD_DISABLED = 0.55 -- how grey a placeholder station looks
 local PRISM_BASE_BRIGHTNESS = 0.6
 local PRISM_GLOW_BRIGHTNESS = 2.4
 local ADVENTURE_SPOT_OFFSET = 6 -- studs from the Map anchor toward the spawn
+-- [v3] Show-off Stage spotlight rig and the Prism crack (art direction, not tuning).
+local SPOT_HEIGHT = 20 -- lamp height above the stage top
+local SPOT_ANGLE = 45
+local SPOT_BRIGHTNESS = 6
+local SPOT_RING_TRANSPARENCY = 0.35 -- the lit ring on the stage while someone shows off
+local CRACK_OFFSET = { 0, 9, 0 } -- the crack hangs just above the Prism (x, y, z from the Prism)
+local CRACK_LIGHT_RANGE = 24
+local CRACK_LIGHT_BRIGHTNESS = 2.2
+local BETA_SIGN_POS = { 412, -30 } -- next to the spawn, readable on arrival
 
 local HubBuilder = {}
 
@@ -62,9 +78,15 @@ local cameraAnchor: BasePart? = nil
 local adventureSpot: BasePart? = nil
 local prism: { model: Model, core: BasePart, light: PointLight }? = nil
 local glowFraction = 0
+local stageTop: BasePart? = nil
+local stageSpot: { lamp: BasePart, light: SpotLight, ring: Part }? = nil
+local crack: { parts: { BasePart }, light: PointLight }? = nil
+local crackOpen = false
 
 local Lumen = Palette.LumenSquare
 local CX, CZ = Hub.center[1], Hub.center[2]
+
+local buildCrack: (parent: Instance, px: number, py: number, pz: number) -> ()
 
 local function hex(h: string): Color3
 	return Color.fromHex(h)
@@ -397,6 +419,49 @@ local function buildTown(m: Model)
 end
 
 ---------------------------------------------------------------------------------------------
+-- [v3] The Prism crack (04 §8.1): a jagged violet tear above the Prism, hidden until the story
+-- ending. Thin neon slivers in a zigzag; a light so it glows over the plaza at golden hour.
+
+buildCrack = function(parent: Instance, px: number, py: number, pz: number)
+	local cm = newModel(parent, "PrismCrack", Enum.ModelStreamingMode.Persistent)
+	local cx, cy, cz = px + CRACK_OFFSET[1], py + CRACK_OFFSET[2], pz + CRACK_OFFSET[3]
+	local zig = { { 0, 0 }, { 1.4, 2.2 }, { -0.8, 4.4 }, { 1, 6.6 }, { -0.4, 8.8 } }
+	local parts: { BasePart } = {}
+	local tint = hex(Palette.PrismClimb.Accent)
+	for i = 1, #zig - 1 do
+		local a = Vector3.new(cx + zig[i][1], cy + zig[i][2], cz)
+		local b = Vector3.new(cx + zig[i + 1][1], cy + zig[i + 1][2], cz)
+		local len = (b - a).Magnitude
+		local sliver = block(
+			cm,
+			"Sliver" .. i,
+			Vector3.new(0.5, 0.5, len),
+			CFrame.lookAt((a + b) / 2, b) * CFrame.Angles(0, 0, math.rad(45)),
+			tint
+		)
+		sliver.Material = Enum.Material.Neon
+		sliver.CastShadow = false
+		sliver.Transparency = 1
+		table.insert(parts, sliver)
+	end
+	-- The dark inside of the tear, a little behind the bright edges.
+	local core = block(
+		cm,
+		"Inside",
+		Vector3.new(1.2, 9, 0.2),
+		CFrame.new(cx + 0.2, cy + 4.4, cz + 0.3),
+		hex(Palette.PrismClimb.Shadow)
+	)
+	core.CastShadow = false
+	core.Transparency = 1
+	table.insert(parts, core)
+	local light = pointLight(parts[1], Palette.PrismClimb.Accent, CRACK_LIGHT_RANGE, CRACK_LIGHT_BRIGHTNESS)
+	light.Enabled = false
+	cm:SetAttribute("Open", false)
+	crack = { parts = parts, light = light }
+end
+
+---------------------------------------------------------------------------------------------
 -- Centre: the Show-off Stage and the broken Prism floating over it (07 §3.3).
 
 local function buildCentre(m: Model)
@@ -412,7 +477,44 @@ local function buildCentre(m: Model)
 	local trim = cylinder(landmarks, "StageTrim", stageR * 2 - 2, 0.08, CFrame.new(sx, stageH, sz), hex(Lumen.Accent))
 	trim.CastShadow = false
 	top:SetAttribute(Protocol.Attr.InteractId, Protocol.InteractId.Stage)
-	CollectionService:AddTag(top, Protocol.Tag.Interactable) -- Show-off behaviour is Beta; the spot exists now
+	CollectionService:AddTag(top, Protocol.Tag.Interactable)
+	-- [v3] The client finds the stage by tag (floating cards, the hub-wide spotlight look).
+	CollectionService:AddTag(top, Protocol.Tag.ShowoffStage)
+	top:SetAttribute("Radius", stageR)
+	stageTop = top
+
+	-- Spotlight rig: an invisible lamp high above the stage, off until someone stands on it.
+	local lamp = invisible(
+		block(
+			landmarks,
+			"StageLamp",
+			Vector3.new(1, 1, 1),
+			CFrame.new(sx, stageH + SPOT_HEIGHT, sz) * CFrame.Angles(-math.pi / 2, 0, 0),
+			hex(Palette.PrismCrystal)
+		)
+	)
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Front -- the lamp is pitched so its front looks straight down
+	spot.Angle = SPOT_ANGLE
+	spot.Range = SPOT_HEIGHT + 8
+	spot.Brightness = SPOT_BRIGHTNESS
+	spot.Color = hex(Palette.PrismCrystal)
+	spot.Shadows = true
+	spot.Enabled = false
+	spot.Parent = lamp
+	-- A soft lit disc on the stage so the spotlight also reads on low graphics (no shadows/lights).
+	local ring = cylinder(
+		landmarks,
+		"StageSpotRing",
+		stageR * 2 - 3,
+		0.06,
+		CFrame.new(sx, stageH + 0.1, sz),
+		hex(Palette.PrismCrystal)
+	)
+	ring.Material = Enum.Material.Neon
+	ring.CastShadow = false
+	ring.Transparency = 1
+	stageSpot = { lamp = lamp, light = spot, ring = ring }
 
 	local px, pz = Hub.Prism.pos[1], Hub.Prism.pos[2]
 	local py = Hub.Prism.height
@@ -455,6 +557,7 @@ local function buildCentre(m: Model)
 	end
 	pm.PrimaryPart = core
 	prism = { model = pm, core = core, light = light }
+	buildCrack(landmarks, px, py, pz)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -649,26 +752,44 @@ local function forgeProps(m: Model, f: CFrame, paint: Paint)
 	)
 end
 
+-- [v3] The Shop is open: a clothes rail of bright looks, a mannequin wearing one, and a mirror.
+-- Cloth colors are the cosmetics' own (skins and glows), so the stall says "looks", not "power".
+local SHOP_CLOTH = { "#E8B84A", "#B69CFF", "#F2A28A", "#3DF2FF", "#C86BD9" }
+
 local function shopProps(m: Model, f: CFrame, paint: Paint)
-	-- Alpha: a covered stall ("Coming soon!" comes from the client marker).
 	local s = f * CFrame.new(0, 0, STATION_BACK + 2.5)
-	for i, off in { -2.4, 0, 2.4 } do
-		block(
-			m,
-			"Crate" .. i,
-			Vector3.new(2, 2, 2),
-			s * CFrame.new(off, 1, 0.5) * CFrame.Angles(0, math.rad(8 * i), 0),
-			paint(hex(HEX_WOOD))
-		)
+	-- Clothes rail on two posts, five hanging capes.
+	for _, side in { -1, 1 } do
+		block(m, "RailPost", Vector3.new(0.4, 5, 0.4), s * CFrame.new(side * 3.6, 2.5, 1), paint(hex(HEX_BRASS)))
 	end
-	local cloth = block(
-		m,
-		"Cover",
-		Vector3.new(8, 0.4, 3.6),
-		s * CFrame.new(0, 2.25, 0.5) * CFrame.Angles(math.rad(4), 0, 0),
-		hex(Palette.Disabled)
-	)
-	cloth.CastShadow = false
+	block(m, "Rail", Vector3.new(7.6, 0.3, 0.3), s * CFrame.new(0, 5, 1), paint(hex(HEX_BRASS)))
+	for i, colorHex in SHOP_CLOTH do
+		local x = -3 + (i - 1) * 1.5
+		local cape = wedge(
+			m,
+			"Cape" .. i,
+			Vector3.new(1.2, 3, 0.6),
+			s * CFrame.new(x, 3.4, 1) * CFrame.Angles(0, math.rad(90), 0),
+			paint(hex(colorHex))
+		)
+		cape.CastShadow = false
+	end
+	-- Mannequin beside the counter: a round body in the Shop color with a gold "glow" halo.
+	local mq = f * CFrame.new(4.2, 0, STATION_BACK - 1.6)
+	cylinder(m, "MannequinBase", 1.6, 0.3, mq, paint(hex(HEX_WOOD_DARK)))
+	block(m, "MannequinPole", Vector3.new(0.3, 2.4, 0.3), mq * CFrame.new(0, 1.5, 0), paint(hex(HEX_WOOD_DARK)))
+	ball(m, "MannequinBody", 2.2, mq * CFrame.new(0, 3.5, 0), paint(hex("#B69CFF")))
+	ball(m, "MannequinHead", 1.4, mq * CFrame.new(0, 5.1, 0), paint(hex(Palette.Parchment)))
+	local halo =
+		cylinder(m, "MannequinHalo", 2.6, 0.12, mq * CFrame.new(0, 2.3, 0), paint(hex(Palette.Nameplate.supporter)))
+	halo.Material = Enum.Material.Neon
+	halo.CastShadow = false
+	-- Tall mirror on the other side, like the Hero station's but framed in brass.
+	local mirror = f * CFrame.new(-4.2, 0, STATION_BACK - 1.2) * CFrame.Angles(0, math.rad(-20), 0)
+	block(m, "MirrorFrame", Vector3.new(2.6, 5.6, 0.3), mirror * CFrame.new(0, 3, 0), paint(hex(HEX_BRASS)))
+	local glass =
+		block(m, "MirrorGlass", Vector3.new(2.1, 5, 0.2), mirror * CFrame.new(0, 3, -0.1), hex(Palette.PrismCrystal))
+	glass.CastShadow = false
 end
 
 local PROPS: { [string]: (Model, CFrame, Paint) -> () } = {
@@ -781,6 +902,37 @@ local function buildStation(m: Model, id: string)
 end
 
 ---------------------------------------------------------------------------------------------
+-- [v3] "Beta" sign by the spawn (ROADMAP §3): a small wooden board, readable from the spawn.
+
+local function buildBetaSign(m: Model)
+	if not Beta.IsBeta then
+		return
+	end
+	local x, z = BETA_SIGN_POS[1], BETA_SIGN_POS[2]
+	local look = CFrame.lookAt(Vector3.new(x, 0, z), Vector3.new(Hub.spawn[1], 0, Hub.spawn[2]))
+	local sm = newModel(m, "BetaSign", Enum.ModelStreamingMode.Atomic)
+	block(sm, "Post", Vector3.new(0.5, 4, 0.5), look * CFrame.new(0, 2, 0), hex(HEX_WOOD_DARK))
+	local board = block(sm, "Board", Vector3.new(4.4, 1.8, 0.3), look * CFrame.new(0, 4.4, 0), hex(HEX_WOOD))
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 40
+	gui.LightInfluence = 0.3
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Text = Beta.Label
+	label.TextScaled = true
+	label.Font = ((Enum.Font :: any)[UIConfig.Fonts.title] or Enum.Font.FredokaOne) :: Enum.Font
+	label.TextColor3 = hex(Palette.Parchment)
+	label.TextStrokeColor3 = hex(Palette.Ink)
+	label.TextStrokeTransparency = 0.2
+	label.Parent = gui
+	gui.Parent = board
+	sm.PrimaryPart = board
+end
+
+---------------------------------------------------------------------------------------------
 -- Lifecycle
 
 local function worldFolder(): Instance
@@ -816,6 +968,7 @@ function HubBuilder.Init(reg: Types.Registry)
 	buildTown(m)
 	buildCentre(m)
 	buildLumi(m)
+	buildBetaSign(m)
 	for _, id in Hub.StationOrder do
 		buildStation(m, id)
 	end
@@ -884,6 +1037,46 @@ end
 
 function HubBuilder.getPrismGlow(): number
 	return glowFraction
+end
+
+-- [v3] Extras (not in the contract; reported). The stage spotlight is ONE shared light: HubService
+-- turns it on while anyone is on the stage (gold when a Supporter is among them, 07 §4.3).
+function HubBuilder.setStageSpotlight(on: boolean, gold: boolean)
+	local rig = stageSpot
+	if rig == nil then
+		return
+	end
+	local color = hex(if gold then Palette.Nameplate.supporter else Palette.PrismCrystal)
+	rig.light.Enabled = on
+	rig.light.Color = color
+	rig.ring.Color = color
+	rig.ring.Transparency = if on then SPOT_RING_TRANSPARENCY else 1
+end
+
+function HubBuilder.getStage(): BasePart?
+	return stageTop
+end
+
+-- The Prism crack: shown once someone in this hub has finished the story (HubService).
+function HubBuilder.setCrackOpen(open: boolean)
+	local c = crack
+	if c == nil or crackOpen == open then
+		return
+	end
+	crackOpen = open
+	for i, part in c.parts do
+		-- The last part is the dark inside; it stays a little see-through so the tear reads as depth.
+		part.Transparency = if not open then 1 elseif i == #c.parts then 0.2 else 0
+	end
+	c.light.Enabled = open
+	local model = c.parts[1].Parent
+	if model then
+		model:SetAttribute("Open", open)
+	end
+end
+
+function HubBuilder.isCrackOpen(): boolean
+	return crackOpen
 end
 
 return HubBuilder

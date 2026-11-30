@@ -8,6 +8,8 @@
 --
 -- Clients draw the bubble over the sender's hero (QuickChatController) and the ping on the minimap.
 -- The wire carries only the line index, never text: the client looks the text up in the same Config.
+-- [v3] The "quickChat" LiveConfig kill switch drops every bubble and ping (the client hides the
+-- wheel); the Climb and Lantern moments reuse the same 6 lines (no new lines in the Beta contract).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,6 +34,11 @@ local lastSentAt: { [Player]: number } = {}
 
 local function svc(name: string): any
 	return registry and registry.Services[name]
+end
+
+local function killed(): boolean
+	local Live = svc("LiveConfigService")
+	return Live ~= nil and Live.isKilled ~= nil and Live.isKilled("quickChat") == true
 end
 
 -- Silently drops anything faster than one message per CooldownSeconds (spam never shows).
@@ -149,7 +156,7 @@ function ChatService.sendLine(player: Player, line: number)
 	if type(line) ~= "number" or line ~= math.floor(line) or line < 1 or line > #QuickChat.Lines then
 		return
 	end
-	if player.Parent ~= Players or not takeSlot(player) then
+	if player.Parent ~= Players or killed() or not takeSlot(player) then
 		return
 	end
 	deliver(player, { userId = player.UserId, line = line })
@@ -159,7 +166,7 @@ function ChatService.sendPing(player: Player, x: number, z: number)
 	if not (Shapes2D.isFiniteNumber(x) and Shapes2D.isFiniteNumber(z)) then
 		return
 	end
-	if player.Parent ~= Players then
+	if player.Parent ~= Players or killed() then
 		return
 	end
 	-- Range first: an out-of-reach ping must not burn the player's cooldown.

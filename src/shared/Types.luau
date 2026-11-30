@@ -1,7 +1,9 @@
 --!strict
--- Shared Luau types. The save schema is 06 §19.2, version 2 for the Alpha (Config/Save.SchemaVersion).
+-- Shared Luau types. The save schema is 06 §19.2, version 3 for the Beta (Config/Save.SchemaVersion).
 -- Fields are only added through the ordered migrations in Logic/SaveMigration (never by deleting
 -- items). Type-only module: it returns an empty table, so requiring it costs nothing.
+-- v3 fields are typed optional (`?`) only so the v2 constructors keep compiling while the Beta
+-- builders land; after SaveMigration + DataService.reconcile every v3 field is ALWAYS present.
 
 -- Compact item (< 60 bytes when saved). 1-letter keys on purpose.
 export type Item = {
@@ -35,6 +37,8 @@ export type TutorialSave = {
 	firstOpens: { [string]: boolean }, -- Simple Mode first opens done (Protocol.FirstOpen ids)
 	freeUpgradeUsed: boolean, -- the first Forge Upgrade is free (03 §7)
 	legendaryTaught: boolean, -- "Legendary! It has a special power." shown once
+	-- v3
+	equipBestSeen: boolean?, -- the Equip Best button's one glow was shown (it appears after equipTaught)
 }
 
 export type Settings = {
@@ -47,6 +51,15 @@ export type Settings = {
 	sfx: number,
 	ui: number,
 	uiScale: number, -- multiplier on the automatic UI scale (Config/UI.Settings.uiScaleRange)
+	-- v3 (05 §5.5, §7): choices and ranges in Config/UI.Settings; defaults in UI.Settings.Defaults
+	colorBlind: string?, -- "off" | "protanopia" | "deuteranopia" | "tritanopia"
+	reduceFlashes: boolean?,
+	buttonSize: string?, -- "S" | "M" | "L"
+	buttonOpacity: number?, -- 0.3..1
+	leftHanded: boolean?,
+	autoAttack: boolean?, -- off by default (DECISIONS B4)
+	allyVfx: number?, -- 0..1 opacity of allies' skill VFX
+	lootSweep: boolean?, -- Loot Sweep on room clear (GDD 3.1); on by default
 }
 
 export type WorldSave = {
@@ -58,6 +71,10 @@ export type WorldSave = {
 	zonesCleared: { [string]: boolean }, -- first clear bonus given (04 §5 "+1 guaranteed Rare")
 	highestFloor: number, -- Prism Climb (Beta); 0 until then
 	legendariesFound: number, -- 0 = the next Old Thornhorn kill guarantees one (03 §4.2)
+	-- v3
+	lanternWipes: { [string]: number }?, -- Lumi's Lantern: party wipes in a row per story boss key
+	--                                     (Logic/Lantern; reset on a win; never counted in Prism Climb)
+	endingSeen: boolean?, -- the wordless launch ending scene played (Queen Clatterclaw, 04 §5)
 }
 
 -- One Daily Goal (04 §6). Goals of up to Config/Daily.BankDays days wait; never a timer.
@@ -81,8 +98,28 @@ export type CosmeticsSave = {
 }
 
 export type PurchasesSave = {
-	stashTabs: number, -- bought Extra Stash Tabs (Beta)
-	receiptIds: { string }, -- last 50 PurchaseIds (Beta)
+	stashTabs: number, -- bought Extra Stash Tabs (0..Config/Shop.Items.stashTab.max)
+	receiptIds: { string }, -- last Shop.MaxReceiptIds PurchaseIds already granted (idempotent ProcessReceipt)
+	-- v3
+	freeStashTab: boolean?, -- the free L20 tab was granted (Items.FreeStashTabLevel)
+	supporter: boolean?, -- owns the Supporter of the Light pass (cached; UserOwnsGamePassAsync on join)
+	premiumPerk: boolean?, -- Roblox Premium nameplate frame granted (never a gameplay perk)
+}
+
+-- Welcome Gifts (07 §2.3, GDD 3.1): one gift per play day for the first 7 play days. Counted by UTC
+-- days played, never calendar days: skipping a day pauses the count. Logic/WelcomeGifts.
+export type WelcomeSave = {
+	claimed: number, -- gifts claimed so far, 0..Config/WelcomeGifts.Days
+	lastClaimDay: number, -- UTC day number of the last claim (0 = never)
+}
+
+-- Prism Climb (04 §8). bestFloor is the truth; world.highestFloor is kept equal for v2 readers.
+export type ClimbSave = {
+	unlocked: boolean, -- Queen Clatterclaw beaten (Config/Climb.UnlockBoss)
+	bestFloor: number, -- highest Floor cleared (0 = none); Floors up to bestFloor + 1 can be started
+	bestTime: number, -- clear time in seconds of bestFloor's best clear (0 = none)
+	boardScore: number, -- last score written to the leaderboard (Logic/Leaderboard.encode); 0 = never
+	milestones: { [string]: boolean }, -- tostring(floor) -> milestone cosmetic granted (Climb.Milestones)
 }
 
 export type Profile = {
@@ -103,6 +140,10 @@ export type Profile = {
 	daily: DailySave,
 	cosmetics: CosmeticsSave,
 	purchases: PurchasesSave,
+	-- v3
+	welcome: WelcomeSave?,
+	climb: ClimbSave?,
+	founder: boolean?, -- played the Beta: keeps the Founder nameplate (DECISIONS C1, Config/Beta)
 }
 
 -- What the client receives (Request GetProfile, StateEvent Profile). Same shape minus flags.
@@ -118,6 +159,12 @@ export type ClientProfile = {
 	settings: Settings,
 	daily: DailySave,
 	cosmetics: CosmeticsSave,
+	-- v3
+	welcome: WelcomeSave?,
+	climb: ClimbSave?,
+	founder: boolean?,
+	supporter: boolean?, -- purchases.supporter (the rest of purchases stays server-side)
+	stashTabs: number?, -- total Stash tabs (base + free + bought); Stash size = this × Items.StashTabSize
 }
 
 -- Server-side enemy/summon record (06 §17). No Instances, no Humanoids.
@@ -158,6 +205,11 @@ export type EnemyRecord = {
 	spawnedAt: number?, -- sim time of the spawn (summon eviction: oldest first)
 	miniBoss: boolean?, -- named mini-boss (boss bar, miniboss loot, Daily Goal "bosses")
 	partyMult: number?, -- Health multiplier applied at spawn (Logic/PartyScaling)
+	-- Beta [v3] (Prism Climb floors and Twists; all optional)
+	damageMult: number?, -- × attack damage (ClimbScaling.mult)
+	popOnDeath: boolean?, -- Popcorn Twist: a telegraphed pop where it died (Config/Climb.Popcorn)
+	keeper: boolean?, -- Crack Keeper: enrages after Climb.KeeperEnrageSeconds (Enemies[key].enrage)
+	shield: number?, -- current shield (Support archetype, the Shielded modifier)
 }
 
 export type SkillShape = "arc" | "circle" | "line" | "aura" | "projectile" | "summon" | "buff"
@@ -207,6 +259,19 @@ export type SkillDef = {
 	finisherRadius: number?,
 	chain: number?, -- Zap Turret: extra enemies a turret shot jumps to
 	tags: { string }?, -- Logic/Legendary targeting: "projectile", "summon", "pull", "movement"
+	-- Beta (Vela, the 6 new Legendaries)
+	spreadDeg: number?, -- fan width for projectiles > 1 (Split Shot, Hop Back)
+	pierce: boolean?, -- "goes through": the projectile hits every enemy on its path
+	hopStuds: number?, -- Hop Back: the hero flips this far backwards (also `travel` for AntiCheat)
+	marks: number?, -- Constellation: enemies marked per cast (Budgets.MaxMarksPerCast)
+	beamsPerMark: number?, -- star beams that hit each marked enemy
+	beamInterval: number?, -- seconds between beams
+	markTakenMult: number?, -- Hunter's Mark: marked enemies take this × damage from everyone
+	slowOnHit: number?, -- seconds of Slow on every hit (Sticky Rain, Frostlace Hood)
+	followCaster: boolean?, -- Stargazer Grips: the Arrow Rain circle follows the hero
+	chainEveryNth: number?, -- Gleamfork: every Nth Attack hit ...
+	chainTargets: number?, -- ... jumps to this many more enemies
+	chainRange: number?,
 }
 
 -- A Spark option (Config/Sparks). Card text: <= 12 words, no digits, no "%" (02 §3).
@@ -288,6 +353,12 @@ export type SpawnOpts = {
 	harmless: boolean?, -- scripted lesson enemy: its attacks deal no damage
 	yaw: number?,
 	partyMult: number?, -- [v2] max Health multiplier (Logic/PartyScaling.healthMult); default 1
+	-- [v3] Prism Climb (ZoneService fills these from Logic/ClimbScaling + Logic/Twists)
+	hpMult: number?, -- × max Health on top of partyMult (floor mult × Twist enemyHpMult)
+	damageMult: number?, -- × attack damage (floor mult)
+	speedMult: number?, -- × move speed (Zoomies)
+	scale: number?, -- model/radius scale (Big Ones)
+	popOnDeath: boolean?, -- Popcorn
 }
 
 -- Server-side hero combat state, owned by CombatService (read-only for everyone else).
@@ -321,6 +392,7 @@ export type Party = {
 	open: boolean, -- listed on the Party Board
 	zoneId: string?, -- chosen by the leader (Request StartZone)
 	countdownEndsAt: number?, -- os.clock() when the leader's countdown teleports everyone
+	floor: number?, -- [v3] the Prism Climb Floor of that countdown (zoneId == Climb.ZoneId)
 	invites: { [number]: number }, -- invited userId -> os.clock() expiry
 	createdAt: number,
 }
@@ -342,6 +414,7 @@ export type PartyView = {
 	members: { PartyMemberView },
 	open: boolean,
 	zoneId: string?,
+	floor: number?, -- [v3] Prism Climb Floor when zoneId is the climb (every member sees it)
 	countdown: number?, -- seconds left, nil = none
 }
 
@@ -362,6 +435,10 @@ export type PartyHandoff = {
 	members: { number },
 	seed: number, -- RoomPlan seed, so the plan is the same wherever it is rebuilt
 	createdAt: number, -- os.time()
+	-- v3: Prism Climb runs use zoneId = Config/Climb.ZoneId ("climb") plus these
+	floor: number?, -- 1..Climb.MaxFloor
+	biome: string?, -- Climb.Biomes key the floor's rooms come from (picked by Logic/ClimbScaling)
+	twist: string?, -- Climb.Twists key or nil (Logic/Twists.pick)
 }
 
 -- A fight/elite room's enemy pack after the shuffle (Logic/RoomPlan).
@@ -418,6 +495,89 @@ export type RoomLayout = {
 	packSpots: { { number } }, -- { x, z } where packs may stand (shuffled per run)
 	trail: { { number } }, -- path waypoints entrance -> exit (golden trail)
 	props: { { kind: string, x: number, z: number, sizeX: number, sizeZ: number, height: number } },
+}
+
+-- ---------------------------------------------------------------------------------------------
+-- Beta: shop, cosmetics, Welcome Gifts, Prism Climb, leaderboard, Show-off Stage, LiveConfig
+
+-- A cosmetic (Config/Shop.Cosmetics). Looks only: never Power, Gold, XP, items or drop rates.
+export type CosmeticDef = {
+	id: string,
+	name: string,
+	category: string, -- cosmetics.equipped key: "skin:<heroId>" | "glow" | "emote" | "nameplate" |
+	--                   "title" | "back" | "frame" | "follower" | "spotlight" | "badge"
+	source: string, -- "shop" | "gift" | "climb" | "beta" | "pass" | "premium" | "level"
+	icon: string, -- Assets/AssetIds.Images key
+	colorHex: string?, -- placeholder look (glows, nameplates, frames)
+}
+
+-- A Shop entry (Config/Shop.Items). kind decides how ShopService grants it (Logic/ShopGrant).
+export type ShopItemDef = {
+	id: string,
+	kind: string, -- "pass" (Game Pass) | "stashTab" (Developer Product, stacks to max) | "cosmetic"
+	name: string,
+	robux: number?, -- price shown with the Robux icon (nil = Gold-only)
+	priceGold: number?, -- Gold price (Gold-only cosmetics; spent with InventoryService.spendGold)
+	passId: number?, -- Game Pass id, 0 = not created yet (ShopService hides the buy button)
+	productId: number?, -- Developer Product id, 0 = not created yet
+	cosmetics: { string }?, -- Config/Shop.Cosmetics ids granted
+	max: number?, -- stashTab: most a player can own
+	order: number, -- shop listing order (earnable looks first, 07 §4.5)
+}
+
+export type WelcomeGiftDef = {
+	kind: string, -- "gold" | "item" | "cosmetic"
+	amount: number?, -- gold
+	rarity: number?, -- item: guaranteed rarity for the weakest slot
+	ids: { string }?, -- cosmetic ids (day 7 grants the back-item and the title)
+	icon: string, -- Assets/AssetIds.Images key (the silhouette uses the same icon)
+}
+
+-- One Prism Climb Twist (Config/Climb.Twists, Logic/Twists). Exactly one per climb from Floor 4.
+export type TwistDef = {
+	id: string,
+	name: string, -- <= 4 words, shown with a big icon before entering
+	icon: string,
+	enemyCountMult: number, -- 1 = unchanged
+	enemyHpMult: number,
+	enemyScale: number,
+	speedMult: number, -- heroes AND enemies (Zoomies)
+	popOnDeath: boolean, -- Popcorn: every enemy pops a small telegraphed circle where it died
+	lootBonus: number, -- 0.15 = +15% item drops
+}
+
+-- Leaderboard row (Request LeaderboardFetch data).
+export type LeaderboardRow = {
+	rank: number,
+	userId: number,
+	name: string, -- DisplayName (resolved server-side)
+	floor: number,
+	seconds: number, -- clear time of that floor
+}
+
+-- Show-off Stage card (StateEvent ShowoffCard, Request ShowoffStage) and Inspect (Request Inspect).
+export type ShowoffCard = {
+	userId: number,
+	name: string,
+	heroId: string,
+	level: number,
+	power: number,
+	legendary: string?, -- name of the best worn Legendary
+	emote: string?, -- equipped emote cosmetic id
+	supporter: boolean, -- gold spotlight
+	founder: boolean,
+}
+
+export type InspectView = {
+	userId: number,
+	name: string,
+	heroId: string,
+	level: number,
+	power: number,
+	gear: { [string]: Item }, -- read-only copy of the active hero's gear
+	equipped: { [string]: string }, -- cosmetics.equipped
+	founder: boolean,
+	supporter: boolean,
 }
 
 -- Request:InvokeServer result.

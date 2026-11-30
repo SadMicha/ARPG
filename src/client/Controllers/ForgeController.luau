@@ -6,6 +6,7 @@
 -- ⚡ Power change. An item can rise up to the hero's level; past that the button says "Level up to
 -- upgrade this more." First open = Simple Mode: the weakest worn item is selected and Upgrade
 -- glows, then "firstOpen:forge" is acked. Item level itself is never shown (05 §6).
+-- [v3] Hidden while LiveConfig kills "forge" (toast "Back soon!"); every word comes from UI/Text.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
@@ -32,6 +33,7 @@ local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Menu = require(UIFolder.Menu)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local Text = require(UIFolder.Text)
 
 type Item = Types.Item
 
@@ -257,7 +259,7 @@ local function buildList()
 		h.TextColor3 = Theme.Cyan
 		headers[key] = h
 	end
-	emptyLabel = Widgets.label(list, "Empty", "Nothing to upgrade yet.", 18, UDim2.new(1, -10, 0, 40), nil, false)
+	emptyLabel = Widgets.label(list, "Empty", Text.get("forgeEmpty"), 18, UDim2.new(1, -10, 0, 40), nil, false)
 	emptyLabel.Visible = false
 end
 
@@ -424,20 +426,20 @@ local function refreshCard()
 	local inHub = ClientState.inHub()
 	local busy = os.clock() < busyUntil
 	if not canRise then
-		upgradeToy.setText("Upgrade")
+		upgradeToy.setText(Text.get("upgrade"))
 		upgradeToy.setColor(Theme.Disabled)
-		cardNote.Text = UI.Toasts.maxItemLevel
+		cardNote.Text = Text.tr(UI.Toasts.maxItemLevel)
 	elseif free then
-		upgradeToy.setText("Upgrade · Free!")
+		upgradeToy.setText(Text.get("upgradeFree"))
 		upgradeToy.setColor(Theme.Better)
-		cardNote.Text = UI.Toasts.freeUpgrade
+		cardNote.Text = Text.tr(UI.Toasts.freeUpgrade)
 	else
-		upgradeToy.setText(string.format("Upgrade  %s %s", Glyphs.ActionIcon.gold, Damage.formatShort(cost)))
+		upgradeToy.setText(Text.f("upgradeCost", Glyphs.ActionIcon.gold, Damage.formatShort(cost)))
 		upgradeToy.setColor(if gold() >= cost then Theme.Better else Theme.Disabled)
-		cardNote.Text = if gold() >= cost then "" else UI.Toasts.notEnoughGold
+		cardNote.Text = if gold() >= cost then "" else Text.tr(UI.Toasts.notEnoughGold)
 	end
 	if not inHub then
-		cardNote.Text = UI.Toasts.hubOnly
+		cardNote.Text = Text.tr(UI.Toasts.hubOnly)
 	end
 	upgradeToy.button.Active = canRise and not busy
 
@@ -445,7 +447,7 @@ local function refreshCard()
 	sellToy.button.Visible = canSell
 	if canSell then
 		local price = LootRoll.sellPrice(item.r, item.il, Items.SellPrice)
-		sellToy.setText(string.format("Sell +%s", Damage.formatShort(price)))
+		sellToy.setText(Text.f("sellFor", Damage.formatShort(price)))
 		sellToy.setColor(if item.lk then Theme.Disabled else Theme.Gold)
 	end
 end
@@ -540,7 +542,7 @@ local function sell()
 	local item = entry.item
 	if item.lk then
 		playSound("UIInvalid")
-		toast("Locked items are never sold.", "lock")
+		toast(Text.get("lockedNeverSold"), "lock")
 		return
 	end
 	local id = item.id
@@ -556,9 +558,9 @@ local function sell()
 	-- Rare+ always asks (05 §7); a Legendary shows the power you would lose (ConfirmSellRarity).
 	local legendary = if item.r >= ForgeConfig.ConfirmSellRarity then ItemInfo.legendary(item) else nil
 	confirm.show({
-		text = string.format("Sell %s for %s Gold?", ItemInfo.name(item), Damage.formatShort(price)),
-		yes = "Sell",
-		no = "Keep",
+		text = Text.f("sellConfirm", ItemInfo.name(item), Damage.formatShort(price)),
+		yes = Text.get("sell"),
+		no = Text.get("keep"),
 		yesColor = Theme.Gold,
 		detail = if legendary then legendary.text else nil,
 		detailColor = Theme.rarityColor(Protocol.Rarity.Legendary),
@@ -573,7 +575,11 @@ function ForgeController.open()
 		return
 	end
 	if not ClientState.isUnlocked("forge") then
-		toast(string.format(UI.Toasts.slotLocked, unlockLevel("forge")), "lock")
+		toast(string.format(Text.tr(UI.Toasts.slotLocked), unlockLevel("forge")), "lock")
+		return
+	end
+	if ClientState.isKilled("forge") then
+		toast(UI.Errors.featureOff, "info")
 		return
 	end
 	local Bag = controller("BagController")
@@ -625,7 +631,7 @@ function ForgeController.Init(reg: Types.Registry)
 	registry = reg
 	menu = Menu.new({
 		name = "Forge",
-		title = Glyphs.StationIcon.forge .. " FORGE",
+		title = Glyphs.StationIcon.forge .. " " .. Text.get("forgeTitle"),
 		displayOrder = 12,
 		width = 900,
 		height = 520,

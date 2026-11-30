@@ -16,6 +16,12 @@
 -- All AI timers use EntityService.simTime(roomId) (the record's own room clock), so the prologue
 -- time scale slows (or pauses) that room's enemies and telegraphs together and nothing else;
 -- clients in that room scale the telegraph fill with the TimeScale event.
+--
+-- Beta: Coralcrest skins reuse the 7 brains (per-key Config only); Sir Pinchington / Grand Puffer
+-- are data-driven mini-bosses; Queen Clatterclaw's TideRise floods the arena except the sandbars
+-- (ZoneService tells us the live sandbar circles, AIService.setSandbars); Crack Keepers enrage after
+-- Climb.KeeperEnrageSeconds; Prism Climb records hit harder by their floor (record.damageMult) and,
+-- with the Popcorn Twist, leave a telegraphed red pop where they die.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,8 +36,12 @@ local Summons = require(Shared.Config.Summons)
 local Budgets = require(Shared.Config.Budgets)
 local Zones = require(Shared.Config.Zones)
 local Lumi = require(Shared.Config.Lumi)
+local Climb = require(Shared.Config.Climb)
+local Coralcrest = require(Shared.Config.Coralcrest)
 local Damage = require(Shared.Logic.Damage)
 local Shapes2D = require(Shared.Logic.Shapes2D)
+local ClimbScaling = require(Shared.Logic.ClimbScaling)
+local ProjectilePath = require(Shared.Logic.ProjectilePath)
 
 local AiConfig = Enemies.AI
 local PLAYER_RADIUS = AiConfig.playerRadius
@@ -55,6 +65,13 @@ local RESET_DEBOUNCE = 1 -- resetBossPhase called twice for one wipe only resets
 local SPAWN_RING_EXTRA = 2 -- studs beyond a nest's radius where its critters appear
 local RAIN_SPREAD = 1.5 -- × radius: extra circles of a multi-circle attack land this far apart
 local BOLT_ORIGIN_OFFSET = 0.5 -- × radius in front of the shooter where its bolt starts
+-- Boss volleys that are not plain enemy bolts (Config names the attack; the kind is a wire enum).
+-- An attack (or archetype attack) may also name its kind in Config: `projectileKind = "Bubble"`.
+local VOLLEY_KINDS: { [string]: number } = {
+	ThornVolley = Protocol.ProjectileKind.ThornVolley,
+	BubbleBarrage = Protocol.ProjectileKind.Bubble,
+	SpikeRing = Protocol.ProjectileKind.Spike,
+}
 
 local THINK_INTERVAL = 1 / Budgets.AiHz
 local SUMMON_ATTACK_CAP = Budgets.SummonAttacksPerSecond
@@ -91,7 +108,18 @@ type Telegraph = {
 	primary: boolean, -- the one telegraph of an attack that moves the attacker's state on
 	orphan: boolean, -- the attacker is already dead (Bomber death pop)
 	silent: boolean, -- no red ground event (Spawner pulse)
+	inverted: boolean, -- tide warning: the danger is everywhere EXCEPT this circle (a sandbar)
 	atk: any, -- the attack's Config table (dash/bolt/spawn parameters)
+}
+
+-- Queen Clatterclaw's flood: after the warning, every tick hurts heroes off the sandbars.
+type Flood = {
+	record: Record,
+	roomId: string,
+	sandbars: { { number } },
+	damage: number,
+	nextTick: number, -- sim time
+	endsAt: number, -- sim time
 }
 
 -- A charge in progress (Charger, Bristleback Rush, Thornhorn Charge).
@@ -146,6 +174,9 @@ local dashes: { Dash } = {}
 local bolts: { Bolt } = {}
 local shots: { Shot } = {}
 local shotEnds: { ShotEnd } = {}
+local floods: { Flood } = {}
+-- Live sandbar circles per room, as ZoneService reports them (AIService.setSandbars).
+local sandbarsByRoom: { [string]: { { number } } } = {}
 local nextTid = 0
 local phaseListeners: { PhaseFn } = {}
 local defeatedListeners: { DefeatedFn } = {}
@@ -387,6 +418,9 @@ local function broadcastTelegraph(t: Telegraph, duration: number, followFor: num
 		duration = duration, -- sim seconds; clients divide by the TimeScale
 		followUserId = if t.followUserId ~= 0 then t.followUserId else nil,
 		followFor = followFor, -- sim seconds the circle tracks followUserId, then locks
+		-- Extra (Beta): the Queen's tide. Clients draw the red fill everywhere except these circles.
+		inverted = if t.inverted then true else nil,
+		tide = if t.inverted then true else nil,
 	})
 end
 
@@ -497,6 +531,8 @@ local fireBolt: (
 	kind: number
 ) -> ()
 local spawnAround: (r: Record, enemy: string, count: number, maxChildren: number) -> number
+local startFlood: (r: Record, t: Telegraph) -> number
+local boltKind: (atk: any, attackName: string?) -> number
 
 local function resolveTelegraph(t: Telegraph)
 	local r = t.record
@@ -510,12 +546,18 @@ local function resolveTelegraph(t: Telegraph)
 	elseif action == "bolt" then
 		endTelegraph(t, false)
 		if entity().get(r.id) == r then
-			local kind = if t.attackName == "ThornVolley"
-				then Protocol.ProjectileKind.ThornVolley
-				else Protocol.ProjectileKind.EnemyBolt
-			fireBolt(r, t.roomId, t.x, t.z, t.dirX, t.dirZ, t.atk, t.length, t.damage, kind)
+			fireBolt(r, t.roomId, t.x, t.z, t.dirX, t.dirZ, t.atk, t.length, t.damage, boltKind(t.atk, t.attackName))
 		end
 		afterAttack(t)
+		return
+	elseif action == "tide" then
+		endTelegraph(t, false)
+		if t.primary and entity().get(r.id) == r then
+			local ends = startFlood(r, t)
+			afterAttack(t)
+			-- No new attack while the water is up: the fight is "find a sandbar" for a moment.
+			r.aiData.nextAttackAt = math.max(r.aiData.nextAttackAt or 0, ends)
+		end
 		return
 	elseif action == "spawn" then
 		endTelegraph(t, false)
@@ -600,6 +642,7 @@ local function newTelegraph(
 		primary = true,
 		orphan = false,
 		silent = false,
+		inverted = false,
 		atk = nil,
 	}
 	table.insert(telegraphs, t)
@@ -885,11 +928,11 @@ spawnAround = function(r: Record, enemy: string, count: number, maxChildren: num
 		end
 		local a = rng:NextNumber() * 2 * math.pi
 		local d = r.radius + SPAWN_RING_EXTRA
-		local child = Entity.spawn(enemy, r.x + math.cos(a) * d, r.z + math.sin(a) * d, {
-			roomId = r.roomId,
-			level = r.level,
-			partyMult = r.partyMult,
-		})
+		-- Children inherit the parent's room, level and Prism Climb floor/Twist multipliers.
+		local opts: Types.SpawnOpts = if Entity.childOpts
+			then Entity.childOpts(r)
+			else { roomId = r.roomId, level = r.level, partyMult = r.partyMult }
+		local child = Entity.spawn(enemy, r.x + math.cos(a) * d, r.z + math.sin(a) * d, opts)
 		if child then
 			table.insert(children, child)
 			made += 1
@@ -957,12 +1000,23 @@ local function keepAway(r: Record, def: any, tx: number, tz: number, dist: numbe
 	end
 end
 
+-- Prism Climb floors hit harder (record.damageMult = ClimbScaling.mult, set at spawn).
 local function attackDamage(r: Record, base: number): number
 	local def = enemyDef(r.key)
 	if def and def.fixedStats then
 		return base
 	end
-	return Damage.enemyDamage(base, r.level, Enemies.DamagePerLevel)
+	return Damage.enemyDamage(base, r.level, Enemies.DamagePerLevel) * (r.damageMult or 1)
+end
+
+boltKind = function(atk: any, attackName: string?): number
+	local named = if atk and type(atk.projectileKind) == "string"
+		then (Protocol.ProjectileKind :: any)[atk.projectileKind]
+		else nil
+	if type(named) == "number" then
+		return named
+	end
+	return (if attackName then VOLLEY_KINDS[attackName] else nil) or Protocol.ProjectileKind.EnemyBolt
 end
 
 local function setNextAttack(r: Record, wait: number)
@@ -1497,13 +1551,12 @@ local function startVolley(r: Record, atk: any, name: string, target: CombatStat
 	r.yaw = Shapes2D.yawFromDir(dirX, dirZ)
 	holdPosition(r)
 	local count = math.max(1, atk.count or 1)
-	local spread = math.rad(atk.spreadDeg or 0)
 	local duration = math.max(atk.telegraph, MIN_BOSS_TELEGRAPH)
 	local damage = attackDamage(r, atk.damage)
-	for k = 1, count do
-		local angle = if count > 1 then (k - 1) / (count - 1) * spread - spread / 2 else 0
-		local c, s = math.cos(angle), math.sin(angle)
-		local dx, dz = dirX * c - dirZ * s, dirX * s + dirZ * c
+	-- ProjectilePath.fan also handles full rings (Spike Ring, 360°) without doubling a line.
+	local dirs = ProjectilePath.fan(dirX, dirZ, count, atk.spreadDeg or 0)
+	for k = 1, #dirs do
+		local dx, dz = dirs[k][1], dirs[k][2]
 		local ox, oz = r.x + dx * r.radius, r.z + dz * r.radius
 		local t: Telegraph
 		if k == 1 then
@@ -1532,6 +1585,160 @@ local function startBossSpawn(r: Record, atk: any, name: string)
 	t.attackName = name
 end
 
+---------------------------------------------------------------------------------------------
+-- Queen Clatterclaw's TideRise (04 §4): "When the tide rises, stand on the sandbars."
+
+local function runSlot(roomId: string): number?
+	return tonumber(string.match(roomId, "^(%d+):") or "")
+end
+
+-- Sandbars of the record's room: what ZoneService registered, else what it or the builder knows.
+local function sandbarsFor(r: Record): { { number } }
+	local live = sandbarsByRoom[r.roomId]
+	if live and #live > 0 then
+		return live
+	end
+	local cached = r.aiData.sandbars
+	if type(cached) == "table" and #cached > 0 then
+		return cached
+	end
+	local list: { { number } } = {}
+	local Zone = registry.Services.ZoneService
+	if Zone and Zone.getSandbars then
+		local ok, got = pcall(Zone.getSandbars, r.roomId)
+		if ok and type(got) == "table" then
+			list = got
+		end
+	end
+	local slot = runSlot(r.roomId)
+	local Builder = registry.Services.CoralcrestBuilder
+	if #list == 0 and slot and Builder and Builder.getSandbars then
+		local ok, got = pcall(Builder.getSandbars, slot)
+		if ok and type(got) == "table" then
+			list = got
+		end
+	end
+	r.aiData.sandbars = list
+	return list
+end
+
+local function setFlooded(roomId: string, on: boolean)
+	local slot = runSlot(roomId)
+	local Builder = registry.Services.CoralcrestBuilder
+	if slot and Builder and Builder.setFlooded then
+		local ok, err = pcall(Builder.setFlooded, slot, on)
+		if not ok then
+			warn("[AIService] setFlooded failed:", err)
+		end
+	end
+end
+
+local function onSandbar(sandbars: { { number } }, x: number, z: number): boolean
+	local margin = Coralcrest.Tide.sandbarMargin
+	for _, bar in sandbars do
+		local reach = (bar[3] or 0) + margin
+		if Shapes2D.distSq(x, z, bar[1], bar[2]) <= reach * reach then
+			return true
+		end
+	end
+	return false
+end
+
+-- Warning: one inverted red circle per sandbar (the flood is everywhere else), then the flood.
+local function startTide(r: Record, atk: any, name: string)
+	local sandbars = sandbarsFor(r)
+	holdPosition(r)
+	local duration = math.max(atk.telegraph, Coralcrest.Tide.warnSeconds, MIN_BOSS_TELEGRAPH)
+	local damage = attackDamage(r, atk.damage)
+	for k, bar in sandbars do
+		local t: Telegraph
+		if k == 1 then
+			t = startTelegraph(r, Shape.Circle, bar[1], bar[2], 0, 0, bar[3], 0, duration, damage, atk.recover)
+		else
+			t = newTelegraph(r, Shape.Circle, bar[1], bar[2], 0, 0, duration, damage, atk.recover)
+			t.radius = bar[3]
+			t.primary = false
+		end
+		t.inverted = true
+		t.action = "tide"
+		t.atk = atk
+		t.attackName = name
+		broadcastTelegraph(t, duration, nil)
+	end
+end
+
+local function floodTick(f: Flood)
+	local Combat = combat()
+	refreshCandidates()
+	for i = 1, candCount do
+		local ps = candStates[i]
+		if sameRoomIdx(i, f.roomId) and not onSandbar(f.sandbars, ps.x, ps.z) then
+			if not f.record.harmless and Combat then
+				Combat.damagePlayer(ps.player, f.damage, f.record)
+			end
+		end
+	end
+end
+
+startFlood = function(r: Record, t: Telegraph): number
+	local tide = Coralcrest.Tide
+	local now = sim(r.roomId)
+	local f: Flood = {
+		record = r,
+		roomId = r.roomId,
+		sandbars = sandbarsFor(r),
+		damage = t.damage,
+		nextTick = now,
+		endsAt = now + tide.floodSeconds,
+	}
+	table.insert(floods, f)
+	setFlooded(r.roomId, true)
+	return f.endsAt + tide.recedeSeconds
+end
+
+local function endFloodAt(i: number)
+	local f = floods[i]
+	table.remove(floods, i)
+	-- Another flood in the same room (never at once today) keeps the water up.
+	for _, other in floods do
+		if other.roomId == f.roomId then
+			return
+		end
+	end
+	setFlooded(f.roomId, false)
+end
+
+local function cancelFloodsFor(r: Record)
+	for i = #floods, 1, -1 do
+		if floods[i].record == r then
+			endFloodAt(i)
+		end
+	end
+end
+
+local function updateFloods()
+	local Entity = entity()
+	local tick = Coralcrest.Tide.tickSeconds
+	local i = 1
+	while i <= #floods do
+		local f = floods[i]
+		local now = sim(f.roomId)
+		if Entity.get(f.record.id) ~= f.record then
+			endFloodAt(i)
+		else
+			while now >= f.nextTick and f.nextTick < f.endsAt do
+				f.nextTick += tick
+				floodTick(f)
+			end
+			if now >= f.endsAt then
+				endFloodAt(i)
+			else
+				i += 1
+			end
+		end
+	end
+end
+
 local function startBossAttack(r: Record, def: any, name: string, target: CombatState)
 	local atk = def.attacks[name]
 	local shape = atk.shape
@@ -1543,6 +1750,8 @@ local function startBossAttack(r: Record, def: any, name: string, target: Combat
 		startVolley(r, atk, name, target)
 	elseif shape == "spawn" then
 		startBossSpawn(r, atk, name)
+	elseif shape == "tide" then
+		startTide(r, atk, name)
 	else
 		startCircles(r, atk, name, target, math.max(1, atk.count or 1))
 	end
@@ -1564,6 +1773,8 @@ local function chooseBossAttack(r: Record, def: any, nearestDist: number): strin
 			ok = nearestDist - r.radius - PLAYER_RADIUS <= atk.range
 		elseif ok and atk.shape == "spawn" then
 			ok = bossAddsAlive(r) < MAX_BOSS_ADDS
+		elseif ok and atk.shape == "tide" then
+			ok = #sandbarsFor(r) > 0 -- a flood with nowhere safe would be unfair: skip it
 		end
 		if ok and name ~= r.aiData.lastAttack then
 			n += 1
@@ -1578,8 +1789,23 @@ local function chooseBossAttack(r: Record, def: any, nearestDist: number): strin
 	return pickScratch[rng:NextInteger(1, n)]
 end
 
+-- Crack Keepers "get faster after 3 minutes" (04 §8.2), counted from their spawn.
+local function checkEnrage(r: Record, def: any, now: number)
+	local ai = r.aiData
+	local enrage = def.enrage
+	if ai.enraged or not r.keeper or enrage == nil then
+		return
+	end
+	if ClimbScaling.isEnraged(now - (r.spawnedAt or now), Climb.KeeperEnrageSeconds) then
+		ai.enraged = true
+		r.speed *= enrage.speedMult or 1
+		ai.gapMult = (ai.gapMult or 1) * (enrage.attackGapMult or 1)
+	end
+end
+
 local function thinkBigBoss(r: Record, def: any, now: number)
 	local ai = r.aiData
+	checkEnrage(r, def, now)
 	local phases = def.phases or { 1 }
 	local phase = ai.phase or 1
 	local nextAt = phases[phase + 1]
@@ -1951,6 +2177,9 @@ local function onHeartbeat()
 	if #shots > 0 or #shotEnds > 0 then
 		updateShots()
 	end
+	if #floods > 0 then
+		updateFloods()
+	end
 	local clock = os.clock()
 	for _, r in Entity.getAll() do
 		-- A paused room (dodge lesson with slow motion off) does not think at all; its clock is
@@ -1971,24 +2200,37 @@ end
 ---------------------------------------------------------------------------------------------
 -- Deaths and despawns (the prologue boss assist lives in ZoneService, which knows the mode)
 
+local function deathPop(r: Record, radius: number, telegraph: number, damage: number)
+	local duration = math.max(telegraph, MIN_TELEGRAPH)
+	local t = newTelegraph(r, Shape.Circle, r.x, r.z, 0, 0, duration, damage, 0)
+	t.radius = radius
+	t.orphan = true
+	t.primary = false
+	broadcastTelegraph(t, duration, nil)
+end
+
 local function onDied(r: Record, _killer: Player?)
 	local def = enemyDef(r.key)
 	-- Bomber killed early: the same telegraphed pop where it died (01 §11).
-	if def and def.popsOnDeath and not r.aiData.popped then
+	if def and def.popsOnDeath and def.attack and not r.aiData.popped then
 		r.aiData.popped = true
 		local atk = def.attack
-		local duration = math.max(atk.telegraph, MIN_TELEGRAPH)
-		local t = newTelegraph(r, Shape.Circle, r.x, r.z, 0, 0, duration, attackDamage(r, atk.damage), 0)
-		t.radius = atk.radius * eliteScale(r)
-		t.orphan = true
-		t.primary = false
-		broadcastTelegraph(t, duration, nil)
+		deathPop(r, atk.radius * eliteScale(r), atk.telegraph, attackDamage(r, atk.damage))
+		return
+	end
+	-- Popcorn Twist (04 §8.4): every regular enemy leaves a small red circle where it died. Bosses
+	-- (the Keeper) never do: their death ends the floor.
+	if r.popOnDeath and not r.boss and not r.aiData.popped then
+		r.aiData.popped = true
+		local pop = Climb.Popcorn
+		deathPop(r, pop.radius, pop.telegraph, attackDamage(r, pop.damage))
 	end
 end
 
 local function onDespawned(r: Record, killed: boolean)
 	cancelTelegraphsFor(r)
 	cancelDashesFor(r)
+	cancelFloodsFor(r)
 	linkOff(r)
 	-- A Support's target died: its beam goes out with it.
 	for _, o in entity().getAll() do
@@ -2219,6 +2461,7 @@ function AIService.resetBossPhase(record: Types.EnemyRecord)
 	local phase = ai.phase or 1
 	cancelTelegraphsFor(record)
 	cancelDashesFor(record)
+	cancelFloodsFor(record)
 	Entity.setInvulnerable(record, false)
 	record.hp = math.max(record.hp, math.floor(record.maxHp * (phases[phase] or 1) + 0.5))
 	phaseFloor(record, phases, phase)
@@ -2227,6 +2470,44 @@ function AIService.resetBossPhase(record: Types.EnemyRecord)
 	holdPosition(record)
 	-- The returning party gets the same breather as the name card before the first attack.
 	ai.nextAttackAt = now + Lumi.NameCardSeconds
+end
+
+-- [v3] ZoneService reports the live sandbar circles of an arena room (world { x, z, r }); nil or
+-- an empty list clears them (run torn down). Without a report we ask ZoneService.getSandbars.
+function AIService.setSandbars(roomId: string, circles: { { number } }?)
+	if type(roomId) ~= "string" then
+		return
+	end
+	if circles == nil then
+		sandbarsByRoom[roomId] = nil
+		return
+	end
+	local clean: { { number } } = {}
+	for _, c in circles do
+		if
+			type(c) == "table"
+			and Shapes2D.isFiniteNumber(c[1])
+			and Shapes2D.isFiniteNumber(c[2])
+			and Shapes2D.isFiniteNumber(c[3])
+		then
+			table.insert(clean, { c[1], c[2], c[3] })
+		end
+	end
+	if #clean > 0 then
+		sandbarsByRoom[roomId] = clean
+	else
+		sandbarsByRoom[roomId] = nil
+	end
+end
+
+-- [v3] Is the Queen's flood up in this room right now (sim time)? HUD/zone hooks may ask.
+function AIService.isFlooded(roomId: string): boolean
+	for _, f in floods do
+		if f.roomId == roomId then
+			return true
+		end
+	end
+	return false
 end
 
 -- Real seconds until the soonest pending enemy hit that would land on this hero (math.huge if
@@ -2247,6 +2528,7 @@ function AIService.secondsUntilHit(player: Player): number
 		if
 			scale > 0
 			and not t.harmlessOnly
+			and not t.inverted
 			and t.damage > 0
 			and (t.followUserId == ps.userId or covers(t, ps.x, ps.z, PLAYER_RADIUS))
 		then

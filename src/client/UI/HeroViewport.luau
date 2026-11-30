@@ -7,14 +7,18 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Heroes = require(Shared.Config.Heroes)
+local Shop = require(Shared.Config.Shop)
+local Color = require(Shared.Util.Color)
 
 local SPIN_SPEED = 0.4 -- rad/s
+-- Placeholder skins recolor the outfit parts of the rig (no skin meshes exist yet).
+local SKIN_PARTS = { Torso = true, HumanoidRootPart = true }
 
 local HeroViewport = {}
 
 export type View = {
 	frame: ViewportFrame,
-	show: (heroId: string) -> boolean, -- false when the template is not there (yet)
+	show: (heroId: string, skinId: string?) -> boolean, -- false when the template is not there (yet)
 	hide: () -> (),
 	step: (dt: number) -> (),
 	destroy: () -> (),
@@ -28,6 +32,26 @@ local function templateFor(heroId: string): Model?
 	local def = (Heroes :: any)[heroId]
 	local found = folder:FindFirstChild(heroId) or (def and folder:FindFirstChild(def.name))
 	return if found and found:IsA("Model") then found else nil
+end
+
+-- [v3] The equipped skin for a hero (cosmetics.equipped["skin:<hero>"]), or nil.
+function HeroViewport.skinFor(cosmetics: any, heroId: string): string?
+	local equipped = type(cosmetics) == "table" and cosmetics.equipped
+	local id = type(equipped) == "table" and equipped["skin:" .. heroId]
+	return if type(id) == "string" and id ~= "" then id else nil
+end
+
+local function recolor(model: Model, originals: { [BasePart]: Color3 }, skinId: string?)
+	local def = skinId and (Shop.Cosmetics :: any)[skinId]
+	local hex = def and def.colorHex
+	local tint = if type(hex) == "string" then Color.fromHex(hex) else nil
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") and SKIN_PARTS[d.Name] then
+			local original = originals[d] or d.Color
+			originals[d] = original
+			d.Color = tint or original
+		end
+	end
 end
 
 function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
@@ -45,6 +69,7 @@ function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
 	frame.CurrentCamera = camera
 
 	local models: { [string]: Model } = {} -- one clone per hero, kept while the screen exists
+	local originals: { [BasePart]: Color3 } = {}
 	local current: Model? = nil
 	local height = 0
 	local angle = 0
@@ -56,7 +81,7 @@ function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
 		end
 	end
 
-	local function show(heroId: string): boolean
+	local function show(heroId: string, skinId: string?): boolean
 		local model: Model? = models[heroId]
 		if model == nil then
 			local template = templateFor(heroId)
@@ -77,6 +102,7 @@ function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
 			hide()
 		end
 		local m = model :: Model
+		recolor(m, originals, skinId)
 		local _, box = m:GetBoundingBox()
 		height = box.Y
 		m:PivotTo(CFrame.new(0, height / 2, 0) * CFrame.Angles(0, angle, 0))
@@ -102,6 +128,7 @@ function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
 			m:Destroy()
 		end
 		table.clear(models)
+		table.clear(originals)
 		frame:Destroy()
 	end
 

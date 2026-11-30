@@ -4,6 +4,10 @@
 -- The profile is the only truth; every change is pushed to the owner as a small StateEvent delta
 -- and marked "save soon". Gold and the Bag/Stash are shared by every hero; gear belongs to one
 -- hero (HeroSave.gear), and the stat/Power caches always describe the ACTIVE hero.
+--
+-- [v3] Beta: Equip Best (Logic/EquipBest through the normal equip path), Stash tabs (the free L20
+-- tab + tabs bought in the Shop, Logic/ShopGrant.stashTabs), Gold Rush on drops, the Forge kill
+-- switch, and every Gold source/sink reported to AnalyticsService's economy log.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -22,6 +26,8 @@ local Power = require(Shared.Logic.Power)
 local LootRoll = require(Shared.Logic.LootRoll)
 local Forge = require(Shared.Logic.Forge)
 local Shapes2D = require(Shared.Logic.Shapes2D)
+local EquipBest = require(Shared.Logic.EquipBest)
+local ShopGrant = require(Shared.Logic.ShopGrant)
 
 type Item = Types.Item
 type Profile = Types.Profile
@@ -34,7 +40,9 @@ type ItemFn = (Player, Item) -> ()
 local Toasts = UIConfig.Toasts
 local SE = Protocol.StateEvent
 local MAX_GOLD = Save.MaxGold
-local STASH_TAB_UNLOCK = "stashTab3" -- Progression ladder id of the free 3rd tab (03 §6)
+-- Gold Rush (LiveConfig goldRush) multiplies only Gold that drops in the world, never sells,
+-- gifts or rewards.
+local GOLD_RUSH_REASONS: { [string]: boolean } = { drop = true, chest = true }
 
 local InventoryService = {}
 local registry: Types.Registry
@@ -79,6 +87,19 @@ local function analytics(player: Player, name: string, value: number?)
 	if Analytics then
 		Analytics.event(player, name, value)
 	end
+end
+
+-- Economy log (Creator Hub economy dashboard): delta > 0 = source, < 0 = sink.
+local function logGold(player: Player, profile: Profile, delta: number, reason: string)
+	local Analytics = services().AnalyticsService
+	if Analytics and Analytics.gold and delta ~= 0 then
+		Analytics.gold(player, delta, profile.gold, reason)
+	end
+end
+
+local function isKilled(feature: string): boolean
+	local Live = services().LiveConfigService
+	return Live ~= nil and Live.isKilled(feature) == true
 end
 
 local function baseOf(item: Item): any
@@ -177,13 +198,15 @@ local function locate(profile: Profile, itemId: number): Location?
 	return nil
 end
 
+local function stashTabs(profile: Profile): number
+	local purchases = profile.purchases
+	local bought = math.clamp(purchases.stashTabs, 0, Items.MaxBoughtStashTabs)
+	return ShopGrant.stashTabs(Items.StashBaseTabs, purchases.freeStashTab == true, bought)
+end
+
 -- 60 by default (2 tabs × 30); the free tab at L20 and bought tabs (Beta) add a tab each.
-local function stashCapacity(player: Player, profile: Profile): number
-	local tabs = Items.StashBaseTabs + math.clamp(profile.purchases.stashTabs, 0, Items.MaxBoughtStashTabs)
-	if isUnlocked(player, STASH_TAB_UNLOCK) then
-		tabs += 1
-	end
-	return math.max(Items.StashSize, tabs * Items.StashTabSize)
+local function stashCapacity(_player: Player, profile: Profile): number
+	return math.max(Items.StashSize, stashTabs(profile) * Items.StashTabSize)
 end
 
 local function invalidate(player: Player)
@@ -207,7 +230,13 @@ local function getCache(player: Player): Cache
 	local cache = caches[player]
 	if cache == nil then
 		cache = { valid = false, totals = table.create(STAT_COUNT, 0), gearPower = 0, lps = {} }
-		caches[player] = cache
+		-- Only store it for a live session: a late call for a leaving player gets a throwaway
+		-- cache instead of an entry PlayerRemoving already cleaned (it would leak the Player).
+		local Data = services().DataService
+		local active = if Data and Data.isActive then Data.isActive(player) else player.Parent == Players
+		if active then
+			caches[player] = cache
+		end
 	end
 	assert(cache ~= nil, "unreachable")
 	if not cache.valid then
@@ -330,6 +359,9 @@ function InventoryService.Start()
 				InventoryService.moveToBag(player, arg.itemId)
 			end
 		end)
+		AntiCheat.onRequest(Protocol.RequestKind.EquipBest, function(player: Player, _arg: any): Types.RequestResult
+			return InventoryService._equipBestRequest(player)
+		end)
 	else
 		warn("[Inventory] AntiCheatService missing: Bag intents are not registered")
 	end
@@ -337,6 +369,8 @@ function InventoryService.Start()
 	if s.DataService then
 		s.DataService.onProfileLoaded(function(player: Player, _profile: Profile)
 			invalidate(player)
+			-- A hero that reached the level on another server before the tab existed (Alpha save).
+			task.defer(InventoryService._checkFreeStashTab, player)
 		end)
 	end
 	local Progress = s.ProgressionService
@@ -344,6 +378,7 @@ function InventoryService.Start()
 		-- New slots may unlock: isUpgrade answers change, and stat consumers should refresh.
 		Progress.onLevelUp(function(player: Player, _level: number, _unlocks: { string })
 			invalidate(player)
+			InventoryService._checkFreeStashTab(player)
 		end)
 		if Progress.onHeroSwitched then
 			-- Another hero's gear is worn now: stats, Power and Legendary powers all change.
@@ -436,10 +471,49 @@ function InventoryService.wornLegendaries(player: Player): { number }
 	return getCache(player).lps
 end
 
--- Extra (not in the contract): the Stash size for this player (60 at Alpha).
+-- The Stash size for this player: total tabs × Items.StashTabSize.
 function InventoryService.stashCapacity(player: Player): number
 	local profile = getProfile(player)
 	return if profile then stashCapacity(player, profile) else Items.StashSize
+end
+
+-- [v3] A Stash tab landed. "free": the L20 tab, granted here once (purchases.freeStashTab).
+-- "bought": ShopService already counted it through ShopGrant.grant; this only tells the client.
+-- Returns the total tabs.
+function InventoryService.addStashTab(player: Player, reason: string): number
+	local profile = getProfile(player)
+	if profile == nil then
+		return Items.StashBaseTabs
+	end
+	if reason == "free" then
+		if profile.purchases.freeStashTab == true then
+			return stashTabs(profile)
+		end
+		profile.purchases.freeStashTab = true
+		markDirty(player, "stash")
+	elseif reason ~= "bought" then
+		return stashTabs(profile)
+	end
+	local tabs = stashTabs(profile)
+	StateEvents.send(player, SE.StashTabs, { tabs = tabs })
+	toast(player, "stashTabAdded", Toasts.stashTabAdded)
+	analytics(player, "stashTab:" .. reason, tabs)
+	return tabs
+end
+
+-- The free tab follows the account's highest hero (Gold, Bag and Stash are shared).
+function InventoryService._checkFreeStashTab(player: Player)
+	local profile = getProfile(player)
+	if profile == nil or profile.purchases.freeStashTab == true then
+		return
+	end
+	local highest = 1
+	for _, hero in profile.heroes do
+		highest = math.max(highest, hero.level)
+	end
+	if highest >= Items.FreeStashTabLevel then
+		InventoryService.addStashTab(player, "free")
+	end
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -453,12 +527,20 @@ function InventoryService.addGold(player: Player, amount: number, reason: string
 	if profile == nil then
 		return
 	end
-	local delta = math.floor(amount)
+	local mult = 1
+	local Live = services().LiveConfigService
+	if GOLD_RUSH_REASONS[reason] and Live and Live.goldMult then
+		local m = Live.goldMult()
+		mult = if Shapes2D.isFiniteNumber(m) and m > 0 then m else 1
+	end
+	local delta = math.floor(amount * mult)
 	if delta <= 0 then
 		return
 	end
+	local before = profile.gold
 	creditGold(profile, delta)
 	sendGold(player, profile, delta, x, z)
+	logGold(player, profile, profile.gold - before, reason)
 	markDirty(player, "gold:" .. reason)
 end
 
@@ -479,6 +561,7 @@ function InventoryService.spendGold(player: Player, amount: number, reason: stri
 	end
 	profile.gold -= cost
 	sendGold(player, profile, -cost, nil, nil)
+	logGold(player, profile, -cost, reason)
 	markDirty(player, "spend:" .. reason)
 	return true
 end
@@ -508,6 +591,7 @@ function InventoryService.addItem(player: Player, item: Item, x: number?, z: num
 		local price = sellPrice(item)
 		creditGold(profile, price)
 		sendGold(player, profile, price, x, z)
+		logGold(player, profile, price, "autoSell")
 		if bagFull and stashFull and (item.r >= Protocol.Rarity.Rare or isUp) then
 			toast(player, "stashFull", Toasts.stashFull)
 		end
@@ -535,6 +619,7 @@ function InventoryService.addToStash(player: Player, item: Item, quiet: boolean?
 	local price = sellPrice(item)
 	creditGold(profile, price)
 	sendGold(player, profile, price, nil, nil)
+	logGold(player, profile, price, "autoSell")
 	toast(player, "stashFull", Toasts.stashFull)
 	markDirty(player, "stash")
 	return "sell"
@@ -643,6 +728,7 @@ function InventoryService.sell(player: Player, itemId: number): (boolean, number
 		StateEvents.send(player, SE.StashRemoved, { itemId = itemId, reason = "sell" })
 	end
 	sendGold(player, profile, price, nil, nil)
+	logGold(player, profile, price, "sell")
 	markDirty(player, "sell")
 	return true, price
 end
@@ -678,6 +764,7 @@ function InventoryService.sellJunk(player: Player): (number, number)
 	table.move(kept, 1, #kept, 1, profile.bag)
 	creditGold(profile, gold)
 	sendGold(player, profile, gold, nil, nil)
+	logGold(player, profile, gold, "sellJunk")
 	StateEvents.send(player, SE.SoldJunk, { count = #ids, gold = gold })
 	toast(player, "soldJunk", string.format(Toasts.soldJunk, gold))
 	markDirty(player, "sellJunk")
@@ -760,6 +847,9 @@ function InventoryService.upgrade(player: Player, itemId: number): (boolean, str
 	if profile == nil or type(itemId) ~= "number" then
 		return false, "unavailable"
 	end
+	if isKilled("forge") then
+		return false, "featureOff"
+	end
 	if not isUnlocked(player, "forge") then
 		return false, "locked"
 	end
@@ -796,6 +886,7 @@ function InventoryService.upgrade(player: Player, itemId: number): (boolean, str
 	StateEvents.send(player, SE.ItemUpgraded, { item = item, cost = cost, free = free })
 	if cost > 0 then
 		sendGold(player, profile, -cost, nil, nil)
+		logGold(player, profile, -cost, "forge")
 	end
 	if loc.where == "gear" and loc.heroId == profile.activeHero then
 		gearChanged(player)
@@ -821,7 +912,74 @@ function InventoryService._explain(player: Player, err: string?)
 		toast(player, "hubOnly", Toasts.hubOnly)
 	elseif err == "locked" then
 		toast(player, "locked", UIConfig.Errors.locked)
+	elseif err == "featureOff" then
+		toast(player, "featureOff", Toasts.featureOff)
 	end
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- [v3] Equip Best (GDD 3.1): "One tap wears your best gear."
+
+-- Returns the equipped item ids (empty = nothing better), or nil + an error key.
+function InventoryService.equipBest(player: Player): ({ number }?, string?)
+	if isKilled("equipBest") then
+		return nil, "featureOff"
+	end
+	local profile = getProfile(player)
+	local hero = profile and profile.heroes[profile.activeHero]
+	if profile == nil or hero == nil then
+		return nil, "unavailable"
+	end
+	-- The button appears only after the first manual equip (the prologue teaches equipping).
+	if not profile.tutorial.equipTaught then
+		return nil, "locked"
+	end
+	local weaponType = heroWeaponType(profile)
+	local worn: { [string]: EquipBest.Worn } = {}
+	for slot, item in hero.gear do
+		worn[slot] = { id = item.id, power = itemPower(item), legendary = item.r >= Protocol.Rarity.Legendary }
+	end
+	local bag: { EquipBest.Candidate } = {}
+	for _, item in profile.bag do
+		local base = baseOf(item)
+		if base then
+			table.insert(bag, {
+				id = item.id,
+				slot = base.slot,
+				power = itemPower(item),
+				fits = base.weaponType == nil or base.weaponType == weaponType,
+			})
+		end
+	end
+	local unlocked: { [string]: boolean } = {}
+	for _, slot in Items.Slots do
+		unlocked[slot] = isSlotUnlocked(player, slot)
+	end
+	local cfg = Items.EquipBest
+	local picks = EquipBest.pick(worn, bag, unlocked, Protocol.GearSlots, cfg.minDelta, cfg.keepLegendary)
+	local equipped: { number } = {}
+	for _, pick in picks do
+		-- The normal path: same validation, same events, same callbacks.
+		if InventoryService.equip(player, pick.id) then
+			table.insert(equipped, pick.id)
+		end
+	end
+	if #equipped == 0 then
+		toast(player, "equipBestNone", Toasts.equipBestNone)
+	else
+		toast(player, "equipBest", Toasts.equipBest)
+		markDirty(player, "equipBest")
+	end
+	analytics(player, "equipBest", #equipped)
+	return equipped, nil
+end
+
+function InventoryService._equipBestRequest(player: Player): Types.RequestResult
+	local ids, err = InventoryService.equipBest(player)
+	if ids == nil then
+		return { ok = false, err = err }
+	end
+	return { ok = true, data = { itemIds = ids } }
 end
 
 -- ---------------------------------------------------------------------------------------------

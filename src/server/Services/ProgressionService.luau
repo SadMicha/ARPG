@@ -11,6 +11,10 @@
 --     zones are shared too).
 -- During the prologue ZoneService sets a per-player level ceiling so kill XP can never run ahead
 -- of the scripted levels (the bar stops one point short of full at the ceiling).
+--
+-- [v3] Beta: the ladder to the cap 25 is live (Welcome Gifts L11, Shop L15, free Stash tab L20,
+-- Hero Badge L25). Past the cap each full XP bar pays a Gold Cache instead of a level. Story
+-- unlocks (Prism Climb after Queen Clatterclaw) come from grantStoryUnlock, not from a level.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,6 +37,8 @@ local Sparks = require(Shared.Logic.Sparks)
 local PartyScaling = require(Shared.Logic.PartyScaling)
 local Shapes2D = require(Shared.Logic.Shapes2D)
 local Unlocks = require(Shared.Logic.Unlocks)
+local Loot = require(Shared.Config.Loot)
+local Shop = require(Shared.Config.Shop)
 
 type LevelUpFn = (Player, number, { string }) -> ()
 type PlayerFn = (Player) -> ()
@@ -41,9 +47,8 @@ type HeroFn = (Player, string) -> ()
 local SE = Protocol.StateEvent
 local Toasts = UIConfig.Toasts
 
--- Alpha content ends at Progression.AlphaMaxLevel (16), but XP keeps working to the launch cap
--- (contract §5.4: levels 1-25 work); the ladder past 16 only holds Spark cards and quiet ids.
-local LEVEL_CAP = Progression.MaxLevel
+-- Beta = launch content: the whole ladder up to the cap (Progression.BetaMaxLevel = MaxLevel = 25).
+local LEVEL_CAP = math.min(Progression.MaxLevel, Progression.BetaMaxLevel)
 local AUTO_SELL_NOTICE_ID = "autoSellNotice"
 
 local ProgressionService = {}
@@ -148,6 +153,47 @@ local function highestOf(profile: Types.Profile): number
 		end
 	end
 	return best
+end
+
+-- [v3] Story unlocks live in the save, not the ladder.
+local function isStoryUnlocked(profile: Types.Profile, id: string): boolean
+	if id == "climb" then
+		local climb = profile.climb
+		return climb ~= nil and climb.unlocked == true
+	end
+	return false
+end
+
+-- Ladder looks (Progression.LevelCosmetics, e.g. the L25 Hero Badge). ShopService owns cosmetics;
+-- without it (a place that does not load it) the look is still recorded so it is never lost.
+local function grantLevelCosmetic(player: Player, profile: Types.Profile, id: string)
+	if profile.cosmetics.owned[id] then
+		return
+	end
+	local ShopService = services().ShopService
+	if ShopService and ShopService.grantCosmetic then
+		ShopService.grantCosmetic(player, id, "level")
+		return
+	end
+	if (Shop.Cosmetics :: any)[id] == nil then
+		return
+	end
+	profile.cosmetics.owned[id] = true
+	StateEvents.send(player, SE.CosmeticsChanged, {
+		owned = table.clone(profile.cosmetics.owned),
+		equipped = table.clone(profile.cosmetics.equipped),
+	})
+	toast(player, "milestone", Toasts.milestone)
+	markDirty(player, "cosmetic")
+end
+
+-- Every ladder look up to `level` (catch-up on load covers heroes that got there earlier).
+local function grantLevelCosmetics(player: Player, profile: Types.Profile, level: number)
+	for need, id in Progression.LevelCosmetics :: { [number]: string } do
+		if level >= need then
+			grantLevelCosmetic(player, profile, id)
+		end
+	end
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -263,6 +309,10 @@ function ProgressionService.highestHeroLevel(player: Player): number
 end
 
 function ProgressionService.isUnlocked(player: Player, unlockId: string): boolean
+	if (Progression.StoryUnlocks :: any)[unlockId] ~= nil then
+		local profile = getProfile(player)
+		return profile ~= nil and isStoryUnlocked(profile, unlockId)
+	end
 	local need = unlockLevel[unlockId]
 	if need == nil then
 		return false
@@ -379,7 +429,14 @@ local function applyLevels(player: Player, fromLevel: number, toLevel: number, p
 	for _, entry in gained do
 		fire(levelUpCallbacks, "onLevelUp", player, entry.level, entry.unlocks)
 	end
+	if profile then
+		grantLevelCosmetics(player, profile, toLevel)
+	end
 	markDirty(player, "levelUp:" .. reason)
+	local Analytics = s.AnalyticsService
+	if Analytics then
+		Analytics.event(player, "levelUp:" .. tostring(toLevel))
+	end
 
 	-- A level-up in the hub (Daily rewards, a debug grant) may open a card: offer it right away.
 	-- In a run the next room clear offers it (never mid-fight).
@@ -397,9 +454,14 @@ function ProgressionService.addXp(player: Player, amount: number, reason: string
 	if profile == nil or hero == nil then
 		return
 	end
+	local whole = math.floor(amount)
+	if hero.level >= LEVEL_CAP and ceilingOf(player) >= LEVEL_CAP then
+		ProgressionService._addCapXp(player, hero, whole)
+		return
+	end
 	local prevHighest = highestOf(profile)
 	local oldLevel = hero.level
-	local level, xp, gained = Xp.add(hero.level, hero.xp, math.floor(amount), ceilingOf(player), Progression.XpCurve)
+	local level, xp, gained = Xp.add(hero.level, hero.xp, whole, ceilingOf(player), Progression.XpCurve)
 	hero.xp = xp
 	if gained > 0 then
 		hero.level = level
@@ -408,6 +470,36 @@ function ProgressionService.addXp(player: Player, amount: number, reason: string
 		ProgressionService.pushStats(player)
 		markDirty(player, "xp")
 	end
+end
+
+-- After the cap (02 §4.1): the bar keeps filling and every full bar pays a Gold Cache (no power).
+function ProgressionService._addCapXp(player: Player, hero: Types.HeroSave, amount: number)
+	local need = Xp.toNext(LEVEL_CAP, Progression.XpCurve)
+	local xp = hero.xp + amount
+	if xp ~= xp or xp == math.huge then
+		xp = 0 -- never trust a non-finite bar; one lost cache beats a frozen server
+	end
+	-- Divide instead of looping: a huge amount must not spin the thread.
+	local caches = math.max(0, math.floor(xp / need))
+	xp -= caches * need
+	hero.xp = xp
+	if caches > 0 then
+		local pile = (Loot.Gold :: any)[Progression.CapGoldCache]
+		local Inventory = services().InventoryService
+		if pile and Inventory then
+			-- The mean pile, no jitter: a cache is a promise, not a roll.
+			local gold = caches * math.max(1, math.floor(pile.base + pile.perLevel * LEVEL_CAP))
+			local x, z = nil, nil
+			local Combat = services().CombatService
+			local state = Combat and Combat.getPlayerState(player)
+			if state then
+				x, z = state.x, state.z
+			end
+			Inventory.addGold(player, gold, "capCache", x, z)
+		end
+	end
+	ProgressionService.pushStats(player)
+	markDirty(player, "xp")
 end
 
 function ProgressionService.ensureLevel(player: Player, level: number, reason: string)
@@ -456,6 +548,36 @@ function ProgressionService._catchUpUnlocks(player: Player)
 	end
 	if changed then
 		markDirty(player, "unlocksSeen")
+	end
+	grantLevelCosmetics(player, profile, highestOf(profile))
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- [v3] Story unlocks (05 §3 "Story complete"): Progression.StoryUnlocks ids, granted by the story,
+-- never by a level. "climb" opens Prism Climb on the Map.
+
+function ProgressionService.grantStoryUnlock(player: Player, id: string)
+	local def = (Progression.StoryUnlocks :: any)[id]
+	local profile = getProfile(player)
+	if def == nil or profile == nil or isStoryUnlocked(profile, id) then
+		return
+	end
+	if id == "climb" then
+		local climb = profile.climb :: Types.ClimbSave
+		climb.unlocked = true
+		StateEvents.send(player, SE.Unlock, { id = id })
+		StateEvents.send(player, SE.ClimbState, {
+			unlocked = true,
+			bestFloor = climb.bestFloor,
+			bestTime = climb.bestTime,
+		})
+		toast(player, "climbUnlocked", def.toast)
+		markDirty(player, "climb")
+		local Analytics = services().AnalyticsService
+		if Analytics then
+			Analytics.funnel(player, Protocol.Funnel.StoryComplete)
+			Analytics.event(player, "storyUnlock:" .. id)
+		end
 	end
 end
 
