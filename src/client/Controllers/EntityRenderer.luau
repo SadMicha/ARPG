@@ -201,7 +201,7 @@ local function newData(typeId: number, radius: number): ModelData
 	local hpBack = Instance.new("Frame")
 	hpBack.Name = "HpBack"
 	hpBack.AnchorPoint = Vector2.new(0.5, 1)
-	hpBack.Position = UDim2.new(0.5, 0, 1, 0)
+	hpBack.Position = UDim2.fromScale(0.5, 1)
 	hpBack.Size = UDim2.new(0.8, 0, 0, 8)
 	hpBack.BackgroundColor3 = INK
 	hpBack.BorderSizePixel = 0
