@@ -1,0 +1,4 @@
+# Luau tooling (StyLua line_endings = Unix) needs LF everywhere, also on Windows checkouts.
+* text=auto eol=lf
+*.rbxl binary
+*.rbxm binary

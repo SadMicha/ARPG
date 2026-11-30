@@ -10,11 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       LUAU_VERSION: "0.650"
-      LUAU_LSP_VERSION: "1.38.1"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rojo, Selene and StyLua (aftman.toml)
+      - name: Install Rojo, Selene, StyLua, Lune and luau-lsp (aftman.toml)
         uses: ok-nick/setup-aftman@v0.4.2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -35,12 +34,12 @@ jobs:
 
       - name: Strict type check (luau-lsp)
         # --!strict is only verified across modules with a sourcemap and the Roblox definitions.
+        # luau-lsp comes from aftman.toml; the definitions file must match its version.
         run: |
-          curl -sSfL -o luau-lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux.zip"
-          unzip -o luau-lsp.zip -d "$HOME/luau-lsp"
-          curl -sSfL -o globalTypes.d.luau "https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/${LUAU_LSP_VERSION}/scripts/globalTypes.d.luau"
+          version="$(luau-lsp --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+          curl -sSfL -o globalTypes.d.luau "https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/${version}/scripts/globalTypes.d.luau"
           rojo sourcemap default.project.json -o sourcemap.json
-          "$HOME/luau-lsp/luau-lsp" analyze --sourcemap=sourcemap.json --definitions=globalTypes.d.luau --base-luaurc=.luaurc src
+          luau-lsp analyze --sourcemap=sourcemap.json --definitions=globalTypes.d.luau --base-luaurc=.luaurc src
 
       - name: Install the Luau CLI
         run: |

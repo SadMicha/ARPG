@@ -3,3 +3,5 @@
 rojo = "rojo-rbx/rojo@7.4.4"
 selene = "Kampfkarren/selene@0.31.0"
 stylua = "JohnnyMorganz/StyLua@2.6.0"
+lune = "lune-org/lune@0.10.4"
+luau-lsp = "JohnnyMorganz/luau-lsp@1.70.0"

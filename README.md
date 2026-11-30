@@ -57,16 +57,16 @@ The live game has three places in one experience. Each place has its own project
 
 ## 4. Checks before every push
 
-Run the same checks as CI (`.github/workflows/ci.yml`):
+One command runs everything CI runs (`.github/workflows/ci.yml`): StyLua, Selene, `rojo build` of all four places,
+the Logic/Config tests (Lune locally, the official Luau CLI in CI), the no-debug-remotes check and the luau-lsp strict
+type check.
 
 ```sh
-stylua --check src tests                 # formatting
-selene src tests                         # lint (CI treats warnings as errors)
-rojo build default.project.json -o build/dev.rbxlx
-luau tests/run.luau                      # Logic and Config tests (official Luau CLI)
+bash scripts/check.sh          # check
+bash scripts/check.sh --fix    # format with StyLua first, then check
 ```
 
-CI also runs the luau-lsp strict type check and builds all four projects.
+On Windows run it from Git Bash. Line endings are LF everywhere (`.gitattributes`); StyLua fails on CRLF files.
 
 ## 5. Project layout
 
