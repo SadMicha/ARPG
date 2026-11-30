@@ -45,16 +45,16 @@
 | 3 | Skills | Each hero has 4 skills, one for each button. | `02` §2 |
 | 4 | Sparks | Some levels give you a card: pick 1 of 2 upgrades for a skill or your Special. | `02` §3 |
 | 5 | Levels & Power | Beat monsters to level up, and ⚡ Power shows how strong you are. | `02` §4 |
-| 6 | Loot | A green ▲ means better, and junk turns into Gold by itself. | `03` §2–§5 |
+| 6 | Loot | A green ▲ means better, junk turns into Gold by itself, and a cleared room sends your loot to you. | `03` §2–§5, §3.1 below |
 | 7 | Legendaries | Orange items have one special power that changes how one thing works. | `03` §4 |
-| 8 | Bag & Stash | Your Bag holds 30 items, and the Stash in the hub holds the rest. | `03` §6 |
+| 8 | Bag & Stash | Your Bag holds 30 items, and the Stash in the hub holds the rest; **Equip Best** wears every ▲ in one tap. | `03` §6, §3.1 below |
 | 9 | Forge | Spend Gold to make an item stronger. | `03` §7 |
 | 10 | Hub | The safe town where you get ready, show off and pick where to go. | `04` §2 |
 | 11 | Map & Zones | Tap an island, pick a zone, follow the golden path and beat the boss. | `04` §3 |
 | 12 | Daily Goals | Finish 3 small goals a day for bonus loot. | `04` §6 |
 | 13 | Party | Play with up to 3 friends, and everyone gets their own loot. | `04` §7 |
 | 14 | Prism Climb | After the story, climb numbered floors that get harder and drop better loot. | `04` §8 |
-| 15 | Welcome Gifts | Come back each day of your first week for a free gift. | `07` §2.3 |
+| 15 | Welcome Gifts | Come back each day of your first week for a free gift; you can already see tomorrow's. | `07` §2.3, §3.1 below |
 | 16 | Show-off Stage | Stand on the stage in the hub so everyone can see your hero. | `07` §3.3 |
 | 17 | Shop | Robux buys looks and storage, never strength. | `07` §4 |
 | 18 | Season Pass *(Season 1)* | Playing fills a bar, and every step gives you a cool look. | `07` §2.4 |
@@ -79,6 +79,18 @@
 | Retention | Daily Goals, Welcome Gifts | Season Pass from Season 1 (4–6 weeks after launch) |
 | Shop | Supporter pass, Stash tabs, 6–9 fixed cosmetics | Season Pass, rotation, bundle |
 | Live-ops | Art-free toggles (Gold Rush, Double Goals), kill switches | Seasons every 10–12 weeks; mini-events once the team has ≥ 4 people |
+
+### 3.1 Beta additions (design team, 2026-11-30; overrule in `DECISIONS.md` §F)
+
+Small upgrades to existing systems, aimed at young mobile players. None adds a new menu, currency or word except "Equip Best" and "Lantern".
+
+| Addition | One sentence | Rules |
+|---|---|---|
+| **Loot Sweep** (Loot) | When a room is clear, your loot flies to you. | Server-side: every item that dropped for you in that room and is still on the ground goes to your Bag (junk still auto-sells). Bag full → the item stays on the ground with the "Bag full" bubble. Not in the prologue before the first equip beat (the player must walk to that first drop). Never takes another player's loot (loot is per player anyway). |
+| **Equip Best** (Bag) | One tap wears your best gear. | A Bag button that equips the highest-Power item per slot for the current hero. It appears only after the player's first manual equip (the guided moment stays). It never swaps out an equipped Legendary. Same validation as Equip. |
+| **Lumi's Lantern** (Bosses) | Lose to a story boss twice and Lumi lends you a lantern for the next try. | After 2 party wipes in a row on the same story boss or mini-boss, the next attempt gives every party member +25% max Health and +15% Damage, shown as a lantern icon on the HUD and a one-line Lumi bubble. Resets on a win. **Never in Prism Climb** (leaderboard fairness). Tracked per player in the save. |
+| **Tomorrow's gift** (Welcome Gifts) | You can see tomorrow's gift before you leave. | The Welcome Gifts card shows tomorrow's gift as a silhouette with "Tomorrow!". No timers, no push. |
+| **Founder** (Beta) | Everyone who plays the Beta keeps a Founder nameplate. | Granted on any Beta login (`DECISIONS.md` C1); survives the launch wipe. |
 
 Milestones and build order: **`ROADMAP.md`**.
 

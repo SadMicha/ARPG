@@ -114,6 +114,7 @@ The two riskiest unknowns are tested before any gameplay work (`06` §23).
 - [ ] **LiveConfig** with kill switches and the Gold Rush / Double Goals toggles.
 - [ ] Music: Coralcrest Shores (5 launch tracks total).
 - [ ] Public **open Beta** with a "Beta" label; Founder nameplate for every Beta player.
+- [ ] Beta additions (`GDD.md` §3.1): **Loot Sweep**, **Equip Best**, **Lumi's Lantern**, **Tomorrow's gift**.
 
 ### Roblox systems (build order)
 1. Projectile spawn/end events (reliable) + client flight simulation for Vela; CombatEvents priority dropping.
@@ -121,7 +122,7 @@ The two riskiest unknowns are tested before any gameplay work (`06` §23).
 3. Prism Climb in `ZoneService` (floor scaling, Twists from `Config/Twists`).
 4. `OrderedDataStore` board (`ClimbBoard_S{season}`), cached reads, server-side clear validation.
 5. `ShopService` (`MarketplaceService`, idempotent `ProcessReceipt`, `UserOwnsGamePassAsync`, `PromptGamePassPurchaseFinished`).
-6. `ConfigService` (`LiveConfig` DataStore key, 60 s refresh, `MessagingService` ping).
+6. `LiveConfigService` (Roblox experience configs when available, else the `LiveConfig` DataStore key; 60 s refresh, `MessagingService` ping).
 7. `PolicyService` checks, `LocalizationService` tables.
 8. CI step that strips/blocks debug remotes in public place builds.
 

@@ -102,6 +102,18 @@ These came from the two critiques and are now in the docs. Overrule any of them 
 | Live-ops | Seasons every 10–12 weeks, 20 steps, 1 premium skin | `04` §9, `07` §2.4 |
 | Second hero start | Level 6 in the hub, no prologue replay | `02` §1.2 |
 
+## F. Added by the design team for Beta (2026-11-30)
+
+Overrule any of these by writing it here; rules in `GDD.md` §3.1.
+
+| Addition | Why |
+|---|---|
+| **Loot Sweep** on room clear | On a phone, hunting small labels between fights is the slowest, least fun part of the loop; walking-pickup still works mid-fight. |
+| **Equip Best** button | Kids compare 6 slots slowly; the ▲ already tells them what is better, so one tap does what they would do anyway. Hidden until the first guided equip. |
+| **Lumi's Lantern** after 2 boss wipes | The MVP exit check wants ≥ 80% to beat bosses without help; a soft, visible assist beats players quitting. Off in Prism Climb so the leaderboard stays fair. |
+| **Tomorrow's gift** preview | Cheap D1 lever that needs no timers or notifications. |
+| Server module named **`LiveConfigService`**, not `ConfigService` | Roblox ships an engine service called `ConfigService` (experience configs); the name clash would confuse every reader. It reads Roblox's experience configs when available and falls back to the `LiveConfig` DataStore key (`ROADMAP.md` Beta). |
+
 ## Open questions
 
 - Who signs off a decision (Creative Director, producer, or the owner alone)?
