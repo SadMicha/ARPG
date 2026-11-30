@@ -79,7 +79,7 @@ local PrologueWaves: { [string]: { Wave } } = {
 			levelOnClear = 6,
 		},
 	},
-	}
+}
 
 -- Tutorial beats (see Zones.Beats below).
 local Beats: { Beat } = {
