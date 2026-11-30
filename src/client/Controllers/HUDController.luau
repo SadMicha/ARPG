@@ -286,7 +286,7 @@ local function newActionButton(
 
 	-- ✦ = a Spark is picked for this skill, "!" = one waits (02 §3, 05 §8 "no ! spam").
 	local sparkBadge =
-		Widgets.label(toy.button, "Spark", "", 18, UDim2.fromOffset(26, 26), UDim2.new(0, -6, 0, -6), true)
+		Widgets.label(toy.button, "Spark", "", 18, UDim2.fromOffset(26, 26), UDim2.fromOffset(-6, -6), true)
 	sparkBadge.ZIndex = 11
 	sparkBadge.Visible = false
 

@@ -454,14 +454,14 @@ local function applyRunData(data: any)
 			stroke.Color = Theme.Elite
 		end
 		runRoomsTrove:Add(tile)
-		local glyph = Widgets.label(tile, "Icon", icon, 38, UDim2.new(1, 0, 0.7, 0), nil, true)
+		local glyph = Widgets.label(tile, "Icon", icon, 38, UDim2.fromScale(1, 0.7), nil, true)
 		glyph.TextTransparency = if cleared and not current then 0.4 else 0
 		local caption = Widgets.label(
 			tile,
 			"Caption",
 			if current then "You" else tostring(i),
 			18,
-			UDim2.new(1, 0, 0.3, 0),
+			UDim2.fromScale(1, 0.3),
 			UDim2.fromScale(0, 0.68),
 			true
 		)
@@ -655,10 +655,10 @@ local function buildHubView()
 		)
 		toy.button.LayoutOrder = i
 		toy.label.Visible = false
-		local title = Widgets.label(toy.face, "Title", "", 34, UDim2.new(1, 0, 0.55, 0), nil, true)
+		local title = Widgets.label(toy.face, "Title", "", 34, UDim2.fromScale(1, 0.55), nil, true)
 		title.ZIndex = 4
 		Widgets.noStroke(title)
-		local power = Widgets.label(toy.face, "Power", "", 22, UDim2.new(1, 0, 0.4, 0), UDim2.fromScale(0, 0.52), true)
+		local power = Widgets.label(toy.face, "Power", "", 22, UDim2.fromScale(1, 0.4), UDim2.fromScale(0, 0.52), true)
 		power.ZIndex = 4
 		local badge =
 			Widgets.label(toy.face, "Cleared", "🏁", 22, UDim2.fromOffset(30, 30), UDim2.new(1, -32, 0, 2), true)

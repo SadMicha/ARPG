@@ -340,7 +340,7 @@ local function build()
 		)
 		toy.button.ZIndex = 21
 		toy.label.Visible = false
-		local icon = Widgets.label(toy.face, "Icon", lineIcon(i), 34, UDim2.new(1, 0, 0.55, 0), nil, true)
+		local icon = Widgets.label(toy.face, "Icon", lineIcon(i), 34, UDim2.fromScale(1, 0.55), nil, true)
 		icon.ZIndex = 4
 		local image = lineImage(i)
 		if image then

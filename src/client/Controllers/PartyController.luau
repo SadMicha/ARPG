@@ -292,9 +292,9 @@ local function memberCard(m: Types.PartyMemberView?, order: number, iAmLeader: b
 	cardsTrove:Add(card)
 	if m == nil then
 		stroke.Transparency = 0.6
-		local plus = Widgets.label(card, "Empty", "+", 40, UDim2.new(1, 0, 0.6, 0), nil, true)
+		local plus = Widgets.label(card, "Empty", "+", 40, UDim2.fromScale(1, 0.6), nil, true)
 		plus.TextTransparency = 0.5
-		local hint = Widgets.label(card, "Hint", "Invite", 18, UDim2.new(1, 0, 0.3, 0), UDim2.fromScale(0, 0.6), false)
+		local hint = Widgets.label(card, "Hint", "Invite", 18, UDim2.fromScale(1, 0.3), UDim2.fromScale(0, 0.6), false)
 		hint.TextTransparency = 0.4
 		return
 	end
@@ -832,13 +832,13 @@ local function buildPanel()
 	trove:Connect(leaveToy.button.Activated, onLeave)
 
 	sectionTitle(scroll, "PlayersTitle", "Players here", 5)
-	playersList = Widgets.frame(scroll, "Players", UDim2.new(1, 0, 0, 0))
+	playersList = Widgets.frame(scroll, "Players", UDim2.fromScale(1, 0))
 	playersList.AutomaticSize = Enum.AutomaticSize.Y
 	playersList.LayoutOrder = 6
 	vlist(playersList, 6)
 
 	sectionTitle(scroll, "BoardTitle", "Open parties on this server", 7)
-	boardList = Widgets.frame(scroll, "Board", UDim2.new(1, 0, 0, 0))
+	boardList = Widgets.frame(scroll, "Board", UDim2.fromScale(1, 0))
 	boardList.AutomaticSize = Enum.AutomaticSize.Y
 	boardList.LayoutOrder = 8
 	vlist(boardList, 6)
