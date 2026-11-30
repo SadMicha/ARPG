@@ -11,11 +11,12 @@
 local Trove = {}
 Trove.__index = Trove
 
--- Spelled out instead of typeof(setmetatable(...)): the inferred metatable type loses the
--- generic on Add when other modules copy it, so a Trove stops matching itself across modules.
+-- Spelled out instead of typeof(setmetatable(...)). Add is deliberately not generic: the old
+-- solver instantiates a generic method stored in a table type, after which a Trove no longer
+-- matches its own type across modules. Items are any cleanable value (see cleanItem).
 export type Trove = {
 	_items: { any },
-	Add: <T>(self: Trove, item: T) -> T,
+	Add: (self: Trove, item: any) -> any,
 	Connect: (self: Trove, signal: RBXScriptSignal, fn: (...any) -> ()) -> RBXScriptConnection,
 	Extend: (self: Trove) -> Trove,
 	Remove: (self: Trove, item: any) -> boolean,
@@ -30,7 +31,7 @@ function Trove.new(): Trove
 end
 
 -- Adds anything cleanable and returns it, so `local part = trove:Add(Instance.new("Part"))` works.
-function Trove.Add<T>(self: Trove, item: T): T
+function Trove.Add(self: Trove, item: any): any
 	table.insert(self._items, item)
 	return item
 end
