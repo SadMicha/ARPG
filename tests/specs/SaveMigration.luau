@@ -25,8 +25,19 @@ local function v1Save(): any
 		},
 		bag = { { id = 2, b = 5, r = 1, il = 2, s = { { 2, 90 } } } },
 		stash = { { id = 3, b = 7, r = 3, il = 4, s = { { 2, 100 } }, lk = true } },
-		world = { unlockedZones = { arenaReplay = true }, bossesBeaten = { crackshell = true }, storyStep = 0, badLuckMeter = 0 },
-		tutorial = { prologueDone = true, heroPicked = true, equipTaught = true, dodgeTaught = true, sparkTaught = false },
+		world = {
+			unlockedZones = { arenaReplay = true },
+			bossesBeaten = { crackshell = true },
+			storyStep = 0,
+			badLuckMeter = 0,
+		},
+		tutorial = {
+			prologueDone = true,
+			heroPicked = true,
+			equipTaught = true,
+			dodgeTaught = true,
+			sparkTaught = false,
+		},
 		settings = { shake = "full" },
 		flags = { cheatScore = 0 },
 	}

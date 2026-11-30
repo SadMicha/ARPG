@@ -57,7 +57,7 @@ function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
 	end
 
 	local function show(heroId: string): boolean
-		local model = models[heroId]
+		local model: Model? = models[heroId]
 		if model == nil then
 			local template = templateFor(heroId)
 			if template == nil then

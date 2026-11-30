@@ -44,7 +44,11 @@ return function(t)
 			local differs = false
 			for seed = 1, 20 do
 				local c = makePlan(seed, "gw2")
-				if #c.rooms ~= #a.rooms or c.rooms[1].layoutId ~= a.rooms[1].layoutId or c.rooms[1].mirror ~= a.rooms[1].mirror then
+				if
+					#c.rooms ~= #a.rooms
+					or c.rooms[1].layoutId ~= a.rooms[1].layoutId
+					or c.rooms[1].mirror ~= a.rooms[1].mirror
+				then
 					differs = true
 				end
 			end
@@ -70,7 +74,9 @@ return function(t)
 							expect(room.trail[#room.trail]).toBeCloseTo(room.exitZ)
 						end
 						for k = 3, #room.trail, 2 do
-							local d = math.sqrt((room.trail[k] - room.trail[k - 2]) ^ 2 + (room.trail[k + 1] - room.trail[k - 1]) ^ 2)
+							local d = math.sqrt(
+								(room.trail[k] - room.trail[k - 2]) ^ 2 + (room.trail[k + 1] - room.trail[k - 1]) ^ 2
+							)
 							expect(d).toBeLessThanOrEqual(run.trailSpacing + 1e-6)
 						end
 						-- packs stand on the floor
@@ -114,7 +120,9 @@ return function(t)
 							expect(n).toBeGreaterThanOrEqual(run.fightRoomEnemies[1])
 							expect(n).toBeLessThanOrEqual(run.fightRoomEnemies[2])
 							expect(total(party.rooms[i]) > n).toBe(true)
-							expect(room.waves >= run.wavesPerFightRoom[1] and room.waves <= run.wavesPerFightRoom[2]).toBe(true)
+							expect(room.waves >= run.wavesPerFightRoom[1] and room.waves <= run.wavesPerFightRoom[2]).toBe(
+								true
+							)
 						end
 					end
 				end
@@ -151,7 +159,9 @@ return function(t)
 								local mod = Enemies.Elite.Modifiers[p.modifier :: number] :: any
 								expect(mod ~= nil).toBe(true)
 								if mod.archetypes then
-									expect(table.find(mod.archetypes, (Enemies :: any)[p.enemy].archetype) ~= nil).toBe(true)
+									expect(table.find(mod.archetypes, (Enemies :: any)[p.enemy].archetype) ~= nil).toBe(
+										true
+									)
 								end
 							end
 						end

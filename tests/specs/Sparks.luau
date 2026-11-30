@@ -10,7 +10,8 @@ return function(t)
 	describe("Sparks", function()
 		it("applies set, mul and add without touching Config", function()
 			local base = { id = "X", coef = 1, radius = 6, tags = { "a" } }
-			local out = SparkLogic.apply(base, { set = { halfAngleDeg = 180 }, mul = { coef = 0.8 }, add = { charges = 2 } })
+			local out =
+				SparkLogic.apply(base, { set = { halfAngleDeg = 180 }, mul = { coef = 0.8 }, add = { charges = 2 } })
 			expect(out.halfAngleDeg).toBe(180)
 			expect(out.coef).toBeCloseTo(0.8)
 			expect(out.charges).toBe(2)

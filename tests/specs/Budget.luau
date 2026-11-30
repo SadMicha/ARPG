@@ -61,7 +61,8 @@ return function(t)
 						local base = (Skills :: any)[hero.skills[slot]]
 						expect(base ~= nil).toBe(true)
 						for _, pick in PICKS do
-							local def = SparkLogic.applyPick(base, heroSparks[slot], if pick == "none" then nil else pick)
+							local def =
+								SparkLogic.applyPick(base, heroSparks[slot], if pick == "none" then nil else pick)
 							def = Legendary.resolveSkill(def, effects)
 							local plan = CastPlan.plan(def)
 							casts += 1
@@ -113,7 +114,8 @@ return function(t)
 		end)
 
 		it("really catches a bad Legendary (the test is not vacuous)", function()
-			local bad = { { slot = "Gloves", effect = { kind = "extraProjectiles", tag = "projectile", add = 9, max = 12 } } }
+			local bad =
+				{ { slot = "Gloves", effect = { kind = "extraProjectiles", tag = "projectile", add = 9, max = 12 } } }
 			local effects = Legendary.effectsFor("mox", { 1 }, bad :: any)
 			local def = Legendary.resolveSkill((Skills :: any).BoltWrench, effects)
 			expect(CastPlan.plan(def).projectiles > Budgets.MaxProjectilesPerCast).toBe(true)

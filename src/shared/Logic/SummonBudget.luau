@@ -18,7 +18,11 @@ export type SummonInfo = {
 	spawnedAt: number,
 }
 
-local function oldestWhere(summons: { SummonInfo }, skip: { [number]: boolean }, pred: (SummonInfo) -> boolean): SummonInfo?
+local function oldestWhere(
+	summons: { SummonInfo },
+	skip: { [number]: boolean },
+	pred: (SummonInfo) -> boolean
+): SummonInfo?
 	local best: SummonInfo? = nil
 	for _, s in summons do
 		if not skip[s.id] and not s.isGizmo and pred(s) then
@@ -72,9 +76,11 @@ function SummonBudget.evictFor(
 
 	-- 1. The skill's own cap (e.g. a third turret replaces the oldest turret).
 	while countOwner(ownerUserId, skillKind) >= skillMaxActive do
-		if not take(oldestWhere(summons, gone, function(s)
-			return s.ownerUserId == ownerUserId and s.kind == skillKind
-		end)) then
+		if
+			not take(oldestWhere(summons, gone, function(s)
+				return s.ownerUserId == ownerUserId and s.kind == skillKind
+			end))
+		then
 			return false, {}
 		end
 	end

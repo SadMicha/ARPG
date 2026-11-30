@@ -13,7 +13,13 @@ local BadLuck = {}
 
 export type RngLike = { chance: (self: any, p: number) -> boolean }
 
-function BadLuck.rollBoss(rng: RngLike, chance: number, meter: number, pityAt: number, guaranteed: boolean): (boolean, number)
+function BadLuck.rollBoss(
+	rng: RngLike,
+	chance: number,
+	meter: number,
+	pityAt: number,
+	guaranteed: boolean
+): (boolean, number)
 	-- Roll first so the RNG sequence does not depend on the meter (reproducible tests).
 	local lucky = rng:chance(chance)
 	if guaranteed or lucky or meter >= pityAt then

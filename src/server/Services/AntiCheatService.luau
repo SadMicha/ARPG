@@ -414,10 +414,9 @@ local function onIntent(player: Player, action: any, arg: any)
 	local fn = intentHandlers[action]
 	if fn then
 		-- A handler error must not kill the remote connection for everyone.
-		local okCall, err = pcall(fn, player, clean)
-		if not okCall then
+		xpcall(fn, function(err: unknown)
 			warn("[AntiCheat] Intent handler", action, "failed:", err)
-		end
+		end, player, clean)
 	end
 end
 

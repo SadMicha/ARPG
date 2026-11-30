@@ -30,7 +30,10 @@ return function(t)
 			local effects = Legendary.effectsFor("mox", { lpOf("TwinsparkGloves") }, list)
 			local wrench = Legendary.resolveSkill(Skills.BoltWrench, effects)
 			expect(CastPlan.plan(wrench).projectiles).toBe(3)
-			local many = Legendary.resolveSkill({ id = "X", shape = "projectile", projectiles = 4, tags = { "projectile" } }, effects)
+			local many = Legendary.resolveSkill(
+				{ id = "X", shape = "projectile", projectiles = 4, tags = { "projectile" } },
+				effects
+			)
 			expect(many.projectiles).toBe(5)
 			local melee = Legendary.resolveSkill(Skills.HammerSwing, effects)
 			expect(CastPlan.plan(melee).projectiles).toBe(0)
@@ -70,7 +73,8 @@ return function(t)
 		end)
 
 		it("counts summons per hero including Gizmo", function()
-			local defs = { Skills.BoltWrench, { summon = "turret", maxActive = 3 }, Skills.MagnetMine, Skills.MegaGizmo }
+			local defs =
+				{ Skills.BoltWrench, { summon = "turret", maxActive = 3 }, Skills.MagnetMine, Skills.MegaGizmo }
 			expect(CastPlan.summonPeak(defs :: any, "gizmo")).toBe(4)
 			expect(CastPlan.summonPeak({ Skills.HammerSwing } :: any, nil)).toBe(0)
 		end)

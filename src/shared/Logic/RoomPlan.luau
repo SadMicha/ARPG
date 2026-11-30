@@ -141,14 +141,7 @@ local function modifierChoices(enemies: any, archetype: string): { number }
 	return out
 end
 
-local function addPack(
-	packs: { Pack },
-	tpl: any,
-	wave: number,
-	x: number,
-	z: number,
-	opts: Opts
-)
+local function addPack(packs: { Pack }, tpl: any, wave: number, x: number, z: number, opts: Opts)
 	local count = scaled(tpl.count, opts.partySize, opts.enemiesPerExtra)
 	table.insert(packs, {
 		wave = wave,

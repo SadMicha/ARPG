@@ -1098,7 +1098,11 @@ local function updateProjectiles(now: number)
 			projEnds[#projEnds] = nil
 			local live = liveProjectiles[e.owner]
 			if live then
-				liveProjectiles[e.owner] = if live > 1 then live - 1 else nil
+				if live > 1 then
+					liveProjectiles[e.owner] = live - 1
+				else
+					liveProjectiles[e.owner] = nil
+				end
 			end
 			Entity.sendProjectile(e.players, { op = "end", id = e.id, hit = e.hit })
 		else
@@ -1125,7 +1129,7 @@ end
 -- Ground circle skills: Leap Slam, Anvil Drop (+ Triple Drop / Anvil Wall), Magnet Mine.
 local function castCircle(
 	player: Player,
-	priv: Priv,
+	_priv: Priv,
 	skill: Def,
 	tx: number,
 	tz: number,
@@ -1188,7 +1192,7 @@ local function spawnFromPlan(
 	return r
 end
 
-local function castBuff(player: Player, priv: Priv, skill: Def): boolean
+local function castBuff(player: Player, _priv: Priv, skill: Def): boolean
 	local Entity = entity()
 	local gizmo = if Entity and Entity.getGizmo then Entity.getGizmo(player) else nil
 	if gizmo == nil then

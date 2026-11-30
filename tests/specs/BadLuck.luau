@@ -2,12 +2,16 @@
 local BadLuck = require("../../src/shared/Logic/BadLuck")
 local Loot = require("../../src/shared/Config/Loot")
 
-local never = { chance = function(_self: any, _p: number): boolean
-	return false
-end }
-local always = { chance = function(_self: any, _p: number): boolean
-	return true
-end }
+local never = {
+	chance = function(_self: any, _p: number): boolean
+		return false
+	end,
+}
+local always = {
+	chance = function(_self: any, _p: number): boolean
+		return true
+	end,
+}
 
 return function(t)
 	local describe, it, expect = t.describe, t.it, t.expect

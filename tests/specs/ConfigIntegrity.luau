@@ -66,20 +66,20 @@ return function(t)
 
 		it("gives every playable hero four valid skills on the right slots", function()
 			for _, heroId in Heroes.Playable do
-			local brann = (Heroes :: any)[heroId]
-			expect(brann.playable).toBe(true)
-			for _, slotKey in Protocol.SlotKey do
-				local id = (brann.skills :: any)[slotKey]
-				local def = (Skills :: any)[id]
-				expect(def ~= nil).toBe(true)
-				expect(def.slot).toBe(slotKey)
-				expect(wordCount(def.description)).toBeLessThanOrEqual(15)
-				if slotKey ~= "attack" then
-					expect(def.cooldown >= 5 and def.cooldown <= 30).toBe(true)
-				else
-					expect(def.interval ~= nil).toBe(true)
+				local brann = (Heroes :: any)[heroId]
+				expect(brann.playable).toBe(true)
+				for _, slotKey in Protocol.SlotKey do
+					local id = (brann.skills :: any)[slotKey]
+					local def = (Skills :: any)[id]
+					expect(def ~= nil).toBe(true)
+					expect(def.slot).toBe(slotKey)
+					expect(wordCount(def.description)).toBeLessThanOrEqual(15)
+					if slotKey ~= "attack" then
+						expect(def.cooldown >= 5 and def.cooldown <= 30).toBe(true)
+					else
+						expect(def.interval ~= nil).toBe(true)
+					end
 				end
-			end
 			end
 		end)
 

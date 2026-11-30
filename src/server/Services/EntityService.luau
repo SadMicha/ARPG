@@ -934,7 +934,11 @@ function EntityService.applyDamage(record: Types.EnemyRecord, amount: number, at
 		local absorbed = math.min(shield, dmg)
 		dmg -= absorbed
 		shield -= absorbed
-		shields[record] = if shield > 0 then shield else nil
+		if shield > 0 then
+			shields[record] = shield
+		else
+			shields[record] = nil
+		end
 	end
 	record.hp -= dmg
 	record.flashUntil = os.clock() + HIT_FLASH_SECONDS
@@ -1077,7 +1081,11 @@ function EntityService.setTimeScale(scale: number, roomId: string?)
 		return
 	end
 	-- The lag is kept at scale 1: timers already set in this room's clock must stay valid.
-	roomScale[roomId] = if scale == 1 then nil else scale
+	if scale == 1 then
+		roomScale[roomId] = nil
+	else
+		roomScale[roomId] = scale
+	end
 	sendToRoom(roomId, SE.TimeScale, { scale = scale, roomId = roomId })
 end
 
