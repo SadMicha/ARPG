@@ -1,7 +1,7 @@
 export const meta = {
   name: 'build-milestone',
   description: 'Build a roadmap milestone in Luau: foundation contract, parallel system builders, review, fix',
-  whenToUse: 'Implement a ROADMAP.md milestone. Default args build the MVP; pass {milestone, builders:[{key, owns, task}]} for later milestones.',
+  whenToUse: 'Implement a ROADMAP.md milestone. Default args build the MVP; for later milestones pass {milestone, foundationTask, flowCheck, builders:[{key, owns, task}]}.',
   phases: [
     { title: 'Foundation', detail: 'project scaffold, Types, Protocol, Config, pure Logic + tests, ARCHITECTURE contract' },
     { title: 'Build', detail: 'one builder per system group, disjoint files' },
@@ -47,23 +47,9 @@ const DEFAULT_BUILDERS = [
 ]
 
 const BUILDERS = (args && args.builders) || DEFAULT_BUILDERS
+const FLOW_CHECK = (args && args.flowCheck) || 'can a new player go: spawn -> first kill -> loot -> equip -> skills unlock -> dodge lesson -> boss -> portal -> hub stub -> rejoin with save?'
 
-const SUMMARY = {
-  type: 'object',
-  properties: {
-    files: { type: 'array', items: { type: 'string' } },
-    summary: { type: 'string' },
-    contract_gaps: { type: 'array', items: { type: 'string' }, description: 'Anything you needed from another owner that the contract did not provide' },
-  },
-  required: ['files', 'summary', 'contract_gaps'],
-}
-
-// ---------- Foundation: one author for the shared contract ----------
-phase('Foundation')
-const foundation = await agent(`
-You are the technical lead. ${RULES}
-
-First read docs/concept/ROADMAP.md, GDD.md, and the parts of 01/02/03/05/06 the milestone needs. Then write the shared
+const DEFAULT_FOUNDATION_TASK = `First read docs/concept/ROADMAP.md, GDD.md, and the parts of 01/02/03/05/06 the milestone needs. Then write the shared
 foundation every other engineer builds against (they work in parallel and only see what you write):
 1. Rojo: default.project.json (one place for this milestone, StreamingEnabled set in Workspace properties), selene.toml
    (std = "roblox"), stylua.toml, .gitignore, aftman.toml (rojo, selene, stylua), and .github/workflows/ci.yml running
@@ -90,6 +76,25 @@ foundation every other engineer builds against (they work in parallel and only s
    functions with Luau signatures, which remotes/StateEvents it sends or receives, and which Config it reads. Include the
    registry convention (Init(registry) where registry.Services.X / registry.Controllers.X give access to peers).
    Services/controllers to specify: ${BUILDERS.map(b => b.owns).join(' | ')}
+`
+const FOUNDATION_TASK = (args && args.foundationTask) ? `${args.foundationTask}\nServices/controllers the builders own: ${BUILDERS.map(b => b.owns).join(' | ')}\n` : DEFAULT_FOUNDATION_TASK
+
+const SUMMARY = {
+  type: 'object',
+  properties: {
+    files: { type: 'array', items: { type: 'string' } },
+    summary: { type: 'string' },
+    contract_gaps: { type: 'array', items: { type: 'string' }, description: 'Anything you needed from another owner that the contract did not provide' },
+  },
+  required: ['files', 'summary', 'contract_gaps'],
+}
+
+// ---------- Foundation: one author for the shared contract ----------
+phase('Foundation')
+const foundation = await agent(`
+You are the technical lead. ${RULES}
+
+${FOUNDATION_TASK}
 Do NOT write those services/controllers yourself. Return the files you wrote and a summary.`, { label: 'tech-lead', schema: SUMMARY })
 
 // ---------- Build: parallel builders, disjoint file ownership ----------
@@ -132,8 +137,7 @@ You are the integration checker. Five engineers built src/ in parallel against d
 where the pieces do not fit: requires of paths/modules that do not exist, functions called that are not defined or with
 the wrong arguments, remotes/StateEvent kinds/Protocol enums used inconsistently between sender and receiver, Config keys
 read that do not exist, services never initialized by Main, UI that calls controllers that do not exist, and gameplay
-flow breaks (can a new player go: spawn -> first kill -> loot -> equip -> skills unlock -> dodge lesson -> boss -> portal
--> hub stub -> rejoin with save?). Also these reported contract gaps: ${JSON.stringify(GAPS)}
+flow breaks (${FLOW_CHECK}). Also these reported contract gaps: ${JSON.stringify(GAPS)}
 Report concrete findings with file, line and fix.`, { label: 'integration-check', phase: 'Review', schema: FINDINGS }),
 ])).filter(Boolean)
 
