@@ -1,0 +1,9 @@
+std = "roblox"
+
+# tests/ runs under the plain Luau CLI; string requires are fine there.
+exclude = ["build/*"]
+
+[lints]
+# Luau type-only modules (Types.luau) return an empty table on purpose.
+unused_variable = "warn"
+shadowing = "allow"

@@ -1,0 +1,39 @@
+--!strict
+-- Save layer rules (06 §19.1; DECISIONS: an in-repo session-locked DataStore wrapper with the
+-- ProfileStore rules). Zero requires.
+
+local Save = {
+	StoreName = "PlayerData_v1",
+	KeyPrefix = "P_", -- key = "P_" .. userId
+	SchemaVersion = 1,
+
+	-- Session lock: the profile records { jobId, leaseUntil }; another server may steal it only
+	-- after the lease expires. The owner renews it while the player is in the server.
+	LockLeaseSeconds = 120,
+	LockHeartbeatSeconds = 45,
+	LoadRetries = 5,
+	RetryBackoff = { 1, 2, 4, 8, 8 }, -- seconds between attempts
+
+	-- "Save soon": at most one write per key per MinWriteInterval (Roblox limit ~1 per 6 s),
+	-- and a dirty profile is written within SaveSoonDelay.
+	SaveSoonDelay = 8,
+	MinWriteInterval = 7,
+	AutosaveSeconds = 120,
+
+	MaxProfileBytes = 60000,
+
+	-- Loads, writes and shutdown.
+	GetProfileWaitSeconds = 10, -- Request GetProfile waits this long for the load
+	WriteRetries = 3, -- normal writes retry less than loads: a stuck write must not stall the scheduler
+	-- A release write (player left) keeps retrying up to LockLeaseSeconds: after that the lease is
+	-- gone anyway and another server may load the older copy.
+	ShutdownBudgetSeconds = 25, -- BindToClose gets 30 s from Roblox; keep a margin
+	SchedulerTickSeconds = 1, -- seconds between "save soon" checks
+	StoreWaitSeconds = 30, -- a load waits this long for GetDataStore to succeed before kicking
+	MaxItemId = 4294967295, -- u32 (Types.Item.id)
+
+	-- Studio without API access: keep profiles in memory so play-testing still works.
+	StudioMemoryFallback = true,
+}
+
+return Save

@@ -1,0 +1,25 @@
+# Rojo build output
+build/
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.rbxl.lock
+*.rbxlx.lock
+
+# Tool caches
+roblox.yml
+sourcemap.json
+Packages/
+ServerPackages/
+DevPackages/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local settings
+.claude/settings.local.json
+.env

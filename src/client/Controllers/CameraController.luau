@@ -1,0 +1,383 @@
+--!strict
+-- Fixed isometric follow camera (06 §6, ARCHITECTURE §6.2). Scriptable camera driven every render
+-- step: pitch 55°, yaw 45°, FOV 38, two zoom presets, follow smoothing with a small lead toward
+-- movement, capped screen shake and fading of Occluder-tagged walls. There is no rotation anywhere,
+-- so WASD stays predictable for kids (camera-relative movement keeps working off this CFrame).
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Types = require(Shared.Types)
+local Protocol = require(Shared.Net.Protocol)
+local StateEvents = require(Shared.Net.StateEvents)
+local ClientState = require(Shared.Net.ClientState)
+local CameraConfig = require(Shared.Config.Camera)
+local Trove = require(Shared.Util.Trove)
+
+-- Local constants that are not design numbers in Config/Camera (reported as gaps).
+local RENDER_STEP_NAME = "ShardfallCamera"
+local ZOOM_SMOOTHING = 0.35 -- seconds to settle on a new zoom preset
+local FOCUS_HEIGHT = 2 -- studs above the root: look at the hero's chest, not the feet
+local OCCLUSION_INTERVAL = 0.1 -- 10 Hz is plenty for fading walls
+local OCCLUSION_RADIUS = 1.5 -- spherecast radius so thin gaps do not flicker
+local MAX_OCCLUDER_HITS = 4
+local PINCH_THRESHOLD = 0.15 -- relative pinch scale change that flips the preset
+local SNAP_DISTANCE = 60 -- a jump this large (respawn/teleport) snaps instead of gliding
+
+local CameraController = {}
+
+local registry: Types.Registry
+local trove = Trove.new()
+
+local localPlayer = Players.LocalPlayer
+
+local zoomPreset = "near"
+local currentDistance = CameraConfig.Zoom.near
+local focusOverride: Vector3? = nil
+local smoothedFocus: Vector3? = nil
+
+-- Shake state: one decaying impulse; a new stronger one replaces a weaker one.
+local shakeAmplitude = 0
+local shakeStartedAt = 0
+local shakeSeed = 0
+
+-- Occluders currently faded: part -> true. Reused between scans.
+local fadedParts: { [BasePart]: boolean } = {}
+local hitThisScan: { [BasePart]: boolean } = {}
+local occlusionAccumulator = 0
+local raycastParams = RaycastParams.new()
+raycastParams.FilterType = Enum.RaycastFilterType.Include
+local occluderList: { Instance } = {}
+
+-- The view direction never changes, so precompute the unit offset from focus to camera.
+local pitch = math.rad(CameraConfig.PitchDeg)
+local yaw = math.rad(CameraConfig.YawDeg)
+local OFFSET_DIR = Vector3.new(math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch))
+
+local function currentRoot(): BasePart?
+	local character = localPlayer.Character
+	if character == nil then
+		return nil
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		return root
+	end
+	return nil
+end
+
+local function currentHumanoid(): Humanoid?
+	local character = localPlayer.Character
+	if character == nil then
+		return nil
+	end
+	return character:FindFirstChildOfClass("Humanoid")
+end
+
+local function shakeSetting(): string
+	local profile = ClientState.get()
+	if profile and profile.settings and type(profile.settings.shake) == "string" then
+		return profile.settings.shake
+	end
+	return "full"
+end
+
+local function rebuildOccluderFilter()
+	table.clear(occluderList)
+	for _, inst in CollectionService:GetTagged(Protocol.Tag.Occluder) do
+		if inst:IsDescendantOf(Workspace) then
+			table.insert(occluderList, inst)
+		end
+	end
+	raycastParams.FilterDescendantsInstances = occluderList
+end
+
+local function setFaded(part: BasePart, on: boolean)
+	part.LocalTransparencyModifier = if on then CameraConfig.OccluderTransparency else 0
+end
+
+-- Occluders may be tagged as parts or as whole models; fade every part of the tagged thing.
+local function taggedRoot(inst: Instance): Instance?
+	local node: Instance? = inst
+	while node and node ~= Workspace do
+		if CollectionService:HasTag(node, Protocol.Tag.Occluder) then
+			return node
+		end
+		node = node.Parent
+	end
+	return nil
+end
+
+local function markHit(root: Instance)
+	if root:IsA("BasePart") then
+		hitThisScan[root] = true
+	end
+	for _, d in root:GetDescendants() do
+		if d:IsA("BasePart") then
+			hitThisScan[d] = true
+		end
+	end
+end
+
+local function updateOcclusion(cameraPos: Vector3, focus: Vector3)
+	table.clear(hitThisScan)
+	if #occluderList > 0 then
+		local origin = cameraPos
+		local toFocus = focus - origin
+		-- Peel through stacked walls: each cast continues from just past the last hit.
+		for _ = 1, MAX_OCCLUDER_HITS do
+			local dist = toFocus.Magnitude
+			if dist < 0.5 then
+				break
+			end
+			local result = Workspace:Spherecast(origin, OCCLUSION_RADIUS, toFocus, raycastParams)
+			if result == nil then
+				break
+			end
+			local inst = result.Instance
+			local root = taggedRoot(inst)
+			if root == nil then
+				break
+			end
+			markHit(root)
+			local unit = toFocus.Unit
+			origin = result.Position + unit * 0.5
+			toFocus = focus - origin
+			if toFocus:Dot(unit) <= 0 then
+				break
+			end
+		end
+	end
+	for part in fadedParts do
+		if not hitThisScan[part] then
+			fadedParts[part] = nil
+			if part.Parent then
+				setFaded(part, false)
+			end
+		end
+	end
+	for part in hitThisScan do
+		if not fadedParts[part] then
+			fadedParts[part] = true
+			setFaded(part, true)
+		end
+	end
+end
+
+local function shakeOffset(now: number): Vector3
+	if shakeAmplitude <= 0 then
+		return Vector3.zero
+	end
+	local t = now - shakeStartedAt
+	local duration = CameraConfig.Shake.duration
+	if t >= duration then
+		shakeAmplitude = 0
+		return Vector3.zero
+	end
+	local decay = 1 - t / duration
+	local a = shakeAmplitude * decay
+	-- Smooth noise instead of random jumps so the shake reads as a thump, not jitter.
+	local f = 30
+	return Vector3.new(
+		math.noise(shakeSeed, t * f) * a * 2,
+		math.noise(shakeSeed + 11.3, t * f) * a * 2,
+		math.noise(shakeSeed + 23.7, t * f) * a * 2
+	)
+end
+
+local function onRenderStep(dt: number)
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		return
+	end
+	if camera.CameraType ~= Enum.CameraType.Scriptable then
+		camera.CameraType = Enum.CameraType.Scriptable
+	end
+	if camera.FieldOfView ~= CameraConfig.FieldOfView then
+		camera.FieldOfView = CameraConfig.FieldOfView
+	end
+
+	local target: Vector3? = focusOverride
+	if target == nil then
+		local root = currentRoot()
+		if root then
+			local lead = Vector3.zero
+			local humanoid = currentHumanoid()
+			if humanoid then
+				local move = humanoid.MoveDirection
+				if move.Magnitude > 0.05 then
+					lead = Vector3.new(move.X, 0, move.Z) * CameraConfig.LeadStuds
+				end
+			end
+			target = root.Position + Vector3.new(0, FOCUS_HEIGHT, 0) + lead
+		end
+	end
+	if target == nil then
+		return
+	end
+
+	-- Frame-rate independent exponential smoothing.
+	local alpha = 1 - math.exp(-dt / math.max(CameraConfig.FollowSmoothing, 1e-3))
+	local focus = smoothedFocus
+	if focus == nil or (focus - target).Magnitude > SNAP_DISTANCE then
+		focus = target
+	else
+		focus = focus:Lerp(target, alpha)
+	end
+	smoothedFocus = focus
+	assert(focus ~= nil, "unreachable")
+
+	local wanted = CameraConfig.Zoom[zoomPreset] or CameraConfig.Zoom.near
+	local zoomAlpha = 1 - math.exp(-dt / ZOOM_SMOOTHING)
+	currentDistance += (wanted - currentDistance) * zoomAlpha
+
+	local now = os.clock()
+	local cameraPos = focus + OFFSET_DIR * currentDistance
+	local shake = shakeOffset(now)
+	camera.CFrame = CFrame.lookAt(cameraPos + shake, focus + shake)
+	camera.Focus = CFrame.new(focus)
+
+	occlusionAccumulator += dt
+	if occlusionAccumulator >= OCCLUSION_INTERVAL then
+		occlusionAccumulator = 0
+		updateOcclusion(cameraPos, focus)
+	end
+end
+
+---------------------------------------------------------------------------------------------
+-- Public API
+
+function CameraController.setZoom(preset: string)
+	if CameraConfig.Zoom[preset] == nil then
+		return
+	end
+	zoomPreset = preset
+end
+
+function CameraController.getZoom(): string
+	return zoomPreset
+end
+
+function CameraController.shake(kind: string)
+	local base = (CameraConfig.Shake :: any)[kind]
+	if type(base) ~= "number" then
+		return
+	end
+	local setting = shakeSetting()
+	if setting == "off" then
+		return
+	end
+	local amp = base
+	if setting == "low" then
+		amp *= CameraConfig.Shake.low
+	end
+	amp = math.min(amp, CameraConfig.Shake.maxStuds)
+	local now = os.clock()
+	-- Keep a stronger shake that is still running instead of resetting it with a weaker one.
+	local remaining = 0
+	if shakeAmplitude > 0 then
+		remaining = shakeAmplitude * math.max(0, 1 - (now - shakeStartedAt) / CameraConfig.Shake.duration)
+	end
+	if amp >= remaining then
+		shakeAmplitude = amp
+		shakeStartedAt = now
+		shakeSeed = (shakeSeed + 7.31) % 1000
+	end
+end
+
+function CameraController.setFocusOverride(position: Vector3?)
+	focusOverride = position
+end
+
+---------------------------------------------------------------------------------------------
+-- Lifecycle
+
+function CameraController.Init(reg: Types.Registry)
+	registry = reg
+end
+
+function CameraController.Start()
+	local _ = registry
+	local camera = Workspace.CurrentCamera
+	if camera then
+		camera.CameraType = Enum.CameraType.Scriptable
+		camera.FieldOfView = CameraConfig.FieldOfView
+	end
+
+	RunService:BindToRenderStep(RENDER_STEP_NAME, Enum.RenderPriority.Camera.Value + 1, onRenderStep)
+	trove:Add(function()
+		RunService:UnbindFromRenderStep(RENDER_STEP_NAME)
+	end)
+
+	rebuildOccluderFilter()
+	trove:Connect(CollectionService:GetInstanceAddedSignal(Protocol.Tag.Occluder), rebuildOccluderFilter)
+	trove:Connect(CollectionService:GetInstanceRemovedSignal(Protocol.Tag.Occluder), function(inst: Instance)
+		for part in fadedParts do
+			if part == inst or part:IsDescendantOf(inst) then
+				fadedParts[part] = nil
+				setFaded(part, false)
+			end
+		end
+		rebuildOccluderFilter()
+	end)
+	trove:Add(function()
+		for part in fadedParts do
+			setFaded(part, false)
+		end
+		table.clear(fadedParts)
+	end)
+
+	local E = Protocol.StateEvent
+	trove:Add(StateEvents.on(E.BossStart, function()
+		CameraController.setZoom("far")
+	end))
+	trove:Add(StateEvents.on(E.BossEnd, function()
+		CameraController.setZoom("near")
+	end))
+	trove:Add(StateEvents.on(E.Teleport, function()
+		smoothedFocus = nil -- snap after an in-place teleport instead of gliding across the map
+		CameraController.setZoom("near")
+	end))
+
+	-- PC: mouse wheel flips between the two presets (01 §10.2).
+	trove:Connect(UserInputService.InputChanged, function(input: InputObject, processed: boolean)
+		if processed or input.UserInputType ~= Enum.UserInputType.MouseWheel then
+			return
+		end
+		if input.Position.Z > 0 then
+			CameraController.setZoom("near")
+		elseif input.Position.Z < 0 then
+			CameraController.setZoom("far")
+		end
+	end)
+
+	-- Touch: pinch flips between the two presets (01 §10.1).
+	trove:Connect(
+		UserInputService.TouchPinch,
+		function(_positions: { any }, scale: number, _velocity: number, state: Enum.UserInputState, processed: boolean)
+			if processed or state ~= Enum.UserInputState.End then
+				return
+			end
+			if scale > 1 + PINCH_THRESHOLD then
+				CameraController.setZoom("near")
+			elseif scale < 1 - PINCH_THRESHOLD then
+				CameraController.setZoom("far")
+			end
+		end
+	)
+
+	trove:Connect(localPlayer.CharacterAdded, function()
+		smoothedFocus = nil
+	end)
+end
+
+function CameraController.Destroy()
+	trove:Clean()
+end
+
+return CameraController

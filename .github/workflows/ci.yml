@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      LUAU_VERSION: "0.650"
+      LUAU_LSP_VERSION: "1.38.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rojo, Selene and StyLua (aftman.toml)
+        uses: ok-nick/setup-aftman@v0.4.2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Format check (StyLua)
+        run: stylua --check src tests
+
+      - name: Lint (Selene)
+        run: selene src tests
+
+      - name: Build place (Rojo)
+        run: |
+          mkdir -p build
+          rojo build default.project.json --output build/Shardfall.rbxl
+
+      - name: Strict type check (luau-lsp)
+        # --!strict is only verified across modules with a sourcemap and the Roblox definitions.
+        run: |
+          curl -sSfL -o luau-lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/${LUAU_LSP_VERSION}/luau-lsp-linux.zip"
+          unzip -o luau-lsp.zip -d "$HOME/luau-lsp"
+          curl -sSfL -o globalTypes.d.luau "https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/${LUAU_LSP_VERSION}/scripts/globalTypes.d.luau"
+          rojo sourcemap default.project.json -o sourcemap.json
+          "$HOME/luau-lsp/luau-lsp" analyze --sourcemap=sourcemap.json --definitions=globalTypes.d.luau --base-luaurc=.luaurc src
+
+      - name: Install the Luau CLI
+        run: |
+          curl -sSfL -o luau.zip "https://github.com/luau-lang/luau/releases/download/${LUAU_VERSION}/luau-ubuntu.zip"
+          unzip -o luau.zip -d "$HOME/luau"
+          echo "$HOME/luau" >> "$GITHUB_PATH"
+
+      - name: Logic and Config tests
+        run: luau tests/run.luau
+
+      - name: No debug remotes in shipped code
+        # 06 §20.13: Debug* remotes must never reach a public build.
+        run: |
+          if grep -rnE 'Debug[A-Za-z]*"' src --include='*.luau' | grep -iE 'Remote(Event|Function)|Remotes'; then
+            echo "Debug remotes found in src/"; exit 1
+          fi

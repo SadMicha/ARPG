@@ -1,0 +1,83 @@
+--!strict
+-- The toy-like UI look in one place (06 §8, 05 §4/§7): colors from Config/Palette, fonts and
+-- button metrics from Config/UI. Every client-ui file reads its colors and fonts from here, so a
+-- palette or font change never needs a hunt through four controllers.
+
+local GuiService = game:GetService("GuiService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Palette = require(Shared.Config.Palette)
+local UI = require(Shared.Config.UI)
+local Color = require(Shared.Util.Color)
+
+local Theme = {}
+
+local function fontFace(name: string, fallback: Enum.Font, weight: Enum.FontWeight?): Font
+	local ok, enumFont = pcall(function()
+		return (Enum.Font :: any)[name]
+	end)
+	local base = if ok and typeof(enumFont) == "EnumItem" then enumFont else fallback
+	local face = Font.fromEnum(base :: Enum.Font)
+	if weight then
+		face.Weight = weight
+	end
+	return face
+end
+
+-- FredokaOne for titles, numbers and buttons; BuilderSans (bold for readability) for body text.
+Theme.TitleFont = fontFace(UI.Fonts.title, Enum.Font.FredokaOne)
+Theme.BodyFont = fontFace(UI.Fonts.body, Enum.Font.GothamMedium, Enum.FontWeight.Bold)
+
+Theme.Ink = Color.fromHex(Palette.Ink)
+Theme.Panel = Color.fromHex(Palette.NightPanel)
+Theme.PanelTransparency = Palette.NightPanelTransparency
+Theme.Parchment = Color.fromHex(Palette.Parchment)
+Theme.Text = Color.fromHex(Palette.Text)
+Theme.TextOnParchment = Color.fromHex(Palette.TextOnParchment)
+Theme.Disabled = Color.fromHex(Palette.Disabled)
+Theme.Cyan = Color.fromHex(Palette.PlayerCyan)
+Theme.White = Color.fromHex(Palette.SkillWhite)
+Theme.Better = Color.fromHex(Palette.MintGreen)
+Theme.Worse = Color.fromHex(Palette.DangerRed)
+Theme.Danger = Color.fromHex(Palette.DangerRed)
+Theme.Gold = Color.fromHex(Palette.Gold)
+Theme.Elite = Color.fromHex(Palette.ElitePurple)
+Theme.Health = Color.fromHex(Palette.MintGreen)
+Theme.Xp = Color.fromHex(Palette.PlayerCyan)
+Theme.Boss = Color.fromHex(Palette.WeakSpotMagenta)
+
+Theme.ButtonCorner = UI.ButtonCorner
+Theme.StrokePx = UI.ButtonStrokePx
+Theme.BasePx = UI.ButtonBasePx
+Theme.PressDropPx = UI.PressDropPx
+Theme.PressBounce = UI.PressBounce
+
+-- 06 §8 shape markers per rarity: color is never the only signal (05 §7).
+Theme.RarityMarkerText = { "", "●", "●●", "★" }
+
+function Theme.rarityColor(rarity: number): Color3
+	return Color.fromHex(Palette.Rarity[rarity] or Palette.Rarity[1])
+end
+
+function Theme.darken(c: Color3, amount: number): Color3
+	return Color.darken(c, amount)
+end
+
+-- TVs need bigger minimum text (05 §7: 18 px phone, 24 px TV). Sizes below the floor are raised.
+function Theme.textSize(px: number): number
+	local floor = if GuiService:IsTenFootInterface() then UI.MinTextPx.tv else UI.MinTextPx.phone
+	return math.max(px, floor)
+end
+
+-- ▲/▼ label for a Power delta: shape + sign + color, so it reads without color too.
+function Theme.deltaText(delta: number): (string, Color3)
+	if delta > 0 then
+		return string.format("▲ +%d", delta), Theme.Better
+	elseif delta < 0 then
+		return string.format("▼ %d", delta), Theme.Worse
+	end
+	return "=", Theme.Disabled
+end
+
+return Theme
