@@ -109,10 +109,9 @@ end
 
 local function emit(slotKey: string, phase: string)
 	for _, fn in table.clone(actionListeners) do
-		local ok, err = pcall(fn, slotKey, phase)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[InputController] onAction listener error:", err)
-		end
+		end, slotKey, phase)
 	end
 end
 
@@ -166,10 +165,9 @@ local function setInputKind(kind: string)
 	end
 	inputKind = kind
 	for _, fn in table.clone(kindListeners) do
-		local ok, err = pcall(fn, kind)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[InputController] onInputKindChanged listener error:", err)
-		end
+		end, kind)
 	end
 end
 
@@ -492,7 +490,11 @@ end
 
 local function setAttackHeld(source: string, held: boolean)
 	local was = anyAttackHeld()
-	attackHeldBy[source] = if held then true else nil
+	if held then
+		attackHeldBy[source] = true
+	else
+		attackHeldBy[source] = nil
+	end
 	local now = anyAttackHeld()
 	if now and not was then
 		emit("attack", "began")

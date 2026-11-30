@@ -11,10 +11,22 @@
 local Trove = {}
 Trove.__index = Trove
 
-export type Trove = typeof(setmetatable({} :: { _items: { any } }, Trove))
+-- Spelled out instead of typeof(setmetatable(...)): the inferred metatable type loses the
+-- generic on Add when other modules copy it, so a Trove stops matching itself across modules.
+export type Trove = {
+	_items: { any },
+	Add: <T>(self: Trove, item: T) -> T,
+	Connect: (self: Trove, signal: RBXScriptSignal, fn: (...any) -> ()) -> RBXScriptConnection,
+	Extend: (self: Trove) -> Trove,
+	Remove: (self: Trove, item: any) -> boolean,
+	Clean: (self: Trove) -> (),
+	Destroy: (self: Trove) -> (),
+}
 
 function Trove.new(): Trove
-	return setmetatable({ _items = {} }, Trove)
+	-- The methods live on the metatable, which the checker cannot see through; the shape above
+	-- is exactly what __index provides.
+	return (setmetatable({ _items = {} }, Trove) :: any) :: Trove
 end
 
 -- Adds anything cleanable and returns it, so `local part = trove:Add(Instance.new("Part"))` works.

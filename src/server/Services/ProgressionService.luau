@@ -213,10 +213,9 @@ local function applyLevels(player: Player, fromLevel: number, toLevel: number, r
 
 	for _, entry in gained do
 		for _, fn in table.clone(levelUpCallbacks) do
-			local ok, err = pcall(fn, player, entry.level, entry.unlocks)
-			if not ok then
+			xpcall(fn, function(err: unknown)
 				warn("[Progression] onLevelUp callback error:", err)
-			end
+			end, player, entry.level, entry.unlocks)
 		end
 	end
 	if s.DataService then

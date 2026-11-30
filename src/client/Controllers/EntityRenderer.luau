@@ -470,7 +470,8 @@ local function placeChevron()
 		chevron.StudsOffsetWorldSpace = Vector3.new(0, view.data.height * view.data.scale + PLATE_GAP + 1.4, 0)
 		chevron.Enabled = true
 	else
-		chevron.Adornee = nil
+		-- Roblox accepts nil here, but the definitions type BillboardGui.Adornee as non-optional.
+		(chevron :: any).Adornee = nil
 		chevron.Enabled = false
 	end
 end
@@ -551,7 +552,7 @@ local function killView(view: View, burst: boolean)
 end
 
 local function applySample(e: SnapshotCodec.Entity, time: number)
-	local view = views[e.id]
+	local view: View? = views[e.id]
 	if view and view.typeId ~= e.typeId then
 		-- The id was recycled for a different enemy while we missed the death.
 		releaseView(view)

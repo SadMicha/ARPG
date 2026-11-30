@@ -6,10 +6,16 @@
 
 local Power = {}
 
+-- Same shape as Types.Item (Logic has zero requires). It must match exactly: callers pass
+-- HeroSave.gear maps, and table indexers only accept the identical value type.
 export type ItemLike = {
+	id: number,
+	b: number,
 	r: number,
+	il: number,
 	s: { { number } },
 	lp: number?,
+	lk: boolean?,
 }
 
 -- weights[statIndex] = Power per point (Config/Items.PowerWeights).

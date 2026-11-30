@@ -389,6 +389,9 @@ function AudioController.Init(reg: Types.Registry)
 		maxVoices = Budgets.Sounds.mobile
 	end
 	for name, volume in Audio.Groups do
+		if type(name) ~= "string" or type(volume) ~= "number" then
+			continue
+		end
 		local existing = SoundService:FindFirstChild(name)
 		local group: SoundGroup
 		if existing and existing:IsA("SoundGroup") then

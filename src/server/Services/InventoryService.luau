@@ -125,19 +125,17 @@ end
 
 local function fireStatsChanged(player: Player)
 	for _, fn in table.clone(statsCallbacks) do
-		local ok, err = pcall(fn, player)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[Inventory] onStatsChanged callback error:", err)
-		end
+		end, player)
 	end
 end
 
 local function fireEquipped(player: Player, slot: string, item: Item)
 	for _, fn in table.clone(equippedCallbacks) do
-		local ok, err = pcall(fn, player, slot, item)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[Inventory] onEquipped callback error:", err)
-		end
+		end, player, slot, item)
 	end
 end
 

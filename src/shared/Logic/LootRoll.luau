@@ -123,7 +123,7 @@ function LootRoll.rollItem(
 
 	local lines = items.LinesByRarity[rarity] or 1
 	local chosen: { number } = { main }
-	local pool = items.ExtraStats[base.slot] or {}
+	local pool: { number } = items.ExtraStats[base.slot] or {}
 	-- Candidates = pool minus the main stat; pick without replacement.
 	local candidates: { number } = {}
 	for _, statIndex in pool do

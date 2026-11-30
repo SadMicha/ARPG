@@ -437,10 +437,9 @@ end
 
 local function fireBossPhase(r: Record, phase: number)
 	for _, fn in table.clone(phaseListeners) do
-		local ok, err = pcall(fn, r, phase)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[AIService] onBossPhase listener error:", err)
-		end
+		end, r, phase)
 	end
 end
 
@@ -680,7 +679,8 @@ local function runDodgeLesson(r: Record, player: Player): boolean
 	end)
 
 	local success = false
-	local ok, err = pcall(function()
+	local err: unknown = nil
+	local ok = xpcall(function()
 		-- Let the Brute finish rising out of the sand first.
 		if r.state == State.Spawning then
 			waitSim(r, player, r.stateUntil)
@@ -733,6 +733,8 @@ local function runDodgeLesson(r: Record, player: Player): boolean
 			enterState(r, State.Recover, atk.recover)
 			waitSim(r, player, r.stateUntil)
 		end
+	end, function(e: unknown)
+		err = e
 	end)
 	off()
 	Entity.setTimeScale(1)
@@ -792,10 +794,9 @@ function AIService.scriptDodgeLesson(record: Types.EnemyRecord, player: Player, 
 	task.spawn(function()
 		local dodged = runDodgeLesson(record, player)
 		ai.scripted = false
-		local ok, err = pcall(onDone, dodged)
-		if not ok then
+		xpcall(onDone, function(err: unknown)
 			warn("[AIService] dodge lesson onDone error:", err)
-		end
+		end, dodged)
 	end)
 end
 

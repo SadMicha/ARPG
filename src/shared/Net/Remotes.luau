@@ -66,8 +66,10 @@ function Remotes.create(): RemoteSet
 		end
 		set[def.name] = remote
 	end
-	cached = (set :: any) :: RemoteSet
-	return cached :: RemoteSet
+	-- Built by name from DEFINITIONS, whose names and classes match the RemoteSet keys.
+	local result = (set :: any) :: RemoteSet
+	cached = result
+	return result
 end
 
 -- Client only. Errors with a clear message if the server never created the remotes.
@@ -84,8 +86,10 @@ function Remotes.wait(timeout: number?): RemoteSet
 		assert(remote ~= nil, "Remote missing: " .. def.name)
 		set[def.name] = remote
 	end
-	cached = (set :: any) :: RemoteSet
-	return cached :: RemoteSet
+	-- Built by name from DEFINITIONS, whose names and classes match the RemoteSet keys.
+	local result = (set :: any) :: RemoteSet
+	cached = result
+	return result
 end
 
 function Remotes.get(): RemoteSet

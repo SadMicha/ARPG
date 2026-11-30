@@ -37,7 +37,7 @@ local XP_WIDTH = 240
 local BAG_SIZE = 72
 local BOSS_WIDTH = 440
 local ARC_RADIUS = 105 -- skill arc around the Attack button
-local ARC_ANGLES = { skill1 = 160, skill2 = 120, super = 80 } -- degrees, 0 = right, 90 = up
+local ARC_ANGLES: { [string]: number } = { skill1 = 160, skill2 = 120, super = 80 } -- degrees, 0 = right, 90 = up
 local DODGE_OFFSET = Vector2.new(-185, 10) -- from the Attack button center
 local PC_BUTTON = 60
 local DRAG_MIN = 18 -- px before a touch skill press becomes drag-to-aim (01 §4)

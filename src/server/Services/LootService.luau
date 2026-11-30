@@ -143,10 +143,9 @@ end
 
 local function firePicked(player: Player, item: Item)
 	for _, fn in table.clone(pickedCallbacks) do
-		local ok, err = pcall(fn, player, item)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[Loot] onPickedUp callback error:", err)
-		end
+		end, player, item)
 	end
 end
 

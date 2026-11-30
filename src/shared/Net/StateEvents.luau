@@ -105,10 +105,9 @@ local function ensureListening()
 			if list then
 				for _, fn in list do
 					-- One broken handler must not swallow the rest of the batch.
-					local ok, err = pcall(fn, ev)
-					if not ok then
+					xpcall(fn, function(err: unknown)
 						warn("[StateEvents] handler error for kind", ev.k, err)
-					end
+					end, ev)
 				end
 			end
 		end

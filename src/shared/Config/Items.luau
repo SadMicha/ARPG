@@ -5,6 +5,26 @@
 -- Stat values are stored as whole numbers; Crit/Cooldown/MoveSpeed are percents (6 = 6%).
 -- value = base × (1 + StatPerItemLevel × itemLevel) × roll(RollMin..RollMax).
 
+type Base = { name: string, slot: string, weaponType: string?, look: string }
+
+-- APPEND ONLY (see Items.Bases below).
+local Bases: { Base } = {
+	{ name = "Driftwood Mallet", slot = "Weapon", weaponType = "hammer", look = "mallet" }, -- 1 starter
+	{ name = "Sunsteel Hammer", slot = "Weapon", weaponType = "hammer", look = "hammer" }, -- 2 first drop
+	{ name = "Coral Crusher", slot = "Weapon", weaponType = "hammer", look = "hammer" }, -- 3
+	{ name = "Tidestone Maul", slot = "Weapon", weaponType = "hammer", look = "maul" }, -- 4
+	{ name = "Shell Cap", slot = "Helmet", look = "cap" }, -- 5
+	{ name = "Brass Helm", slot = "Helmet", look = "helm" }, -- 6
+	{ name = "Sailcloth Vest", slot = "Armor", look = "vest" }, -- 7
+	{ name = "Barnacle Plate", slot = "Armor", look = "plate" }, -- 8
+	{ name = "Rope Wraps", slot = "Gloves", look = "wraps" }, -- 9
+	{ name = "Crabclaw Gauntlets", slot = "Gloves", look = "gauntlets" }, -- 10
+	{ name = "Sandy Sandals", slot = "Boots", look = "sandals" }, -- 11
+	{ name = "Tidewalker Boots", slot = "Boots", look = "boots" }, -- 12
+	{ name = "Seaglass Charm", slot = "Charm", look = "gem" }, -- 13
+	{ name = "Sunshard Charm", slot = "Charm", look = "gem" }, -- 14
+}
+
 local Items = {
 	-- Slot order is also the Bag sort order and the paper-doll order.
 	Slots = { "Weapon", "Helmet", "Armor", "Gloves", "Boots", "Charm" },
@@ -64,22 +84,7 @@ local Items = {
 	WeaponTypeByHero = { brann = "hammer", vela = "crossbow", mox = "wrench" },
 
 	-- APPEND ONLY. weaponType only on weapons.
-	Bases = {
-		{ name = "Driftwood Mallet", slot = "Weapon", weaponType = "hammer", look = "mallet" }, -- 1 starter
-		{ name = "Sunsteel Hammer", slot = "Weapon", weaponType = "hammer", look = "hammer" }, -- 2 first drop
-		{ name = "Coral Crusher", slot = "Weapon", weaponType = "hammer", look = "hammer" }, -- 3
-		{ name = "Tidestone Maul", slot = "Weapon", weaponType = "hammer", look = "maul" }, -- 4
-		{ name = "Shell Cap", slot = "Helmet", look = "cap" }, -- 5
-		{ name = "Brass Helm", slot = "Helmet", look = "helm" }, -- 6
-		{ name = "Sailcloth Vest", slot = "Armor", look = "vest" }, -- 7
-		{ name = "Barnacle Plate", slot = "Armor", look = "plate" }, -- 8
-		{ name = "Rope Wraps", slot = "Gloves", look = "wraps" }, -- 9
-		{ name = "Crabclaw Gauntlets", slot = "Gloves", look = "gauntlets" }, -- 10
-		{ name = "Sandy Sandals", slot = "Boots", look = "sandals" }, -- 11
-		{ name = "Tidewalker Boots", slot = "Boots", look = "boots" }, -- 12
-		{ name = "Seaglass Charm", slot = "Charm", look = "gem" }, -- 13
-		{ name = "Sunshard Charm", slot = "Charm", look = "gem" }, -- 14
-	},
+	Bases = Bases,
 }
 
 return Items

@@ -693,7 +693,11 @@ end
 -- Extra (not in the contract): applyDamage never takes Health below `hp` (nil clears).
 -- AIService uses it so a big hit cannot skip the boss's phase-2 roar.
 function EntityService.setHpFloor(record: Types.EnemyRecord, hp: number?)
-	hpFloors[record] = hp
+	if hp == nil then
+		hpFloors[record] = nil
+	else
+		hpFloors[record] = hp
+	end
 end
 
 function EntityService.despawn(record: Types.EnemyRecord)

@@ -194,10 +194,9 @@ end
 
 local function fireRoomChanged(player: Player, roomId: string)
 	for _, fn in table.clone(roomListeners) do
-		local ok, err = pcall(fn, player, roomId)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[ZoneService] onRoomChanged listener error:", err)
-		end
+		end, player, roomId)
 	end
 end
 

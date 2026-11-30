@@ -7,6 +7,102 @@
 -- part (floor + the corridor leading in) used by AntiCheat room-bounds checks.
 -- Every box is { cx, cz, sizeX, sizeZ }. Points are { x, z }.
 
+type Spawn = { enemy: string, count: number, at: { number }, spread: number, elite: boolean?, modifier: number? }
+type Wave = {
+	id: string,
+	trigger: string?,
+	beat: string?,
+	lesson: string?,
+	spawns: { Spawn },
+	scriptedDropOnLast: string?,
+	levelOnClear: number?,
+}
+type Beat = { key: string, prompt: string?, ghost: string? }
+
+-- Waves per room, in order (see Prologue.Waves below).
+local PrologueWaves: { [string]: { Wave } } = {
+	room1 = {
+		{
+			id = "firstCrabs",
+			trigger = "moveTargetReached",
+			beat = "Attack",
+			spawns = { { enemy = "crab", count = 3, at = { 0, -60 }, spread = 5 } },
+			scriptedDropOnLast = "firstWeapon",
+		},
+	},
+	room2 = {
+		{
+			id = "dodgeLesson",
+			trigger = "roomEntered",
+			lesson = "dodge", -- harmless smash + slow motion until the player rolls
+			spawns = { { enemy = "brute", count = 1, at = { 0, -114 }, spread = 0 } },
+		},
+		{
+			id = "firstSkillClump",
+			beat = "FirstSkill",
+			spawns = { { enemy = "crab", count = 6, at = { 0, -126 }, spread = 4 } },
+			levelOnClear = 3,
+		},
+		{
+			id = "crowd1",
+			beat = "Crowd",
+			spawns = {
+				{ enemy = "crab", count = 5, at = { -14, -134 }, spread = 5 },
+				{ enemy = "crab", count = 3, at = { 14, -128 }, spread = 4 },
+			},
+		},
+		{
+			id = "crowd2",
+			spawns = {
+				{ enemy = "crab", count = 5, at = { 12, -140 }, spread = 5 },
+				{ enemy = "brute", count = 1, at = { -10, -142 }, spread = 0 },
+			},
+			levelOnClear = 4,
+		},
+		{
+			id = "elite",
+			beat = "Elite",
+			spawns = {
+				{ enemy = "brute", count = 1, at = { 0, -146 }, spread = 0, elite = true, modifier = 1 },
+			},
+			scriptedDropOnLast = "eliteRare",
+			levelOnClear = 5,
+		},
+	},
+	arena = {
+		{
+			id = "boss",
+			trigger = "roomEntered",
+			beat = "BossIntro",
+			spawns = { { enemy = "crackshell", count = 1, at = { 0, -215 }, spread = 0 } },
+			scriptedDropOnLast = "bossRare",
+			levelOnClear = 6,
+		},
+	},
+	}
+
+-- Tutorial beats (see Zones.Beats below).
+local Beats: { Beat } = {
+	{ key = "PickHero", prompt = "Pick your hero!", ghost = "tap" },
+	{ key = "Move", prompt = "Move here!", ghost = "move" },
+	{ key = "Attack", prompt = "Hold to attack!", ghost = "attack" },
+	{ key = "Grab", prompt = "Grab it!", ghost = "tap" },
+	{ key = "OpenBag", prompt = "Tap your bag.", ghost = "bag" },
+	{ key = "Equip", prompt = "Equip it!", ghost = "equip" },
+	{ key = "Dodge", prompt = "Red means move! Tap Dodge!", ghost = "dodge" },
+	{ key = "FirstSkill", prompt = "New skill! Tap the glowing button.", ghost = "skill1" },
+	{ key = "Crowd" },
+	{ key = "SecondSkill", prompt = "New skill unlocked!", ghost = "skill2" },
+	{ key = "Elite", prompt = "Crown = strong enemy!" },
+	{ key = "Fountain" },
+	{ key = "BossIntro" },
+	{ key = "BossPhase2" },
+	{ key = "Super", prompt = "Your Super is ready!", ghost = "super" },
+	{ key = "Portal", prompt = "Step in to go home!" },
+	{ key = "HubMap", prompt = "Tap the Map to adventure!", ghost = "tap" },
+	{ key = "Done" },
+}
+
 local Zones = {
 	Prologue = {
 		id = "prologue",
@@ -73,66 +169,7 @@ local Zones = {
 		-- spawns: enemy key, count, center, spread radius. `elite`/`modifier` make an Elite.
 		-- `scriptedDropOnLast` gives the last enemy of the wave a Config/Loot.Scripted drop.
 		-- `levelOnClear` = scripted level (ProgressionService.ensureLevel) when the wave is cleared.
-		Waves = {
-			room1 = {
-				{
-					id = "firstCrabs",
-					trigger = "moveTargetReached",
-					beat = "Attack",
-					spawns = { { enemy = "crab", count = 3, at = { 0, -60 }, spread = 5 } },
-					scriptedDropOnLast = "firstWeapon",
-				},
-			},
-			room2 = {
-				{
-					id = "dodgeLesson",
-					trigger = "roomEntered",
-					lesson = "dodge", -- harmless smash + slow motion until the player rolls
-					spawns = { { enemy = "brute", count = 1, at = { 0, -114 }, spread = 0 } },
-				},
-				{
-					id = "firstSkillClump",
-					beat = "FirstSkill",
-					spawns = { { enemy = "crab", count = 6, at = { 0, -126 }, spread = 4 } },
-					levelOnClear = 3,
-				},
-				{
-					id = "crowd1",
-					beat = "Crowd",
-					spawns = {
-						{ enemy = "crab", count = 5, at = { -14, -134 }, spread = 5 },
-						{ enemy = "crab", count = 3, at = { 14, -128 }, spread = 4 },
-					},
-				},
-				{
-					id = "crowd2",
-					spawns = {
-						{ enemy = "crab", count = 5, at = { 12, -140 }, spread = 5 },
-						{ enemy = "brute", count = 1, at = { -10, -142 }, spread = 0 },
-					},
-					levelOnClear = 4,
-				},
-				{
-					id = "elite",
-					beat = "Elite",
-					spawns = {
-						{ enemy = "brute", count = 1, at = { 0, -146 }, spread = 0, elite = true, modifier = 1 },
-					},
-					scriptedDropOnLast = "eliteRare",
-					levelOnClear = 5,
-				},
-			},
-			arena = {
-				{
-					id = "boss",
-					trigger = "roomEntered",
-					beat = "BossIntro",
-					spawns = { { enemy = "crackshell", count = 1, at = { 0, -215 }, spread = 0 } },
-					scriptedDropOnLast = "bossRare",
-					levelOnClear = 6,
-				},
-			},
-		},
+		Waves = PrologueWaves,
 
 		-- Dodge lesson (05 §2 1:30)
 		DodgeLesson = {
@@ -208,26 +245,7 @@ local Zones = {
 	-- Prompts (05 §2), index = Protocol.TutorialBeat. nil prompt = no text, just the world.
 	-- ghost = which control the ghost hand/key points at ("move" | "attack" | "tap" | "bag" |
 	-- "equip" | "dodge" | "skill1" | "skill2" | "super" | nil). Every prompt <= 8 words.
-	Beats = {
-		{ key = "PickHero", prompt = "Pick your hero!", ghost = "tap" },
-		{ key = "Move", prompt = "Move here!", ghost = "move" },
-		{ key = "Attack", prompt = "Hold to attack!", ghost = "attack" },
-		{ key = "Grab", prompt = "Grab it!", ghost = "tap" },
-		{ key = "OpenBag", prompt = "Tap your bag.", ghost = "bag" },
-		{ key = "Equip", prompt = "Equip it!", ghost = "equip" },
-		{ key = "Dodge", prompt = "Red means move! Tap Dodge!", ghost = "dodge" },
-		{ key = "FirstSkill", prompt = "New skill! Tap the glowing button.", ghost = "skill1" },
-		{ key = "Crowd" },
-		{ key = "SecondSkill", prompt = "New skill unlocked!", ghost = "skill2" },
-		{ key = "Elite", prompt = "Crown = strong enemy!" },
-		{ key = "Fountain" },
-		{ key = "BossIntro" },
-		{ key = "BossPhase2" },
-		{ key = "Super", prompt = "Your Super is ready!", ghost = "super" },
-		{ key = "Portal", prompt = "Step in to go home!" },
-		{ key = "HubMap", prompt = "Tap the Map to adventure!", ghost = "tap" },
-		{ key = "Done" },
-	},
+	Beats = Beats,
 
 	TeleportText = "Your town is waiting!",
 }

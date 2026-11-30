@@ -85,7 +85,7 @@ local function track(character: Model)
 	end
 	rigs[character] = rig
 	character.AncestryChanged:Connect(function()
-		if character.Parent == nil then
+		if not character.Parent then
 			rigs[character] = nil
 		end
 	end)

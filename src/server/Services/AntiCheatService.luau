@@ -60,11 +60,15 @@ local requestHandlers: { [number]: (Player, any) -> Types.RequestResult } = {}
 -- Every valid enum value, for O(1) checks.
 local knownIntent: { [number]: boolean } = {}
 for _, v in Protocol.IntentAction do
-	knownIntent[v] = true
+	if type(v) == "number" then
+		knownIntent[v] = true
+	end
 end
 local knownRequest: { [number]: boolean } = {}
 for _, v in Protocol.RequestKind do
-	knownRequest[v] = true
+	if type(v) == "number" then
+		knownRequest[v] = true
+	end
 end
 
 ---------------------------------------------------------------------------------------------

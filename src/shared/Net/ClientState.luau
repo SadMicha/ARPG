@@ -49,10 +49,9 @@ local loadedEvent = Instance.new("BindableEvent")
 
 local function emit(what: string)
 	for _, fn in table.clone(listeners) do
-		local ok, err = pcall(fn, what)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[ClientState] listener error:", err)
-		end
+		end, what)
 	end
 end
 

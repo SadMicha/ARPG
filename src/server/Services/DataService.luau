@@ -91,10 +91,9 @@ end
 
 local function fire(list: { (Player, Profile) -> () }, player: Player, profile: Profile)
 	for _, fn in table.clone(list) do
-		local ok, err = pcall(fn, player, profile)
-		if not ok then
+		xpcall(fn, function(err: unknown)
 			warn("[DataService] callback error:", err)
-		end
+		end, player, profile)
 	end
 end
 
@@ -842,10 +841,9 @@ function DataService.onProfileLoaded(fn: (Player, Profile) -> ()): () -> ()
 	local disconnect = subscribe(loadedCallbacks, fn)
 	for player, session in sessions do
 		if not session.releasing and not session.lost then
-			local ok, err = pcall(fn, player, session.profile)
-			if not ok then
+			xpcall(fn, function(err: unknown)
 				warn("[DataService] onProfileLoaded callback error:", err)
-			end
+			end, player, session.profile)
 		end
 	end
 	return disconnect
