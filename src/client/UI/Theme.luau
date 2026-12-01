@@ -120,6 +120,10 @@ function Theme.darken(c: Color3, amount: number): Color3
 	return Color.darken(c, amount)
 end
 
+function Theme.lighten(c: Color3, amount: number): Color3
+	return c:Lerp(Color3.new(1, 1, 1), amount)
+end
+
 -- TVs need bigger minimum text (05 §7: 18 px phone, 24 px TV). Sizes below the floor are raised.
 function Theme.textSize(px: number): number
 	local floor = if GuiService:IsTenFootInterface() then UI.MinTextPx.tv else UI.MinTextPx.phone

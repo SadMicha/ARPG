@@ -26,6 +26,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Menu = require(UIFolder.Menu)
 local ItemInfo = require(UIFolder.ItemInfo)
 
@@ -35,8 +36,6 @@ local MENU_H = 520
 local CARD_H = 92
 local GAP = 8
 local SPIN_SPEED = 0.5
-
-local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
 
 local InspectController = {}
 
@@ -111,7 +110,7 @@ local function showModel(heroId: string, equipped: { [string]: string })
 	local Shop_ = controller("ShopController")
 	local m: Model? = if Shop_ and Shop_.cloneDressed then Shop_.cloneDressed(heroId, equipped) else nil
 	if m == nil then
-		waitLabel.Text = HERO_GLYPH[heroId] or Glyphs.ActionIcon.hero
+		Widgets.setIcon(waitLabel, Glyphs.heroKey(heroId), 0.5)
 		waitLabel.Visible = true
 		return
 	end
@@ -131,21 +130,21 @@ local function drawGear(gear: { [string]: any })
 		local card = gearCards[slot]
 		local item = cleanItem(gear[slot])
 		if item == nil then
-			card.icon.Text = Glyphs.SlotIcon[slot] or "?"
-			card.icon.TextTransparency = 0.6
+			Widgets.setIcon(card.icon, Glyphs.slotKey(slot), 0.8)
+			IconText.fade(card.icon, 0.6)
 			card.name.Text = "Empty"
 			card.name.TextColor3 = Theme.Disabled
-			card.power.Text = ""
+			IconText.clear(card.power, "")
 			card.line.Text = ""
 			card.stroke.Color = Theme.Ink
 			continue
 		end
 		local rarityColor = Theme.rarityColor(item.r)
-		card.icon.Text = Glyphs.SlotIcon[slot] or "?"
-		card.icon.TextTransparency = 0
+		Widgets.setIcon(card.icon, Glyphs.slotKey(slot), 0.8)
+		IconText.fade(card.icon, 0)
 		card.name.Text = (Theme.RarityMarkerText[item.r] or "") .. " " .. ItemInfo.name(item)
 		card.name.TextColor3 = rarityColor
-		card.power.Text = string.format("%s%d", Glyphs.ActionIcon.power, ItemInfo.power(item))
+		IconText.set(card.power, "power", tostring(ItemInfo.power(item)))
 		local legendary = ItemInfo.legendary(item)
 		if legendary then
 			card.line.Text = (legendary :: any).text or ""
@@ -170,13 +169,15 @@ local function drawView(view: { [string]: any })
 		end
 	end
 	nameLabel.Text = if type(view.name) == "string" then view.name else "?"
-	infoLabel.Text = string.format(
-		"%s %s  ·  Lv %d  ·  %s%d",
-		HERO_GLYPH[heroId] or "",
-		if heroDef then heroDef.name else heroId,
-		tonumber(view.level) or 1,
-		Glyphs.ActionIcon.power,
-		tonumber(view.power) or 0
+	IconText.set(
+		infoLabel,
+		Glyphs.heroKey(heroId),
+		string.format(
+			"%s  ·  Lv %d  ·  Power %d",
+			if heroDef then heroDef.name else heroId,
+			tonumber(view.level) or 1,
+			tonumber(view.power) or 0
+		)
 	)
 	local badges: { string } = {}
 	local title = cosmeticName(equipped.title)
@@ -208,7 +209,7 @@ local function clearView()
 	drawGear({})
 	viewTrove:Clean()
 	model = nil
-	waitLabel.Text = "…"
+	Widgets.setIcon(waitLabel, "…")
 	waitLabel.Visible = true
 end
 

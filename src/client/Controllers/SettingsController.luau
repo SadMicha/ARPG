@@ -31,6 +31,7 @@ local Widgets = require(UIFolder.Widgets)
 local Scale = require(UIFolder.Scale)
 local Menu = require(UIFolder.Menu)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Text = require(UIFolder.Text)
 
 -- Layout (phone points; UIScale adapts them). Local constants, reported as contract gaps.
@@ -275,7 +276,7 @@ local function showGlossary()
 	contentTrove:Clean()
 	table.clear(rowToys)
 	local back = addRowButton(0, { kind = "back", label = "back" }, Theme.Parchment)
-	back.setText("◀ " .. Text.get("back"))
+	IconText.set(back.label, "arrowLeft", Text.get("back"))
 	contentTrove:Connect(back.button.Activated, function()
 		playSound("UIClick")
 		showTab(currentTab)
@@ -368,7 +369,8 @@ end
 local function buildMenu()
 	menu = Menu.new({
 		name = "Settings",
-		title = "⚙️ " .. Text.get("settings"),
+		title = Text.get("settings"),
+		icon = "settings",
 		displayOrder = 13,
 		width = 560,
 		height = 560,
@@ -434,6 +436,7 @@ local function buildGear(canvas: Frame)
 		30,
 		true
 	)
+	Widgets.setIcon(gearToy.label, "settings", 0.8)
 	trove:Connect(gearToy.button.Activated, function()
 		if menu.isOpen() then
 			menu.close()
@@ -451,7 +454,9 @@ local function buildLeave(canvas: Frame)
 		UDim2.new(0, EDGE, 1, -EDGE - ROW_H - 4),
 		Theme.Parchment,
 		Text.get("leave"),
-		24
+		24,
+		nil,
+		true
 	)
 	leaveToy.label.TextColor3 = Theme.TextOnParchment
 	leaveToy.button.Visible = false

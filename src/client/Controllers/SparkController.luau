@@ -29,6 +29,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local Scale = require(UIFolder.Scale)
@@ -175,6 +176,7 @@ local function newCard(pick: string): CardView
 	local icon = Widgets.label(iconFrame, "Glyph", Glyphs.ActionIcon.spark, 44, UDim2.fromScale(1, 1), nil, true)
 	icon.TextColor3 = Theme.Cyan
 	icon.ZIndex = 4
+	Widgets.setIcon(icon, "spark", 0.7)
 	local image = Instance.new("ImageLabel")
 	image.Name = "Image"
 	image.BackgroundTransparency = 1
@@ -192,15 +194,9 @@ local function newCard(pick: string): CardView
 	text.TextYAlignment = Enum.TextYAlignment.Top
 	text.ZIndex = 3
 	Widgets.noStroke(text)
-	local ribbon = Widgets.label(
-		toy.face,
-		"Ribbon",
-		Glyphs.ActionIcon.spark .. " Your pick",
-		18,
-		UDim2.fromOffset(150, 28),
-		UDim2.new(1, -158, 0, 8),
-		true
-	)
+	local ribbon =
+		Widgets.label(toy.face, "Ribbon", "Your pick", 18, UDim2.fromOffset(150, 28), UDim2.new(1, -158, 0, 8), true)
+	IconText.set(ribbon, "spark", "Your pick")
 	ribbon.TextColor3 = Theme.Cyan
 	ribbon.ZIndex = 5
 	ribbon.Visible = false
@@ -261,7 +257,7 @@ local function fill(slot: string): boolean
 	currentSlot = slot
 	local pick = currentPick(slot)
 	menu.title.Text = Text.tr(if slot == "special" then SparksConfig.SpecialPrompt else SparksConfig.CardPrompt)
-	subtitle.Text = string.format("%s  %s", Glyphs.ActionIcon.spark, slotName(slot))
+	IconText.set(subtitle, "spark", slotName(slot))
 	paintCard(cards[1], def.A, pick == "A")
 	paintCard(cards[2], def.B, pick == "B")
 	local canChange = pick == nil or ClientState.inHub()
@@ -468,6 +464,7 @@ function SparkController.Init(reg: Types.Registry)
 
 	ghostHand = Widgets.label(menu.canvas, "Ghost", "👆", 56, UDim2.fromOffset(64, 64), nil, true)
 	ghostHand.ZIndex = 30
+	Widgets.setIcon(ghostHand, "tap", 0.9)
 	ghostHand.Visible = false
 
 	for _, card in cards do

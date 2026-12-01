@@ -43,6 +43,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MARKER_HEIGHT = 13 -- studs above the floor (over the awnings)
@@ -69,7 +70,6 @@ local STAGE_BEAM_WIDTH = 7
 local INSPECT_PROMPT_RANGE = 10 -- studs; the server allows up to Social.Inspect.maxDistance
 local INSPECT_RAY = 400
 local ATTR_INSPECT = "InspectUserId" -- on our client-only Inspect prompts
-local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
 -- Stations whose screen is a Beta feature with a kill switch (LiveConfig).
 local STATION_KILL: { [string]: string } = { shop = "shop" }
 
@@ -261,26 +261,30 @@ local function refreshMarker(view: MarkerView)
 
 	view.name.Text = def.name
 	if not unlocked then
-		view.sub.Text = string.format("%s Lv %d", Glyphs.ActionIcon.lock, unlockLevel(def.unlock))
+		IconText.set(view.sub, "lock", string.format("Lv %d", unlockLevel(def.unlock)))
 		view.sub.TextColor3 = Theme.Text
 	elseif placeholder then
-		view.sub.Text = "Coming soon!"
+		IconText.clear(view.sub, "Coming soon!")
 		view.sub.TextColor3 = Theme.Gold
 	elseif stationKilled(view.id) then
-		view.sub.Text = UI.Toasts.featureOff
+		IconText.clear(view.sub, UI.Toasts.featureOff)
 		view.sub.TextColor3 = Theme.Gold
 	elseif view.id == Protocol.StationId.Shop and waitingAt(view.id) then
-		view.sub.Text = "New looks!"
+		IconText.clear(view.sub, "New looks!")
 		view.sub.TextColor3 = Theme.Gold
 	elseif view.id == Protocol.StationId.Board and ClientState.isUnlocked("dailyGoals") then
-		view.sub.Text = "Party · Goals"
+		IconText.clear(view.sub, "Party · Goals")
 		view.sub.TextColor3 = Theme.Text
 	else
-		view.sub.Text = ""
+		IconText.clear(view.sub, "")
 	end
 	local dim = not unlocked or placeholder
 	view.frame.BackgroundColor3 = if dim then Theme.Disabled else Theme.Panel
 	view.icon.TextTransparency = if dim then 0.45 else 0
+	local iconImage = view.icon:FindFirstChild("IconImage") :: ImageLabel?
+	if iconImage then
+		iconImage.ImageTransparency = view.icon.TextTransparency
+	end
 	view.name.TextTransparency = if dim then 0.3 else 0
 	view.badge.Visible = unlocked and not placeholder and waitingAt(view.id)
 
@@ -332,6 +336,7 @@ local function buildMarker(id: string)
 		UDim2.fromOffset(44, 44),
 		UDim2.fromOffset(6, 10)
 	)
+	Widgets.setIcon(icon, id)
 	local name = Widgets.label(frame, "Name", def.name, 24, UDim2.new(1, -56, 0, 30), UDim2.fromOffset(50, 10), true)
 	name.TextXAlignment = Enum.TextXAlignment.Left
 	local sub = Widgets.label(frame, "Sub", "", 18, UDim2.new(1, -12, 0, 26), UDim2.fromOffset(6, 52), false)
@@ -649,13 +654,15 @@ local function setStageCard(userId: number, card: any)
 	local heroId = if type(card.heroId) == "string" then card.heroId else ""
 	local heroDef = (Heroes :: any)[heroId]
 	view.name.Text = if type(card.name) == "string" then card.name else "?"
-	view.info.Text = string.format(
-		"%s %s  ·  Lv %d  ·  %s%d",
-		HERO_GLYPH[heroId] or "",
-		if heroDef then heroDef.name else heroId,
-		tonumber(card.level) or 1,
-		Glyphs.ActionIcon.power,
-		tonumber(card.power) or 0
+	IconText.set(
+		view.info,
+		Glyphs.heroKey(heroId),
+		string.format(
+			"%s  ·  Lv %d  ·  Power %d",
+			if heroDef then heroDef.name else heroId,
+			tonumber(card.level) or 1,
+			tonumber(card.power) or 0
+		)
 	)
 	view.legend.Text = if type(card.legendary) == "string" then "★ " .. card.legendary else ""
 	local supporter, founder = card.supporter == true, card.founder == true
@@ -1008,16 +1015,9 @@ local function buildLumiBubble()
 	Widgets.stroke(bubble, 3)
 	local tail = Widgets.label(lumiGui, "Tail", "▼", 22, UDim2.fromOffset(24, 18), UDim2.new(0.5, -12, 1, -18), true)
 	tail.TextColor3 = Theme.Parchment
-	local who = Widgets.label(
-		bubble,
-		"Name",
-		Glyphs.ActionIcon.lumi .. " " .. Lumi.Name,
-		18,
-		UDim2.new(1, -16, 0, 22),
-		UDim2.fromOffset(10, 4),
-		true
-	)
+	local who = Widgets.label(bubble, "Name", Lumi.Name, 18, UDim2.new(1, -16, 0, 22), UDim2.fromOffset(10, 4), true)
 	who.TextXAlignment = Enum.TextXAlignment.Left
+	IconText.set(who, "lumi", Lumi.Name)
 	who.TextColor3 = Color.fromHex(Palette.LumenSquare.Accent)
 	Widgets.noStroke(who)
 	lumiText = Widgets.label(bubble, "Text", "", 22, UDim2.new(1, -20, 1, -30), UDim2.fromOffset(10, 26), false)

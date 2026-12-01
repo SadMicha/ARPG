@@ -34,6 +34,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Menu = require(UIFolder.Menu)
+local IconText = require(UIFolder.IconText)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 820
@@ -62,6 +63,7 @@ local detail: Frame
 local viewport: ViewportFrame
 local viewCamera: Camera
 local stashGlyph: TextLabel
+local titleGold: TextLabel -- your Gold beside the SHOP title (coin icon + number)
 local plateLabel: TextLabel
 local detailName: TextLabel
 local detailNote: TextLabel
@@ -81,19 +83,19 @@ local previewHeight = 0
 local previewAngle = 0
 local previewEmote: string? = nil
 
+-- Cosmetic category -> Glyphs.ActionIcon key (images via Widgets.setIcon / IconText).
 local CATEGORY_GLYPH: { [string]: string } = {
-	skin = "🧥",
-	glow = "✨",
-	emote = "💃",
-	nameplate = "🏷️",
-	title = "📜",
-	back = "🪁",
-	follower = "🧚",
-	spotlight = "🔦",
-	frame = "🖼️",
-	badge = "🏅",
+	skin = "catSkin",
+	glow = "catGlow",
+	emote = "catEmote",
+	nameplate = "catNameplate",
+	title = "catTitle",
+	back = "catBack",
+	follower = "catFollower",
+	spotlight = "catSpotlight",
+	frame = "catFrame",
+	badge = "catBadge",
 }
-local GOLD_GLYPH = "🪙"
 local ROBUX_TEXT = "R$"
 
 ---------------------------------------------------------------------------------------------
@@ -140,17 +142,17 @@ local function categoryBase(category: string): string
 end
 
 local function categoryGlyph(category: string): string
-	return CATEGORY_GLYPH[categoryBase(category)] or "✨"
+	return CATEGORY_GLYPH[categoryBase(category)] or "sparkle"
 end
 
 local function itemGlyph(item: Item): string
 	if item.kind == "stashTab" then
-		return "📦"
+		return "stash"
 	elseif item.kind == "pass" then
-		return "🌟"
+		return "founder"
 	end
 	local first = item.cosmetics and cosmetic(item.cosmetics[1])
-	return if first then categoryGlyph(first.category) else "✨"
+	return if first then categoryGlyph(first.category) else "sparkle"
 end
 
 local function sortedItems(): { Item }
@@ -226,11 +228,12 @@ local function forSale(item: Item): boolean
 	return (item.productId or 0) ~= 0
 end
 
-local function priceText(item: Item): string
+-- Price text and the icon that leads it (the Gold coin; Robux prices use their own image/"R$").
+local function priceText(item: Item): (string, string?)
 	if item.priceGold then
-		return string.format("%s %d", GOLD_GLYPH, item.priceGold)
+		return tostring(item.priceGold), "gold"
 	end
-	return string.format("%s %d", ROBUX_TEXT, item.robux or 0)
+	return string.format("%s %d", ROBUX_TEXT, item.robux or 0), nil
 end
 
 local function heroOfCategory(category: string): string?
@@ -376,11 +379,11 @@ local function showPreview(looks: { string }, stash: boolean)
 	end
 	local model = ShopController.cloneDressed(heroId, equipped)
 	if model == nil then
-		stashGlyph.Text = "…"
+		Widgets.setIcon(stashGlyph, "…")
 		stashGlyph.Visible = true
 		return
 	end
-	stashGlyph.Text = "📦"
+	Widgets.setIcon(stashGlyph, "stash", 0.6)
 	local _, box = model:GetBoundingBox()
 	previewHeight = box.Y
 	if spotlight then
@@ -403,7 +406,7 @@ local function showPreview(looks: { string }, stash: boolean)
 	local dist = math.max(box.Y, box.X) * 1.7 + 2
 	viewCamera.CFrame = CFrame.lookAt(Vector3.new(0, box.Y * 0.6, -dist), Vector3.new(0, box.Y * 0.5, 0))
 	if plate then
-		plateLabel.Text = categoryGlyph(plate.category) .. " " .. plate.name
+		IconText.set(plateLabel, categoryGlyph(plate.category), plate.name)
 		plateLabel.BackgroundColor3 = hexOf(plate.id, Palette.Parchment)
 		plateLabel.Visible = true
 	end
@@ -486,13 +489,14 @@ local function lookRow(id: string, order: number, owned: boolean)
 	local label = Widgets.label(
 		row,
 		"Name",
-		categoryGlyph(def.category) .. " " .. def.name,
+		def.name,
 		18,
 		UDim2.new(1, if owned then -130 else -16, 1, 0),
 		UDim2.fromOffset(10, 0),
 		false
 	)
 	label.TextXAlignment = Enum.TextXAlignment.Left
+	IconText.set(label, categoryGlyph(def.category), def.name)
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.TextWrapped = false
 	if not owned then
@@ -506,7 +510,9 @@ local function lookRow(id: string, order: number, owned: boolean)
 		UDim2.new(1, -122, 0, 2),
 		if worn then Theme.Disabled else Theme.Better,
 		if worn then "Take off" else "Wear",
-		18
+		18,
+		nil,
+		true
 	)
 	toy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(toy.label)
@@ -541,11 +547,11 @@ local function drawDetail()
 		local n, max = boughtStashTabs(), item.max or Items.MaxBoughtStashTabs
 		detailNote.Text = string.format("+%d Stash slots each.  %d / %d", Items.StashTabSize, n, max)
 		if n >= max then
-			buyToy.setText(UI.Errors.maxReached)
+			IconText.clear(buyToy.label, UI.Errors.maxReached)
 			buyToy.setColor(Theme.Disabled)
 		end
 	elseif owned then
-		detailNote.Text = "Owned ✓"
+		detailNote.Text = "Owned!"
 	else
 		detailNote.Text = if item.kind == "pass" then "A thank-you. Looks only." else "A look. Never strength."
 	end
@@ -553,10 +559,11 @@ local function drawDetail()
 		if owned then
 			buyToy.button.Visible = false
 		elseif not forSale(item) then
-			buyToy.setText("Not for sale yet")
+			IconText.clear(buyToy.label, "Not for sale yet")
 			buyToy.setColor(Theme.Disabled)
 		else
-			buyToy.setText("Buy  " .. priceText(item))
+			local price, priceIcon = priceText(item)
+			IconText.set(buyToy.label, priceIcon, "Buy  " .. price)
 			local p = ClientState.get()
 			local short = item.priceGold ~= nil and p ~= nil and p.gold < item.priceGold
 			buyToy.setColor(if short then Theme.Disabled elseif item.priceGold then Theme.Gold else Theme.Better)
@@ -588,9 +595,9 @@ local function addRow(kind: string, id: string, order: number, glyph: string, na
 	toy.button.LayoutOrder = order
 	toy.label.Visible = false
 	rowsTrove:Add(toy.button)
-	local icon =
-		Widgets.label(toy.face, "Icon", glyph, 30, UDim2.fromOffset(50, ROW_H - 8), UDim2.fromOffset(6, 0), true)
+	local icon = Widgets.label(toy.face, "Icon", "", 30, UDim2.fromOffset(50, ROW_H - 8), UDim2.fromOffset(6, 0), true)
 	icon.ZIndex = 4
+	Widgets.setIcon(icon, glyph, 0.85)
 	local title = Widgets.label(toy.face, "Name", name, 20, UDim2.new(1, -170, 0, 30), UDim2.fromOffset(60, 6), true)
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextColor3 = Theme.TextOnParchment
@@ -643,7 +650,7 @@ end
 local function updateRow(r: Row)
 	if r.kind == "look" then
 		local worn = isWorn(r.id)
-		r.sub.Text = if worn then "Wearing ✓" else "Yours"
+		r.sub.Text = if worn then "Wearing!" else "Yours"
 		r.price.Text = ""
 		return
 	end
@@ -662,18 +669,19 @@ local function updateRow(r: Row)
 		r.sub.Text = table.concat(names, ", ")
 	elseif owned then
 		local first = item.cosmetics and item.cosmetics[1]
-		r.sub.Text = if first and isWorn(first) then "Wearing ✓" else "Owned ✓"
+		r.sub.Text = if first and isWorn(first) then "Wearing!" else "Owned!"
 	else
 		r.sub.Text = if item.priceGold then "Earn it with Gold" else "Looks only"
 	end
 	if owned then
-		r.price.Text = "✓"
+		IconText.set(r.price, "check", "")
 		r.price.TextColor3 = Theme.Better
 	elseif not forSale(item) then
-		r.price.Text = "Soon"
+		IconText.clear(r.price, "Soon")
 		r.price.TextColor3 = Theme.Disabled
 	else
-		r.price.Text = priceText(item)
+		local price, priceIcon = priceText(item)
+		IconText.set(r.price, priceIcon, price)
 		r.price.TextColor3 = if item.priceGold then Theme.Gold else Theme.White
 	end
 end
@@ -730,7 +738,8 @@ refresh = function()
 	end
 	-- The balance next to the title: kids need it to know what they can afford (playtest 2026-12-01).
 	local profile = ClientState.get()
-	menu.title.Text = if profile then string.format("SHOP   %s %d", GOLD_GLYPH, profile.gold) else "SHOP"
+	menu.title.Text = "SHOP"
+	IconText.set(titleGold, if profile then "gold" else nil, if profile then tostring(profile.gold) else "")
 	rebuildList()
 	local exists = false
 	for _, r in rows do
@@ -772,12 +781,23 @@ local function build()
 	menu = Menu.new({
 		name = "Shop",
 		title = "SHOP",
+		icon = "shop",
 		headerColor = Theme.HeaderShop,
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,
 		controller = controller,
 	}, trove)
+	-- The balance next to the title, just right of the word SHOP.
+	titleGold = Widgets.label(menu.title, "Gold", "", 26, UDim2.new(0, 200, 1, 0), nil, true)
+	titleGold.TextXAlignment = Enum.TextXAlignment.Left
+	titleGold.TextColor3 = Theme.Gold
+	titleGold.ZIndex = menu.title.ZIndex
+	local function placeGold()
+		titleGold.Position = UDim2.fromOffset(menu.title.TextBounds.X + 24, 0)
+	end
+	placeGold()
+	trove:Connect(menu.title:GetPropertyChangedSignal("TextBounds"), placeGold)
 
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Name = "List"
@@ -813,7 +833,8 @@ local function build()
 	vp.CurrentCamera = cam
 	viewCamera = cam
 
-	stashGlyph = Widgets.label(vp, "Stash", "📦", 80, UDim2.fromScale(1, 1), nil, true)
+	stashGlyph = Widgets.label(vp, "Stash", "", 80, UDim2.fromScale(1, 1), nil, true)
+	Widgets.setIcon(stashGlyph, "stash", 0.6)
 	stashGlyph.Visible = false
 	plateLabel = Widgets.label(vp, "Plate", "", 18, UDim2.new(0.8, 0, 0, 30), UDim2.new(0.1, 0, 0, 6), true)
 	plateLabel.BackgroundTransparency = 0
@@ -833,8 +854,17 @@ local function build()
 	looksList.Padding = UDim.new(0, 6)
 	looksList.Parent = looksFrame
 
-	buyToy =
-		Widgets.toyButton(detail, "Buy", UDim2.new(1, -16, 0, 64), UDim2.new(0, 8, 1, -72), Theme.Better, "Buy", 26)
+	buyToy = Widgets.toyButton(
+		detail,
+		"Buy",
+		UDim2.new(1, -16, 0, 64),
+		UDim2.new(0, 8, 1, -72),
+		Theme.Better,
+		"Buy",
+		26,
+		nil,
+		true
+	)
 	Widgets.noStroke(buyToy.label)
 	trove:Connect(buyToy.button.Activated, function()
 		local item = (Shop.Items :: any)[selectedId]

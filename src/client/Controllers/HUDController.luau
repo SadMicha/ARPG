@@ -45,6 +45,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Text = require(UIFolder.Text)
 local BetaHud = require(UIFolder.BetaHud)
@@ -291,6 +292,7 @@ local function newActionButton(
 		true
 	)
 	toy.button.ZIndex = 2
+	Widgets.setIcon(toy.label, slot, 0.7)
 
 	local sweep = Widgets.sweep(toy.face, Theme.Ink, 0.35)
 
@@ -305,6 +307,7 @@ local function newActionButton(
 	Widgets.corner(lock, 0.5)
 	local lockIcon = Widgets.label(lock, "Icon", Glyphs.ActionIcon.lock, 22, UDim2.fromScale(1, 0.6), nil, true)
 	lockIcon.ZIndex = 9
+	Widgets.setIcon(lockIcon, "lock")
 	local lockText = Widgets.label(lock, "Level", "", 18, UDim2.fromScale(1, 0.4), UDim2.fromScale(0, 0.55), true)
 	lockText.ZIndex = 9
 
@@ -570,11 +573,11 @@ local function paintSparkBadge(b: ActionButton, state: string)
 	end
 	b.sparkBadge.Rotation = 0
 	if state == "picked" then
-		b.sparkBadge.Text = Glyphs.ActionIcon.spark
+		Widgets.setIcon(b.sparkBadge, "spark")
 		b.sparkBadge.TextColor3 = Theme.Cyan
 		b.sparkBadge.Visible = true
 	elseif state == "waiting" then
-		b.sparkBadge.Text = "!"
+		Widgets.setIcon(b.sparkBadge, "!")
 		b.sparkBadge.TextColor3 = Theme.Gold
 		b.sparkBadge.Visible = true
 		-- A slow wobble so the "!" is noticed without flashing (05 §7 motion).
@@ -628,7 +631,7 @@ local function refreshSkillIcons()
 	for _, set in { touchButtons, pcButtons } do
 		for slot, b in set do
 			if slot ~= "dodge" then
-				b.toy.setText(Glyphs.skillIcon(heroId, slot))
+				Widgets.setIcon(b.toy.label, Glyphs.skillKey(heroId, slot), 0.7)
 			end
 		end
 	end
@@ -681,7 +684,7 @@ local function layoutTouch()
 		b.glow.Position = pos - UDim2.fromOffset(11, 11)
 		b.toy.face.BackgroundTransparency = fade
 		b.toy.base.BackgroundTransparency = fade
-		b.toy.label.TextTransparency = fade * 0.6
+		IconText.fade(b.toy.label, fade * 0.6)
 		b.toy.stroke.Transparency = fade * 0.6
 		local baseStroke = b.toy.base:FindFirstChildOfClass("UIStroke")
 		if baseStroke then
@@ -756,6 +759,7 @@ local function buildTopLeft()
 	local heart =
 		Widgets.label(root, "Heart", Glyphs.ActionIcon.heart, 30, UDim2.fromOffset(36, K.HEALTH_HEIGHT), nil, true)
 	heart.TextColor3 = Theme.Health
+	Widgets.setIcon(heart, "heart")
 	Ui.healthBar = Widgets.bar(
 		root,
 		"Health",
@@ -783,12 +787,13 @@ local function buildTopLeft()
 	Ui.xpPartyIcon = Widgets.label(
 		root,
 		"XpParty",
-		"👥",
+		Glyphs.ActionIcon.party,
 		16,
 		UDim2.fromOffset(28, 22),
 		UDim2.fromOffset(46 + K.XP_WIDTH + 4, K.HEALTH_HEIGHT + 15),
 		true
 	)
+	Widgets.setIcon(Ui.xpPartyIcon, "party")
 	Ui.xpPartyIcon.Visible = false
 	Ui.xpCatchUpIcon = Widgets.label(
 		root,
@@ -803,8 +808,9 @@ local function buildTopLeft()
 	Ui.xpCatchUpIcon.Visible = false
 
 	Ui.powerFrame = Widgets.frame(root, "Power", UDim2.fromOffset(200, 34), UDim2.fromOffset(0, K.HEALTH_HEIGHT + 52))
-	Ui.powerLabel = Widgets.label(Ui.powerFrame, "Value", "⚡ 0", 26, UDim2.fromOffset(140, 34), nil, true)
+	Ui.powerLabel = Widgets.label(Ui.powerFrame, "Value", "0", 26, UDim2.fromOffset(140, 34), nil, true)
 	Ui.powerLabel.TextXAlignment = Enum.TextXAlignment.Left
+	IconText.set(Ui.powerLabel, "power", "0")
 	Ui.powerLabel.TextColor3 = Theme.Gold
 	Ui.powerArrow =
 		Widgets.label(Ui.powerFrame, "Up", "▲", 24, UDim2.fromOffset(40, 34), UDim2.fromOffset(140, 0), true)
@@ -827,10 +833,16 @@ local function buildTopLeft()
 	local coin = Widgets.frame(Ui.goldPill, "Coin", UDim2.fromOffset(36, 36), UDim2.fromOffset(-16, -2), Theme.Gold)
 	coin.ZIndex = 2
 	Widgets.corner(coin, 0.5)
-	Widgets.stroke(coin, 3)
-	Widgets.shade(coin)
+	local coinStroke = Widgets.stroke(coin, 3)
+	local coinShade = Widgets.shade(coin)
 	local coinMark = Widgets.label(coin, "Mark", "G", 20, UDim2.fromScale(1, 1), nil, true)
 	coinMark.ZIndex = 3
+	-- The Gold icon is a whole coin: drop the drawn one when it is uploaded.
+	if Widgets.setIcon(coinMark, "gold", 1.2) then
+		coin.BackgroundTransparency = 1
+		coinStroke.Enabled = false
+		coinShade.Enabled = false
+	end
 	Ui.goldLabel = Widgets.label(Ui.goldPill, "Value", "0", 22, UDim2.new(1, -30, 1, 0), UDim2.fromOffset(24, 0), true)
 	Ui.goldLabel.TextXAlignment = Enum.TextXAlignment.Left
 	Ui.goldLabel.TextColor3 = Theme.Gold
@@ -909,6 +921,8 @@ local function buildParty()
 			true
 		)
 		lantern.Visible = false
+		Widgets.setIcon(flag, "flag")
+		Widgets.setIcon(lantern, "lantern")
 		local ring = Widgets.label(portrait, "Down", Glyphs.ActionIcon.ring, 30, UDim2.fromScale(1, 1), nil, true)
 		ring.TextColor3 = Theme.Cyan
 		ring.ZIndex = 4
@@ -982,7 +996,7 @@ local function buildLumi(parent: Frame)
 		img.Image = image
 		img.Parent = portrait
 	else
-		Widgets.label(portrait, "Glyph", Glyphs.ActionIcon.lumi, 32, UDim2.fromScale(1, 1), nil, true)
+		Widgets.setIcon(Widgets.label(portrait, "Glyph", "", 32, UDim2.fromScale(1, 1), nil, true), "lumi", 0.8)
 	end
 	local name =
 		Widgets.label(Ui.lumiFrame, "Name", Lumi.Name, 16, UDim2.fromOffset(120, 20), UDim2.fromOffset(84, 6), true)
@@ -1053,7 +1067,9 @@ local function buildTravel(parent: Frame)
 		UDim2.new(0.5, -120, 0.52, 110),
 		Theme.Cyan,
 		Text.tr(UI.Toasts.teleportFail),
-		30
+		30,
+		nil,
+		true
 	)
 	Ui.travelRetry.button.ZIndex = 42
 	Ui.travelRetry.face.ZIndex = 43
@@ -1073,6 +1089,7 @@ local function buildBag()
 		Glyphs.ActionIcon.bag,
 		36
 	)
+	Widgets.setIcon(Ui.bagToy.label, "bag", 0.8)
 	-- Outlined name across the tile's bottom edge, like the menu tiles of the top Roblox games.
 	local bagName = Widgets.label(
 		Ui.bagToy.face,
@@ -1206,7 +1223,9 @@ local function buildAdventure()
 		UDim2.new(1, -K.EDGE - 190, 1, -K.EDGE - 76),
 		Theme.Cyan,
 		Text.get("adventure"),
-		26
+		26,
+		nil,
+		true
 	)
 	Ui.adventureToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(Ui.adventureToy.label)
@@ -1358,7 +1377,7 @@ local function refreshPower()
 		cancelPowerCount()
 	end
 	cancelPowerCount = Widgets.countUp(Ui.powerLabel, from, target, UI.CountUpSeconds, function(n: number): string
-		return Glyphs.ActionIcon.power .. " " .. tostring(n)
+		return tostring(n) -- the power icon sits before it (IconText)
 	end)
 	if firstShow then
 		Widgets.pop(Ui.powerFrame, 0.35)
@@ -1511,7 +1530,7 @@ local function refreshParty()
 			local colorHex = Palette.Party[math.clamp(m.colorIndex, 1, #Palette.Party)] or Palette.Party[1]
 			local color = Color.fromHex(colorHex)
 			row.portrait.BackgroundColor3 = color
-			row.portraitIcon.Text = Glyphs.skillIcon(m.heroId, "attack")
+			Widgets.setIcon(row.portraitIcon, Glyphs.heroKey(m.heroId), 0.8)
 			row.name.Text = string.format("%s · %s", m.name, Text.f("lvN", m.level))
 			row.name.TextColor3 = color
 			row.flag.Visible = party ~= nil and party.leaderUserId == m.userId
@@ -1548,9 +1567,11 @@ local function refreshStory()
 	-- One line for the whole story: Glimmerwood, then Coralcrest Shores, then the Prism Climb.
 	local climb = ClientState.climb()
 	if climb and climb.unlocked then
-		Ui.storyLabel.Text = if climb.bestFloor > 0
-			then Glyphs.ActionIcon.crack .. " " .. Text.f("storyClimb", climb.bestFloor)
-			else Glyphs.ActionIcon.crack .. " " .. Text.get("storyClimbNew")
+		IconText.set(
+			Ui.storyLabel,
+			"crack",
+			if climb.bestFloor > 0 then Text.f("storyClimb", climb.bestFloor) else Text.get("storyClimbNew")
+		)
 		Ui.storyLabel.Visible = true
 		return
 	end
@@ -1567,7 +1588,7 @@ local function refreshStory()
 			done += 1
 		end
 	end
-	Ui.storyLabel.Text = Text.f("storyHeal", Text.tr(biome.Biome.name), done, #biome.ZoneOrder)
+	IconText.clear(Ui.storyLabel, Text.f("storyHeal", Text.tr(biome.Biome.name), done, #biome.ZoneOrder))
 	Ui.storyLabel.Visible = true
 end
 
@@ -1788,6 +1809,10 @@ local function runToasts()
 			card.BackgroundTransparency = 0
 			local icon = Widgets.label(card, "Icon", iconText(entry.icon), 30, UDim2.fromOffset(56, 60), nil, true)
 			icon.Position = UDim2.fromOffset(6, 0)
+			local iconKey = if entry.icon == nil or entry.icon == "" then "info" else Glyphs.keyOf(entry.icon)
+			if iconKey then
+				Widgets.setIcon(icon, iconKey, 0.8)
+			end
 			local text =
 				Widgets.label(card, "Text", entry.text, 24, UDim2.new(1, -72, 1, 0), UDim2.fromOffset(62, 0), true)
 			text.TextColor3 = Theme.TextOnParchment
@@ -2158,7 +2183,7 @@ local function onBonusRoom(ev: any)
 	local fraction = math.clamp(progress / goal, 0, 1)
 	local wasVisible = Ui.bonusFrame.Visible
 	bonusToken += 1
-	Ui.bonusIcon.Text = Glyphs.BonusIcon[kind] or Glyphs.ActionIcon.info
+	Widgets.setIcon(Ui.bonusIcon, Glyphs.BonusKey[kind] or "info", 0.85)
 	Ui.bonusFrame.Visible = true
 	if state == "done" or state == "failed" then
 		local done = state == "done"
@@ -2347,7 +2372,7 @@ local function listen()
 			Ui.afkBubble.Visible = false
 			return
 		end
-		Ui.afkText.Text = string.format("%s 👋 (%d)", Text.tr(UI.Toasts.stillThere), math.ceil(left))
+		Ui.afkText.Text = string.format("%s (%d)", Text.tr(UI.Toasts.stillThere), math.ceil(left))
 		if not Ui.afkBubble.Visible then
 			Ui.afkBubble.Visible = true
 			Widgets.pop(Ui.afkBubble, 0.2)

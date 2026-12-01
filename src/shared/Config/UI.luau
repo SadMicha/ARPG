@@ -18,7 +18,7 @@ local UI = {
 	},
 	ButtonCorner = 0.18,
 	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
-	ButtonBasePx = 4, -- darker lip under each button (the toy look)
+	ButtonBasePx = 6, -- darker lip under each button (the toy look)
 	PressDropPx = 3,
 	PressBounce = 0.1,
 

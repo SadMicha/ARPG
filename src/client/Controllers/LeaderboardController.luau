@@ -32,7 +32,7 @@ local ROW_H = 46
 local ME_H = 54
 local GAP = 8
 
-local MEDAL = { "🥇", "🥈", "🥉" }
+local MEDAL = { "medal1", "medal2", "medal3" } -- Glyphs.ActionIcon keys
 
 local LeaderboardController = {}
 
@@ -120,10 +120,12 @@ end
 
 local function fillRow(view: RowView, row: Types.LeaderboardRow)
 	local mine = row.userId == localPlayer.UserId
-	view.rank.Text = if row.rank >= 1 and row.rank <= #MEDAL
-		then MEDAL[row.rank]
-		elseif row.rank > 0 then "#" .. row.rank
-		else "–"
+	-- setIcon shows a medal image for the top 3; any other text ("#4", "–") falls through as text.
+	Widgets.setIcon(
+		view.rank,
+		if row.rank >= 1 and row.rank <= #MEDAL then MEDAL[row.rank] elseif row.rank > 0 then "#" .. row.rank else "–",
+		0.9
+	)
 	view.name.Text = row.name
 	view.name.TextColor3 = if mine then Theme.Cyan else Theme.Text
 	view.floor.Text = if row.floor > 0 then string.format("Floor %d", row.floor) else "–"
@@ -233,7 +235,8 @@ end
 local function build()
 	menu = Menu.new({
 		name = "Leaderboard",
-		title = "🏆 PRISM CLIMB",
+		title = "PRISM CLIMB",
+		icon = "trophy",
 		displayOrder = 14,
 		width = MENU_W,
 		height = MENU_H,
@@ -269,8 +272,17 @@ local function build()
 			showTab(id)
 		end)
 	end
-	refreshToy =
-		Widgets.toyButton(tabs, "Refresh", UDim2.fromOffset(104, TAB_H - 4), nil, Theme.Parchment, "Refresh", 16)
+	refreshToy = Widgets.toyButton(
+		tabs,
+		"Refresh",
+		UDim2.fromOffset(104, TAB_H - 4),
+		nil,
+		Theme.Parchment,
+		"Refresh",
+		16,
+		nil,
+		true
+	)
 	refreshToy.button.LayoutOrder = 3
 	refreshToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(refreshToy.label)

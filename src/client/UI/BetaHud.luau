@@ -23,6 +23,7 @@ local Trove = require(Shared.Util.Trove)
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
 local Glyphs = require(script.Parent.Glyphs)
+local IconText = require(script.Parent.IconText)
 local Text = require(script.Parent.Text)
 local Scale = require(script.Parent.Scale)
 
@@ -77,10 +78,11 @@ local function formatTime(seconds: number): string
 	return Text.f("floorTime", s // 60, s % 60)
 end
 
+-- Glyphs.ActionIcon key for the Twist, and its Climb.Twists image (nil while that id is 0).
 local function twistIcon(twistId: string): (string, string?)
 	local def = (Climb.Twists :: any)[twistId]
 	local image = def and AssetIds.content((AssetIds.Images :: any)[def.icon])
-	return Glyphs.TwistIcon[twistId] or "?", image
+	return Glyphs.twistKey(twistId), image
 end
 
 -- `hud` is the HUD canvas (hidden during the ending), `overlay` the always-on overlay canvas.
@@ -199,7 +201,7 @@ function BetaHud.new(hud: Frame, overlay: Frame, trove: Trove.Trove, playSound: 
 	local function stopFloor()
 		timing = false
 		floorChip.Visible = false
-		floorIcon.Text = ""
+		Widgets.setIcon(floorIcon, "")
 		climbFloor = 0
 	end
 
@@ -265,14 +267,14 @@ function BetaHud.new(hud: Frame, overlay: Frame, trove: Trove.Trove, playSound: 
 				twistName.Text = Text.tr(if def then def.name else twistId)
 			else
 				-- Below Climb.TwistFromFloor there is no Twist: the banner just says the floor.
-				icon = Glyphs.ActionIcon.crack
+				icon = "crack"
 				twistKicker.Text = ""
 				twistName.Text = Text.f("floor", floor)
 			end
-			twistIconLabel.Text = if image then "" else icon
+			Widgets.setIcon(twistIconLabel, if image then "" else icon, 0.9)
 			twistImage.Image = image or ""
 			twistImage.Visible = image ~= nil
-			floorIcon.Text = if twistId then icon else ""
+			Widgets.setIcon(floorIcon, if twistId then icon else "", 0.8)
 			twistBanner.Visible = true
 			Widgets.pop(twistBanner, 0.25)
 			if twistId then
@@ -306,12 +308,20 @@ function BetaHud.new(hud: Frame, overlay: Frame, trove: Trove.Trove, playSound: 
 			local seconds = tonumber(ev.seconds) or (os.clock() - climbStartedAt)
 			timerText.Text = formatTime(seconds)
 			clearTitle.Text = Text.f("floorCleared", floor)
-			clearTime.Text = Glyphs.ActionIcon.clock .. " " .. Text.f("clearTime", formatTime(seconds))
-			clearBest.Text = if ev.newBest == true
-				then Glyphs.ActionIcon.star .. " " .. Text.tr(UI.Toasts.newBest)
-				else Text.f("bestFloor", tonumber(ev.bestFloor) or floor)
+			IconText.set(clearTime, "clock", Text.f("clearTime", formatTime(seconds)))
+			IconText.set(
+				clearBest,
+				if ev.newBest == true then "star" else nil,
+				if ev.newBest == true
+					then Text.tr(UI.Toasts.newBest)
+					else Text.f("bestFloor", tonumber(ev.bestFloor) or floor)
+			)
 			clearBest.TextColor3 = if ev.newBest == true then Theme.Gold else Theme.TextOnParchment
-			clearRank.Text = if ev.ranked == true then Glyphs.ActionIcon.trophy .. " " .. Text.get("onBoard") else ""
+			IconText.set(
+				clearRank,
+				if ev.ranked == true then "trophy" else nil,
+				if ev.ranked == true then Text.get("onBoard") else ""
+			)
 			local nextFloor = tonumber(ev.nextFloor)
 			clearNext.Text = if nextFloor then Text.f("nextFloor", nextFloor) else ""
 			clearToken += 1

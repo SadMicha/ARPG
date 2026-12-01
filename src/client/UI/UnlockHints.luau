@@ -13,7 +13,7 @@ export type Hint = {
 	station: string?, -- Protocol.StationId to glow + trail to (hub only)
 	firstOpen: string?, -- Protocol.FirstOpen id; done = the hint is over for good
 	ghost: string, -- "adventure" (HUD button) | "station" (world point) | a HUD slot key
-	icon: string,
+	icon: string, -- Glyphs.ActionIcon key (the prompt shows its image)
 	touch: string, -- ≤ 8 words each (05 §1, UI.Prompt.maxWords)
 	keyboard: string, -- may hold one %s for the device key
 	gamepad: string,
@@ -26,7 +26,7 @@ local LIST: { Hint } = {
 	{
 		id = "skill1",
 		ghost = "skill1",
-		icon = Glyphs.ActionIcon.skill1,
+		icon = "skill1",
 		touch = "New skill! Tap the glowing button.",
 		keyboard = "New skill! Press %s.",
 		gamepad = "New skill! Press %s.",
@@ -35,7 +35,7 @@ local LIST: { Hint } = {
 	{
 		id = "skill2",
 		ghost = "skill2",
-		icon = Glyphs.ActionIcon.skill2,
+		icon = "skill2",
 		touch = "New skill! Tap the glowing button.",
 		keyboard = "New skill! Press %s.",
 		gamepad = "New skill! Press %s.",
@@ -44,7 +44,7 @@ local LIST: { Hint } = {
 	{
 		id = "super",
 		ghost = "super",
-		icon = Glyphs.ActionIcon.super,
+		icon = "super",
 		touch = "Your Super is ready! Tap it.",
 		keyboard = "Your Super is ready! Press %s.",
 		gamepad = "Your Super is ready! Press %s.",
@@ -55,7 +55,7 @@ local LIST: { Hint } = {
 		station = "map",
 		firstOpen = "map",
 		ghost = "adventure",
-		icon = Glyphs.ActionIcon.map,
+		icon = "map",
 		touch = "Tap Adventure! to pick a zone.",
 		keyboard = "Press %s to open the Map.",
 		gamepad = "Press %s to open the Map.",
@@ -66,7 +66,7 @@ local LIST: { Hint } = {
 		station = "board",
 		firstOpen = "board",
 		ghost = "station",
-		icon = Glyphs.ActionIcon.board,
+		icon = "board",
 		touch = "Walk to the Board, then tap it.",
 		keyboard = "Walk to the Board and press %s.",
 		gamepad = "Walk to the Board and press %s.",
@@ -77,7 +77,7 @@ local LIST: { Hint } = {
 		station = "forge",
 		firstOpen = "forge",
 		ghost = "station",
-		icon = Glyphs.ActionIcon.forge,
+		icon = "forge",
 		touch = "Walk to the Forge, then tap it.",
 		keyboard = "Walk to the Forge and press %s.",
 		gamepad = "Walk to the Forge and press %s.",
@@ -88,7 +88,7 @@ local LIST: { Hint } = {
 		station = "board",
 		firstOpen = "daily",
 		ghost = "station",
-		icon = Glyphs.ActionIcon.daily,
+		icon = "daily",
 		touch = "Daily Goals wait at the Board!",
 		keyboard = "Daily Goals! Visit the Board, press %s.",
 		gamepad = "Daily Goals! Visit the Board, press %s.",
@@ -100,7 +100,7 @@ local LIST: { Hint } = {
 		station = "shop",
 		firstOpen = "shop",
 		ghost = "station",
-		icon = Glyphs.ActionIcon.shop,
+		icon = "shop",
 		touch = "New looks! Walk to the Shop.",
 		keyboard = "New looks! Visit the Shop, press %s.",
 		gamepad = "New looks! Visit the Shop, press %s.",

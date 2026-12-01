@@ -33,6 +33,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Menu = require(UIFolder.Menu)
 local HeroViewport = require(UIFolder.HeroViewport)
 local Text = require(UIFolder.Text)
@@ -298,9 +299,12 @@ local function buildRespec(order: number)
 		UDim2.fromOffset(240, 48),
 		UDim2.fromOffset(0, 2),
 		Theme.Cyan,
-		Glyphs.ActionIcon.spark .. " " .. Text.get("changeSparks"),
-		20
+		Text.get("changeSparks"),
+		20,
+		nil,
+		true
 	)
+	IconText.set(respecToy.label, "spark", Text.get("changeSparks"))
 	respecToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(respecToy.label)
 	local note = Widgets.label(row, "Free", Text.get("freeInHub"), 18, UDim2.new(1, -256, 1, 0), nil, false)
@@ -353,7 +357,7 @@ local function onHeroCard(card: HeroCardView)
 	playSound("UIConfirm")
 	switchingTo = heroId
 	switchingIsNew = not hasSave
-	card.status.Text = "…"
+	IconText.clear(card.status, "…")
 	fireIntent(Protocol.IntentAction.SwitchHero, heroId)
 	-- The server may refuse (too far from the station): never stay stuck on "…".
 	task.delay(3, function()
@@ -381,15 +385,8 @@ local function buildHeroCards(order: number)
 			18
 		)
 		toy.label.Visible = false
-		local icon = Widgets.label(
-			toy.face,
-			"Icon",
-			Glyphs.skillIcon(heroId, "attack"),
-			28,
-			UDim2.fromOffset(44, 44),
-			UDim2.fromOffset(8, 8),
-			true
-		)
+		local icon = Widgets.label(toy.face, "Icon", "", 28, UDim2.fromOffset(44, 44), UDim2.fromOffset(8, 8), true)
+		Widgets.setIcon(icon, Glyphs.heroKey(heroId), 0.9)
 		icon.ZIndex = 3
 		local name = Widgets.label(
 			toy.face,
@@ -422,14 +419,11 @@ local function refreshTiles()
 	local heroId = activeHeroId()
 	for _, tile in tiles do
 		local skill = skillDef(tile.slot)
-		tile.icon.Text = Glyphs.skillIcon(heroId, tile.slot)
+		Widgets.setIcon(tile.icon, Glyphs.skillKey(heroId, tile.slot), 0.9)
 		tile.name.Text = if skill then Text.tr(skill.name) else "?"
 		local unlocked = ClientState.isUnlocked(tile.slot)
-		tile.icon.TextTransparency = if unlocked then 0 else 0.6
-		tile.badge.Text = if pickOf(tile.slot)
-			then Glyphs.ActionIcon.spark
-			elseif not unlocked then Glyphs.ActionIcon.lock
-			else ""
+		IconText.fade(tile.icon, if unlocked then 0 else 0.6)
+		Widgets.setIcon(tile.badge, if pickOf(tile.slot) then "spark" elseif not unlocked then "lock" else "")
 		tile.sparkToy.button.Visible = isWaiting(tile.slot)
 		local selected = tile.slot == selectedSlot
 		tile.toy.stroke.Color = if selected then Theme.Cyan else Theme.Ink
@@ -472,6 +466,7 @@ local function refreshHeroCards()
 		local def = heroDef(card.heroId)
 		local save = profile and profile.heroes[card.heroId]
 		local status = ""
+		local statusIcon: string? = nil
 		local color = Theme.Panel
 		if def == nil or def.playable ~= true then
 			status = Text.tr(Heroes.ComingSoonText)
@@ -485,12 +480,13 @@ local function refreshHeroCards()
 			status = Text.f("tapToPlay", save.level)
 		elseif highest < Heroes.SecondHeroStartLevel then
 			-- A clear reason, not just a padlock (05 §6 station tooltip rule).
-			status = Glyphs.ActionIcon.lock .. " " .. Text.f("reachLevel", Heroes.SecondHeroStartLevel)
+			status = Text.f("reachLevel", Heroes.SecondHeroStartLevel)
+			statusIcon = "lock"
 			color = Theme.Disabled
 		else
 			status = Text.f("startsAt", Heroes.SecondHeroStartLevel) .. "  " .. stars(card.heroId)
 		end
-		card.status.Text = status
+		IconText.set(card.status, statusIcon, status)
 		card.toy.setColor(color)
 		card.toy.stroke.Color = if card.heroId == active then Theme.Cyan else Theme.Ink
 		card.toy.stroke.Thickness = if card.heroId == active then 4 else Theme.StrokePx
@@ -507,7 +503,6 @@ refresh = function()
 		if def then def.name else "?",
 		if def and def.title then Text.tr(def.title) else "",
 		ClientState.stats.level,
-		Glyphs.ActionIcon.power,
 		ClientState.stats.power
 	)
 	refreshTiles()

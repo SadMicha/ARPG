@@ -300,6 +300,7 @@ local function build()
 		true
 	)
 	chatToy.button.Visible = false
+	Widgets.setIcon(chatToy.label, "info", 0.8)
 	trove:Connect(chatToy.button.Activated, function()
 		if isOpenFlag then
 			QuickChatController.close()
@@ -367,6 +368,7 @@ local function build()
 	end
 	local hint = Widgets.label(wheel, "Hint", "💬", 40, UDim2.fromOffset(80, 80), UDim2.new(0.5, -40, 0.5, -40), true)
 	hint.ZIndex = 21
+	Widgets.setIcon(hint, "info")
 
 	local folder = Instance.new("Folder")
 	folder.Name = "QuickChatPings"

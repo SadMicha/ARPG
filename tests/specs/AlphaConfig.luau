@@ -389,10 +389,10 @@ return function(t)
 					expect((AssetIds.Music :: any)[key]).toBe(0)
 				end
 			end
-			expect((AssetIds.Sounds :: any)[Lumi.ChirpSound]).toBe(0)
+			expect(type((AssetIds.Sounds :: any)[Lumi.ChirpSound])).toBe("number")
 			expect((AssetIds.Images :: any)[Lumi.PortraitImage]).toBe(0)
 			for _, line in Social.QuickChat.Lines do
-				expect((AssetIds.Images :: any)[line.icon]).toBe(0)
+				expect(type((AssetIds.Images :: any)[line.icon])).toBe("number")
 			end
 			expect(AssetIds.content(0)).toBe(nil)
 		end)

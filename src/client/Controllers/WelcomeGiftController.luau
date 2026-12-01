@@ -26,6 +26,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Menu = require(UIFolder.Menu)
+local IconText = require(UIFolder.IconText)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 600
@@ -38,8 +39,15 @@ local GAP = 10
 local CLAIM_TIMEOUT = 4
 
 local RARITY_NAME = { "Common", "Magic", "Rare", "Legendary" }
-local COSMETIC_GLYPH: { [string]: string } =
-	{ nameplate = "🏷️", glow = "✨", back = "🪁", title = "📜", skin = "🧥", emote = "💃" }
+-- Cosmetic category -> Glyphs.ActionIcon key (shown with Widgets.setIcon).
+local COSMETIC_GLYPH: { [string]: string } = {
+	nameplate = "catNameplate",
+	glow = "catGlow",
+	back = "catBack",
+	title = "catTitle",
+	skin = "catSkin",
+	emote = "catEmote",
+}
 
 local WelcomeGiftController = {}
 
@@ -93,13 +101,13 @@ end
 
 local function giftGlyph(g: Gift): string
 	if g.kind == "gold" then
-		return "🪙"
+		return "gold"
 	elseif g.kind == "item" then
-		return "🎁"
+		return "gift"
 	end
 	local first = g.ids and (Shop.Cosmetics :: any)[g.ids[1]]
 	local base = if first then string.match(first.category, "^([^:]+)") else nil
-	return (base and COSMETIC_GLYPH[base]) or "✨"
+	return (base and COSMETIC_GLYPH[base]) or "sparkle"
 end
 
 local function giftText(g: Gift): string
@@ -141,7 +149,7 @@ end
 
 local function setGift(gv: GiftView, g: Gift?, silhouette: boolean)
 	if g == nil then
-		gv.glyph.Text = ""
+		Widgets.setIcon(gv.glyph, "")
 		gv.image.Visible = false
 		gv.text.Text = ""
 		return
@@ -150,10 +158,14 @@ local function setGift(gv: GiftView, g: Gift?, silhouette: boolean)
 	gv.image.Visible = image ~= nil
 	gv.image.Image = image or ""
 	gv.glyph.Visible = image == nil
-	gv.glyph.Text = giftGlyph(g)
+	Widgets.setIcon(gv.glyph, giftGlyph(g), 0.8)
 	-- The silhouette keeps the shape but hides what it is (07 §2.3: you can see that one is coming).
 	gv.glyph.TextColor3 = if silhouette then Theme.Ink else Theme.White
-	gv.glyph.TextTransparency = if silhouette then 0.15 else 0
+	IconText.fade(gv.glyph, if silhouette then 0.15 else 0)
+	local glyphImage = gv.glyph:FindFirstChild("IconImage")
+	if glyphImage and glyphImage:IsA("ImageLabel") then
+		glyphImage.ImageColor3 = if silhouette then Theme.Ink else Color3.new(1, 1, 1)
+	end
 	gv.image.ImageColor3 = if silhouette then Theme.Ink else Color3.new(1, 1, 1)
 	gv.text.Text = if silhouette then "?" else giftText(g)
 end
@@ -190,13 +202,13 @@ local function refreshCard()
 	)
 	for i, pip in pips do
 		if i <= claimed then
-			pip.Text = "✓"
+			Widgets.setIcon(pip, "check", 0.85)
 			pip.BackgroundColor3 = Theme.Better
 		elseif i == todayIndex then
-			pip.Text = "🎁"
+			Widgets.setIcon(pip, "gift", 0.85)
 			pip.BackgroundColor3 = Theme.Gold
 		else
-			pip.Text = tostring(i)
+			Widgets.setIcon(pip, tostring(i))
 			pip.BackgroundColor3 = Theme.Disabled
 		end
 	end
@@ -210,7 +222,7 @@ local function refreshCard()
 	else
 		-- Already opened today (or every gift is opened): show what you got.
 		local last = justGot or (if claimed > 0 then claimed else nil)
-		todayView.caption.Text = if v.done == true then "All gifts opened!" else "Opened! ✓"
+		todayView.caption.Text = if v.done == true then "All gifts opened!" else "Opened!"
 		setGift(todayView, gift(last), false)
 		openToy.button.Visible = false
 	end
@@ -224,7 +236,7 @@ local function playSparkle()
 	playSound("GiftOpen")
 	Widgets.pop(todayView.frame, 0.3)
 	sparkle.Visible = true
-	sparkle.TextTransparency = 0
+	IconText.fade(sparkle, 0)
 	sparkle.Rotation = 0
 	local scale = sparkle:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
 	scale.Parent = sparkle
@@ -232,6 +244,10 @@ local function playSparkle()
 	local info = TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	TweenService:Create(scale, info, { Scale = 2.2 }):Play()
 	TweenService:Create(sparkle, info, { TextTransparency = 1, Rotation = 90 }):Play()
+	local sparkleImage = sparkle:FindFirstChild("IconImage")
+	if sparkleImage and sparkleImage:IsA("ImageLabel") then
+		TweenService:Create(sparkleImage, info, { ImageTransparency = 1 }):Play()
+	end
 	task.delay(0.95, function()
 		sparkle.Visible = false
 	end)
@@ -313,7 +329,8 @@ end
 local function buildCard()
 	menu = Menu.new({
 		name = "WelcomeGifts",
-		title = "🎁 WELCOME GIFTS",
+		title = "WELCOME GIFTS",
+		icon = "gift",
 		headerColor = Theme.HeaderGift,
 		displayOrder = 14,
 		width = MENU_W,
@@ -342,12 +359,22 @@ local function buildCard()
 	todayView = giftCard(cards, "Today", UDim2.new(0.6, -GAP / 2, 1, 0), UDim2.new(), false)
 	tomorrowView = giftCard(cards, "Tomorrow", UDim2.new(0.4, -GAP / 2, 1, 0), UDim2.new(0.6, GAP / 2, 0, 0), true)
 
-	sparkle = Widgets.label(todayView.frame, "Sparkle", "✨", 90, UDim2.fromScale(1, 1), nil, true)
+	sparkle = Widgets.label(todayView.frame, "Sparkle", "", 90, UDim2.fromScale(1, 1), nil, true)
 	sparkle.ZIndex = 6
+	Widgets.setIcon(sparkle, "sparkle", 0.6)
 	sparkle.Visible = false
 
-	openToy =
-		Widgets.toyButton(menu.body, "Open", UDim2.new(1, 0, 0, 68), UDim2.new(0, 0, 1, -70), Theme.Better, "Open!", 30)
+	openToy = Widgets.toyButton(
+		menu.body,
+		"Open",
+		UDim2.new(1, 0, 0, 68),
+		UDim2.new(0, 0, 1, -70),
+		Theme.Better,
+		"Open!",
+		30,
+		nil,
+		true
+	)
 	openToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(openToy.label)
 	trove:Connect(openToy.button.Activated, claim)
@@ -373,6 +400,7 @@ local function buildBox()
 		32,
 		true
 	)
+	Widgets.setIcon(boxToy.label, "gift", 0.75)
 	boxToy.label.TextColor3 = Theme.Ink
 	boxBob = Instance.new("UIScale")
 	boxBob.Parent = boxToy.button

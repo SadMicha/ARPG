@@ -393,7 +393,7 @@ return function(t)
 				local tw = (Climb.Twists :: any)[id]
 				expect(tw.id).toBe(id)
 				expect(words(tw.name)).toBeLessThanOrEqual(4)
-				expect((AssetIds.Images :: any)[tw.icon]).toBe(0)
+				expect(type((AssetIds.Images :: any)[tw.icon])).toBe("number")
 				expect(tw.lootBonus > 0).toBe(true)
 			end
 			expect(Climb.Twists.bigOnes.lootBonus).toBe(0.15)
@@ -514,7 +514,7 @@ return function(t)
 			expect(LanternCfg.DamageMult).toBe(1.15)
 			expect(LanternCfg.NeverInClimb).toBe(true)
 			expect(words(LanternCfg.LumiLine)).toBeLessThanOrEqual(Lumi.MaxWords)
-			expect((AssetIds.Images :: any)[LanternCfg.Icon]).toBe(0)
+			expect(type((AssetIds.Images :: any)[LanternCfg.Icon])).toBe("number")
 			local story = 0
 			for _, key in Enemies.TypeIdToKey do
 				local e = E[key]

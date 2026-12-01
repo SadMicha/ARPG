@@ -26,7 +26,7 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
-local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Menu = require(UIFolder.Menu)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
@@ -121,7 +121,7 @@ local function rewardText(): string
 	local level = ClientState.stats.level
 	local gold = Daily.Reward.goldBase + Daily.Reward.goldPerLevel * level
 	local mult = doubleMult()
-	local text = string.format("%s %d + %s", Glyphs.ActionIcon.gold, gold, "✨ item")
+	local text = string.format("%d + item", gold) -- the gold icon sits before it (IconText)
 	return if mult then string.format("×%g  %s", mult, text) else text
 end
 
@@ -201,9 +201,12 @@ local function goalRow(index: number, goal: Types.DailyGoalSave, order: number)
 			UDim2.fromOffset(160, ROW_H - 20),
 			UDim2.new(1, -170, 0, 8),
 			Theme.Disabled,
-			"✓ Claimed",
-			20
+			"Claimed",
+			20,
+			nil,
+			true
 		)
+		IconText.set(toy.label, "check", "Claimed")
 	elseif done then
 		local waiting = isClaiming(index)
 		toy = Widgets.toyButton(
@@ -213,7 +216,9 @@ local function goalRow(index: number, goal: Types.DailyGoalSave, order: number)
 			UDim2.new(1, -170, 0, 8),
 			if waiting then Theme.Disabled else Theme.Better,
 			if waiting then "…" else "Claim!",
-			24
+			24,
+			nil,
+			true
 		)
 		toy.label.TextColor3 = Theme.Ink
 		Widgets.noStroke(toy.label)
@@ -233,6 +238,7 @@ local function goalRow(index: number, goal: Types.DailyGoalSave, order: number)
 			rewardText(),
 			18
 		)
+		IconText.set(toy.label, "gold", rewardText())
 		toy.label.TextColor3 = Theme.Ink
 		Widgets.noStroke(toy.label)
 		toy.button.Active = false
@@ -245,16 +251,9 @@ local function bonusRow(order: number, count: number)
 	Widgets.corner(row, 0.15)
 	Widgets.stroke(row, 4, Theme.Gold)
 	rowsTrove:Add(row)
-	local text = Widgets.label(
-		row,
-		"Text",
-		if count > 1 then string.format("🎁 Bonus chest ×%d!", count) else "🎁 Bonus chest!",
-		26,
-		UDim2.new(1, -190, 1, 0),
-		UDim2.fromOffset(14, 0),
-		true
-	)
+	local text = Widgets.label(row, "Text", "", 26, UDim2.new(1, -190, 1, 0), UDim2.fromOffset(14, 0), true)
 	text.TextXAlignment = Enum.TextXAlignment.Left
+	IconText.set(text, "gift", if count > 1 then string.format("Bonus chest ×%d!", count) else "Bonus chest!")
 	text.TextColor3 = Theme.TextOnParchment
 	Widgets.noStroke(text)
 	local waiting = isClaiming(0)
@@ -265,7 +264,9 @@ local function bonusRow(order: number, count: number)
 		UDim2.new(1, -170, 0, 8),
 		if waiting then Theme.Disabled else Theme.Gold,
 		if waiting then "…" else "Open!",
-		24
+		24,
+		nil,
+		true
 	)
 	toy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(toy.label)
@@ -354,7 +355,17 @@ local function build()
 	tabList.SortOrder = Enum.SortOrder.LayoutOrder
 	tabList.Padding = UDim.new(0, GAP)
 	tabList.Parent = tabs
-	tabParty = Widgets.toyButton(tabs, "PartyTab", UDim2.fromOffset(170, TAB_H - 4), nil, Theme.Disabled, "Party", 22)
+	tabParty = Widgets.toyButton(
+		tabs,
+		"PartyTab",
+		UDim2.fromOffset(170, TAB_H - 4),
+		nil,
+		Theme.Disabled,
+		"Party",
+		22,
+		nil,
+		true
+	)
 	tabParty.button.LayoutOrder = 1
 	tabDaily = Widgets.toyButton(
 		tabs,
@@ -362,10 +373,13 @@ local function build()
 		UDim2.fromOffset(200, TAB_H - 4),
 		nil,
 		Theme.Cyan,
-		Glyphs.ActionIcon.daily .. " Daily Goals",
-		22
+		"Daily Goals",
+		22,
+		nil,
+		true
 	)
 	tabDaily.button.LayoutOrder = 2
+	IconText.set(tabDaily.label, "daily", "Daily Goals")
 	tabDaily.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(tabDaily.label)
 	trove:Connect(tabParty.button.Activated, function()

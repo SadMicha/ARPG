@@ -39,7 +39,7 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
-local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Menu = require(UIFolder.Menu)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
@@ -56,20 +56,18 @@ local ROOM_TILE = 96
 local CLIMB_H = 190
 local ARROW_W = 72
 local TROPHY_W = 74
-local CRACK_GLYPH = "💠"
-local TWIST_GLYPH = "🌀"
-
--- Room kind → glyph for the run's room map (crowns are Elite-only, so the Elite room wears one).
+-- Room kind → Glyphs.ActionIcon key for the run's room map (crowns are Elite-only, so the Elite
+-- room wears one).
 local ROOM_ICON: { [string]: string } = {
-	fight = "⚔️",
-	bonus = "🎁",
-	elite = Glyphs.ActionIcon.crown,
-	arena = Glyphs.ActionIcon.boss,
+	fight = "fight",
+	bonus = "gift",
+	elite = "crown",
+	arena = "boss",
 }
 local BONUS_ICON: { [string]: string } = {
-	treasure = "🎁",
-	crystalSmash = "💎",
-	lanternGuard = "🏮",
+	treasure = "gift",
+	crystalSmash = "gem",
+	lanternGuard = "lantern",
 }
 
 local MapController = {}
@@ -233,13 +231,19 @@ local function isMiniBoss(bossKey: string?): boolean
 	return def ~= nil and def.miniBoss == true
 end
 
+-- Text marker after a Power number ("✓" fine / "!" hard; "" when locked: the lock icon leads).
 local function statusMarker(status: string): (string, Color3)
 	if status == "locked" then
-		return Glyphs.ActionIcon.lock, Theme.Disabled
+		return "", Theme.Disabled
 	elseif status == "hard" then
 		return "!", hardColor
 	end
 	return "✓", okColor
+end
+
+-- The icon that leads a Power line: a lock while locked, else the Power icon.
+local function powerIcon(status: string): string
+	return if status == "locked" then "lock" else "power"
 end
 
 local function findZone(zoneId: string?): ZoneData?
@@ -293,16 +297,16 @@ local function refreshButtons()
 	local waiting = inParty() and not ClientState.isLeader()
 	local word = if climbSelected then "CLIMB" else "PLAY"
 	if waiting then
-		playToy.setText("Waiting for the leader")
+		IconText.clear(playToy.label, "Waiting for the leader")
 		playToy.setColor(Theme.Disabled)
 	elseif not canPlay then
-		playToy.setText(Glyphs.ActionIcon.lock .. " " .. word)
+		IconText.set(playToy.label, "lock", word)
 		playToy.setColor(Theme.Disabled)
 	elseif climbSelected and inParty() and not partyAllReady() then
-		playToy.setText("Everyone Ready?")
+		IconText.clear(playToy.label, "Everyone Ready?")
 		playToy.setColor(Theme.Gold)
 	else
-		playToy.setText(if busy then "…" else word)
+		IconText.clear(playToy.label, if busy then "…" else word)
 		playToy.setColor(if climbSelected then crackColor else Theme.Cyan)
 	end
 	playToy.label.TextColor3 = if climbSelected and canPlay and not waiting then Theme.White else Theme.Ink
@@ -325,25 +329,28 @@ local function refreshClimb()
 	local top = highestFloor()
 	selectedFloor = math.clamp(selectedFloor, Climb.MinFloor, top)
 	if c and c.bestFloor > 0 then
-		climbBest.Text = string.format(
-			"%s Best: Floor %d%s",
-			"🏆",
-			c.bestFloor,
-			if c.bestTime > 0 then "  ·  " .. formatTime(c.bestTime) else ""
+		IconText.set(
+			climbBest,
+			"trophy",
+			string.format(
+				"Best: Floor %d%s",
+				c.bestFloor,
+				if c.bestTime > 0 then "  ·  " .. formatTime(c.bestTime) else ""
+			)
 		)
 	else
-		climbBest.Text = "Climb numbered Floors. Each one is harder!"
+		IconText.clear(climbBest, "Climb numbered Floors. Each one is harder!")
 	end
 	floorLabel.Text = string.format("Floor %d", selectedFloor)
 	local rec, status = floorStatus(selectedFloor)
 	local marker, color = statusMarker(status)
-	floorPower.Text = string.format("%s%d %s", Glyphs.ActionIcon.power, rec, marker)
+	IconText.set(floorPower, powerIcon(status), string.format("%d %s", rec, marker))
 	floorPower.TextColor3 = color
 	if selectedFloor >= Climb.TwistFromFloor then
-		twistLabel.Text = TWIST_GLYPH .. " Twist! One rule changes."
+		IconText.set(twistLabel, "portal", "Twist! One rule changes.")
 		twistLabel.TextColor3 = Theme.Gold
 	else
-		twistLabel.Text = string.format("Twists start at Floor %d.", Climb.TwistFromFloor)
+		IconText.clear(twistLabel, string.format("Twists start at Floor %d.", Climb.TwistFromFloor))
 		twistLabel.TextColor3 = Theme.Text
 	end
 	downToy.setColor(if selectedFloor > Climb.MinFloor then Theme.Parchment else Theme.Disabled)
@@ -358,7 +365,7 @@ local function setClimbMode(on: boolean)
 	infoFrame.Visible = not on
 	climbFrame.Visible = on
 	if on then
-		islandTitle.Text = CRACK_GLYPH .. " PRISM CLIMB"
+		IconText.set(islandTitle, "crack", "PRISM CLIMB")
 		refreshClimb()
 		if not climbAckSent and not ClientState.firstOpenDone(Protocol.FirstOpen.Climb) then
 			climbAckSent = true
@@ -383,14 +390,10 @@ local function refreshInfo()
 	local marker = statusMarker(z.status)
 	local bossWord = if isMiniBoss(z.boss) then "Mini-boss" else "Boss"
 	local bossName = z.bossName or ""
-	infoLine.Text = string.format(
-		"%s%d %s     %s: %s %s",
-		Glyphs.ActionIcon.power,
-		z.recommendedPower,
-		marker,
-		bossWord,
-		Glyphs.ActionIcon.boss,
-		bossName
+	IconText.set(
+		infoLine,
+		powerIcon(z.status),
+		string.format("%d %s     %s: %s", z.recommendedPower, marker, bossWord, bossName)
 	)
 	if not z.unlocked then
 		infoNote.Text = UI.Toasts.zoneLocked
@@ -411,7 +414,7 @@ local function refreshZones()
 	end
 	local island = islands[selectedIsland]
 	local zones = if island then island.zones else {}
-	islandTitle.Text = if island then string.upper(island.name) else ""
+	IconText.clear(islandTitle, if island then string.upper(island.name) else "")
 	for i, view in zoneViews do
 		local z = zones[i]
 		view.toy.button.Visible = z ~= nil
@@ -421,11 +424,11 @@ local function refreshZones()
 		local marker, markerColor = statusMarker(z.status)
 		view.title.Text = zoneLabel(z.id)
 		if z.unlocked then
-			view.power.Text = string.format("%s%d %s", Glyphs.ActionIcon.power, z.recommendedPower, marker)
+			IconText.set(view.power, "power", string.format("%d %s", z.recommendedPower, marker))
 			view.power.TextColor3 = markerColor
 			view.toy.setColor(if z.id == selectedZone then Theme.Cyan else Theme.Parchment)
 		else
-			view.power.Text = marker
+			IconText.set(view.power, "lock", "")
 			view.power.TextColor3 = Theme.Ink
 			view.toy.setColor(Theme.Disabled)
 		end
@@ -452,9 +455,8 @@ local function rebuildPins()
 		for _, z in island.zones do
 			all = all and z.cleared
 		end
-		local text = if island.unlocked
-			then island.name .. (if all then " ✓" else "")
-			else Glyphs.ActionIcon.lock .. " " .. island.name
+		local text = island.name
+		local textIcon = if not island.unlocked then "lock" elseif all then "check" else nil
 		local toy = Widgets.toyButton(
 			pinRow,
 			"Island_" .. island.id,
@@ -464,6 +466,7 @@ local function rebuildPins()
 			text,
 			20
 		)
+		IconText.set(toy.label, textIcon, text)
 		toy.button.LayoutOrder = i
 		pinTrove:Add(toy.button)
 		if i == selectedIsland and island.unlocked and not climbSelected then
@@ -485,7 +488,8 @@ local function rebuildPins()
 		end)
 	end
 	if crack then
-		local toy = Widgets.toyButton(pinRow, "Crack", width, nil, crackColor, CRACK_GLYPH .. " Prism Climb", 20)
+		local toy = Widgets.toyButton(pinRow, "Crack", width, nil, crackColor, "Prism Climb", 20)
+		IconText.set(toy.label, "crack", "Prism Climb")
 		toy.button.LayoutOrder = #islands + 1
 		pinTrove:Add(toy.button)
 		if climbSelected then
@@ -637,7 +641,7 @@ local function applyRunData(data: any)
 			continue
 		end
 		local kind = if type(room.kind) == "string" then room.kind else "fight"
-		local icon = ROOM_ICON[kind] or "⚔️"
+		local icon = ROOM_ICON[kind] or "fight"
 		if kind == "bonus" and type(room.bonusKind) == "string" then
 			icon = BONUS_ICON[room.bonusKind] or icon
 		end
@@ -655,8 +659,9 @@ local function applyRunData(data: any)
 			stroke.Color = Theme.Elite
 		end
 		runRoomsTrove:Add(tile)
-		local glyph = Widgets.label(tile, "Icon", icon, 38, UDim2.fromScale(1, 0.7), nil, true)
-		glyph.TextTransparency = if cleared and not current then 0.4 else 0
+		local glyph = Widgets.label(tile, "Icon", "", 38, UDim2.fromScale(1, 0.7), nil, true)
+		Widgets.setIcon(glyph, icon, 0.85)
+		IconText.fade(glyph, if cleared and not current then 0.4 else 0)
 		local caption = Widgets.label(
 			tile,
 			"Caption",
@@ -672,7 +677,8 @@ local function applyRunData(data: any)
 		end
 		if cleared then
 			local tick =
-				Widgets.label(tile, "Cleared", "✓", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -22, 0, -8), true)
+				Widgets.label(tile, "Cleared", "", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -22, 0, -8), true)
+			Widgets.setIcon(tick, "check")
 			tick.TextColor3 = okColor
 			tick.ZIndex = 3
 		end
@@ -920,8 +926,9 @@ local function buildHubView()
 		local power = Widgets.label(toy.face, "Power", "", 22, UDim2.fromScale(1, 0.4), UDim2.fromScale(0, 0.52), true)
 		power.ZIndex = 4
 		local badge =
-			Widgets.label(toy.face, "Cleared", "🏁", 22, UDim2.fromOffset(30, 30), UDim2.new(1, -32, 0, 2), true)
+			Widgets.label(toy.face, "Cleared", "", 22, UDim2.fromOffset(30, 30), UDim2.new(1, -32, 0, 2), true)
 		badge.ZIndex = 4
+		Widgets.setIcon(badge, "check")
 		badge.Visible = false
 		zoneViews[i] = { toy = toy, title = title, power = power, badge = badge }
 		trove:Connect(toy.button.Activated, function()
@@ -963,6 +970,7 @@ local function buildHubView()
 	climbBest.TextXAlignment = Enum.TextXAlignment.Left
 	local picker = Widgets.frame(climbFrame, "Picker", UDim2.new(1, -20, 0, 72), UDim2.fromOffset(10, 40))
 	downToy = Widgets.toyButton(picker, "Down", UDim2.new(0, ARROW_W, 1, 0), nil, Theme.Parchment, "◀", 30)
+	Widgets.setIcon(downToy.label, "arrowLeft", 0.6)
 	upToy = Widgets.toyButton(
 		picker,
 		"Up",
@@ -972,6 +980,7 @@ local function buildHubView()
 		"▶",
 		30
 	)
+	Widgets.setIcon(upToy.label, "arrowRight", 0.6)
 	floorLabel = Widgets.label(
 		picker,
 		"Floor",
@@ -1009,7 +1018,7 @@ local function buildHubView()
 	loadingLabel.Visible = false
 
 	local bottom = Widgets.frame(hubView, "Bottom", UDim2.new(1, 0, 0, BOTTOM_H), UDim2.new(0, 0, 1, -BOTTOM_H))
-	playToy = Widgets.toyButton(bottom, "Play", UDim2.new(0.5, -GAP / 2, 1, 0), nil, Theme.Cyan, "PLAY", 30)
+	playToy = Widgets.toyButton(bottom, "Play", UDim2.new(0.5, -GAP / 2, 1, 0), nil, Theme.Cyan, "PLAY", 30, nil, true)
 	friendsToy = Widgets.toyButton(
 		bottom,
 		"PlayWithFriends",
@@ -1017,7 +1026,9 @@ local function buildHubView()
 		UDim2.new(0.5, GAP / 2, 0, 0),
 		Theme.Gold,
 		"PLAY WITH FRIENDS",
-		24
+		24,
+		nil,
+		true
 	)
 	friendsToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(playToy.label)
@@ -1031,6 +1042,7 @@ local function buildHubView()
 		"🏆",
 		30
 	)
+	Widgets.setIcon(trophyToy.label, "trophy", 0.8)
 	trophyToy.button.Visible = false
 	trove:Connect(playToy.button.Activated, onPlay)
 	trove:Connect(friendsToy.button.Activated, onFriends)

@@ -31,6 +31,8 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local Scale = require(UIFolder.Scale)
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
@@ -54,7 +56,6 @@ local MARKER_PX = 20
 local MAX_POOL_RINGS = 16
 local FLOOR_CHIP_W = 96
 local FLOOR_CHIP_H = 26
-local TWIST_GLYPH: { [string]: string } = { bigOnes = "🐘", zoomies = "💨", popcorn = "🍿" }
 
 local MinimapController = {}
 
@@ -204,13 +205,14 @@ end
 ---------------------------------------------------------------------------------------------
 -- Markers (Legendary stars, pings)
 
+-- A Glyphs.ActionIcon key ("boss": an image) or plain text glyph for Widgets.setIcon.
 local function markerGlyph(kind: string): (string, Color3)
 	if kind == "legendary" then
 		return "★", legendColor
 	elseif kind == "ping" then
 		return "◎", Theme.Cyan
 	elseif kind == "boss" then
-		return "💀", bossColor
+		return "boss", bossColor
 	end
 	return "●", Theme.White
 end
@@ -383,8 +385,7 @@ local function refreshFloorChip()
 		return
 	end
 	local id = twist and twist.twistId
-	local glyph = if type(id) == "string" then (TWIST_GLYPH[id] or "🌀") .. " " else ""
-	floorChip.Text = string.format("%sFloor %d", glyph, floor)
+	IconText.set(floorChip, if type(id) == "string" then Glyphs.twistKey(id) else nil, string.format("Floor %d", floor))
 	floorChip.Visible = true
 end
 
@@ -603,7 +604,7 @@ function MinimapController.addMarker(id: string, x: number, z: number, kind: str
 	m.x, m.z, m.kind = x, z, kind
 	m.expiresAt = if seconds and seconds > 0 then os.clock() + seconds else nil
 	local glyph, color = markerGlyph(kind)
-	m.label.Text = glyph
+	Widgets.setIcon(m.label, glyph)
 	m.label.TextColor3 = color
 	Widgets.pop(m.label, 0.4)
 	if inRun then

@@ -34,6 +34,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Text = require(UIFolder.Text)
 
@@ -318,7 +319,7 @@ local function flyToBag(label: Label, seconds: number?)
 		return
 	end
 	local icon = flyPool:Get()
-	icon.Text = Glyphs.SlotIcon[label.slot] or Glyphs.ActionIcon.bag
+	Widgets.setIcon(icon, Glyphs.slotKey(label.slot), 0.9)
 	icon.TextColor3 = Theme.rarityColor(label.rarity)
 	local origin = flyGui.AbsolutePosition
 	icon.Position = UDim2.fromOffset(screen.X - origin.X, screen.Y - origin.Y)
@@ -446,7 +447,7 @@ local function onSweep(ev: any)
 		local label = itemId and active[itemId]
 		if label then
 			anyLeft = true
-			label.bubble.Text = Glyphs.ActionIcon.bag .. " " .. bagFullText
+			IconText.set(label.bubble, "bag", bagFullText)
 			label.bubble.Visible = true
 			label.gui.Enabled = true -- a "Bag full" item is never hidden by the label cap
 			Widgets.pop(label.bubble, 0.3)

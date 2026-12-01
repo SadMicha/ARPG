@@ -30,6 +30,7 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Menu = require(UIFolder.Menu)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
@@ -209,6 +210,7 @@ local function newRow(): Row
 	local lock =
 		Widgets.label(face, "Lock", Glyphs.ActionIcon.lock, 14, UDim2.fromOffset(20, 20), UDim2.new(1, -20, 0, 0), true)
 	lock.Visible = false
+	Widgets.setIcon(lock, "lock")
 	local row: Row = {
 		button = button,
 		face = face,
@@ -298,10 +300,21 @@ local function buildCard()
 		UDim2.new(0, 10, 1, -126),
 		Theme.Better,
 		"Upgrade",
-		28
+		28,
+		nil,
+		true
 	)
-	sellToy =
-		Widgets.toyButton(card, "Sell", UDim2.fromOffset(170, 40), UDim2.new(1, -180, 1, -46), Theme.Gold, "Sell", 18)
+	sellToy = Widgets.toyButton(
+		card,
+		"Sell",
+		UDim2.fromOffset(170, 40),
+		UDim2.new(1, -180, 1, -46),
+		Theme.Gold,
+		"Sell",
+		18,
+		nil,
+		true
+	)
 	sellToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(sellToy.label)
 	confirm = ConfirmDialog.new(menu.canvas, trove)
@@ -316,10 +329,10 @@ local function paintRow(row: Row, item: Item)
 	row.face.BackgroundColor3 = Theme.darken(color, 0.55)
 	row.marker.Text = Theme.RarityMarkerText[item.r] or ""
 	row.marker.TextColor3 = color
-	row.icon.Text = Glyphs.SlotIcon[ItemInfo.slot(item)] or "?"
+	Widgets.setIcon(row.icon, Glyphs.slotKey(ItemInfo.slot(item)), 0.8)
 	row.name.Text = ItemInfo.name(item)
 	row.name.TextColor3 = color
-	row.power.Text = Glyphs.ActionIcon.power .. " " .. tostring(ItemInfo.power(item))
+	IconText.set(row.power, "power", tostring(ItemInfo.power(item)))
 	row.lock.Visible = item.lk == true
 	local selected = item.id == selectedId
 	row.stroke.Color = if selected then Theme.Cyan else Theme.Ink
@@ -384,7 +397,7 @@ end
 local function refreshCard()
 	local entry = findEntry(selectedId)
 	local profile = ClientState.get()
-	goldLabel.Text = Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(gold())
+	IconText.set(goldLabel, "gold", Damage.formatShort(gold()))
 	if entry == nil or profile == nil then
 		card.Visible = false
 		return
@@ -412,11 +425,10 @@ local function refreshCard()
 	if canRise then
 		local nextLines = Forge.upgradedLines(item.s, item.il, Items.StatPerItemLevel)
 		local powerNext = ItemInfo.powerWith(item, nextLines, item.il + 1)
-		cardPower.Text =
-			string.format("%s %d  →  %s %d", Glyphs.ActionIcon.power, powerNow, Glyphs.ActionIcon.power, powerNext)
+		IconText.set(cardPower, "power", string.format("%d  →  %d", powerNow, powerNext))
 		cardStats.Text = statPreview(item, nextLines)
 	else
-		cardPower.Text = string.format("%s %d", Glyphs.ActionIcon.power, powerNow)
+		IconText.set(cardPower, "power", tostring(powerNow))
 		cardStats.Text = table.concat(ItemInfo.statLines(item), "\n")
 	end
 
@@ -426,15 +438,15 @@ local function refreshCard()
 	local inHub = ClientState.inHub()
 	local busy = os.clock() < busyUntil
 	if not canRise then
-		upgradeToy.setText(Text.get("upgrade"))
+		IconText.clear(upgradeToy.label, Text.get("upgrade"))
 		upgradeToy.setColor(Theme.Disabled)
 		cardNote.Text = Text.tr(UI.Toasts.maxItemLevel)
 	elseif free then
-		upgradeToy.setText(Text.get("upgradeFree"))
+		IconText.clear(upgradeToy.label, Text.get("upgradeFree"))
 		upgradeToy.setColor(Theme.Better)
 		cardNote.Text = Text.tr(UI.Toasts.freeUpgrade)
 	else
-		upgradeToy.setText(Text.f("upgradeCost", Glyphs.ActionIcon.gold, Damage.formatShort(cost)))
+		IconText.set(upgradeToy.label, "gold", Text.f("upgradeCost", Damage.formatShort(cost)))
 		upgradeToy.setColor(if gold() >= cost then Theme.Better else Theme.Disabled)
 		cardNote.Text = if gold() >= cost then "" else Text.tr(UI.Toasts.notEnoughGold)
 	end
@@ -631,7 +643,8 @@ function ForgeController.Init(reg: Types.Registry)
 	registry = reg
 	menu = Menu.new({
 		name = "Forge",
-		title = Glyphs.StationIcon.forge .. " " .. Text.get("forgeTitle"),
+		title = Text.get("forgeTitle"),
+		icon = "forge",
 		displayOrder = 12,
 		width = 900,
 		height = 520,

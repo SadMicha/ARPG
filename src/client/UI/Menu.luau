@@ -20,7 +20,9 @@ local Scale = require(script.Parent.Scale)
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local PAD = 14
-local HEADER = 60 -- the glossy header bar with the title
+local HEADER = 60 -- the glossy header bar with the title (shape look)
+local SKIN_HEADER = 40 -- image skin: the striped header band; the title plate sticks out above it
+local SKIN_HEADER_COMPACT = 72 -- full-screen: no room above, so the plate sits inside
 local CORNER_PX = 16
 local BODY_GAP = 10
 local CLOSE_OVERHANG = 14 -- px the X sticks out past the panel's corner
@@ -34,6 +36,7 @@ export type Options = {
 	name: string,
 	title: string,
 	headerColor: Color3?, -- header bar color (default Theme.Header); one color per kind of screen
+	icon: string?, -- Glyphs.ActionIcon key shown beside/over the title (never put emoji in `title`)
 	displayOrder: number,
 	width: number, -- preferred panel size in phone points (centered panel)
 	height: number,
@@ -88,16 +91,37 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	title.TextTruncate = Enum.TextTruncate.AtEnd
 	title.TextWrapped = false
 	title.ZIndex = 4
+	local skinned = Widgets.hasSkin()
+	local plate: Widgets.TitlePlate? = nil
+	if skinned then
+		plate = Widgets.titlePlate(panel, title, opts.icon, opts.headerColor)
+	elseif opts.icon then
+		local iconPx = HEADER - 8
+		local titleIcon = Widgets.label(
+			panel,
+			"TitleIcon",
+			"",
+			30,
+			UDim2.fromOffset(iconPx, iconPx),
+			UDim2.fromOffset(PAD - 4, 4),
+			true
+		)
+		titleIcon.ZIndex = 4
+		Widgets.setIcon(titleIcon, opts.icon)
+		title.Position = UDim2.fromOffset(PAD + iconPx, 0)
+		title.Size = UDim2.new(1, -(PAD * 2 + iconPx + UI.MenuCloseButton + 8), 0, HEADER)
+	end
 
 	local closeToy = Widgets.closeButton(panel, CLOSE_OVERHANG, UI.MenuCloseButton)
 
 	-- BODY_GAP keeps content off the line under the header banner.
-	local body = Widgets.frame(
-		panel,
-		"Body",
-		UDim2.new(1, -PAD * 2, 1, -HEADER - PAD - BODY_GAP),
-		UDim2.fromOffset(PAD, HEADER + BODY_GAP)
-	)
+	local body = Widgets.frame(panel, "Body", UDim2.new(1, -PAD * 2, 1, -HEADER - PAD - BODY_GAP))
+	local function placeBody(compactNow: boolean)
+		local top = if skinned then (if compactNow then SKIN_HEADER_COMPACT else SKIN_HEADER) else HEADER
+		body.Position = UDim2.fromOffset(PAD, top + BODY_GAP)
+		body.Size = UDim2.new(1, -PAD * 2, 1, -top - PAD - BODY_GAP)
+	end
+	placeBody(false)
 
 	local openTrove = trove:Extend()
 	local isOpenFlag = false
@@ -134,7 +158,11 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		end
 		-- Full-screen panels have no room above them: the X tucks inside the corner instead.
 		local overhang = if compact then -6 else CLOSE_OVERHANG
-		closeToy.button.Position = UDim2.new(1, -UI.MenuCloseButton + overhang, 0, -overhang)
+		closeToy.button.Position = UDim2.new(1, -closeToy.button.Size.X.Offset + overhang, 0, -overhang)
+		if plate then
+			plate.setCompact(compact)
+		end
+		placeBody(compact)
 		for _, fn in table.clone(layoutListeners) do
 			fn(compact)
 		end
@@ -186,10 +214,13 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 			end
 			panelStroke.Color = if near then Theme.Danger else Theme.Ink
 			panelStroke.Thickness = if near then 6 + math.sin(os.clock() * 8) * 2 else 3
+			-- the image skin draws its own outline; the stroke only shows as the red warning edge
+			panelStroke.Transparency = if near or not skinned then 0 else 1
 		end)
 		openTrove:Add(function()
 			panelStroke.Color = Theme.Ink
 			panelStroke.Thickness = 3
+			panelStroke.Transparency = if skinned then 1 else 0
 		end)
 	end
 

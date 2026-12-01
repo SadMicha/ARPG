@@ -1,16 +1,28 @@
 --!strict
 -- Small builders for the chunky toy UI (06 §8): navy panels with glossy header bars, thick Ink
 -- outlines, glossy buttons with a darker 4 px base that drop 3 px when pressed, bars and rarity
--- markers. All UI is built in code
--- because no image assets exist yet; icons are emoji/text glyphs until AssetIds.Images are set.
+-- markers. All UI is built in code. Icons are images where AssetIds.Images has an id
+-- (Widgets.setIcon) and emoji/text glyphs everywhere else.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local AssetIds = require(Shared.Assets.AssetIds)
 
 local Theme = require(script.Parent.Theme)
 local Scale = require(script.Parent.Scale)
+local Glyphs = require(script.Parent.Glyphs)
+local Slices = require(script.Parent.Slices)
 
 local Widgets = {}
+
+-- UI skin pieces (scripts/ui/slices.js) are rendered at 2x: SliceScale 1/2 shows them at design size.
+local SLICE_PX = 2
+local TOY_H = Slices.ToyTint.size.Y -- design height of the slanted toy face
+local TOY_SLANT = 12 -- design slant (px at TOY_H) in slices.js
+local STRIPES_FADE = 0.8 -- stripe texture transparency on toys and header bands
 
 export type ToyButton = {
 	button: TextButton, -- the hit area (transparent); connect Activated / InputBegan to it
@@ -52,6 +64,130 @@ function Widgets.fit(label: TextLabel, maxPx: number?)
 	constraint.MaxTextSize = cap
 	constraint.MinTextSize = math.min(cap, math.max(FIT_MIN_PX, math.floor(cap * FIT_MIN_RATIO)))
 	label.TextScaled = true
+end
+
+-- Shows the icon for a Glyphs.ActionIcon key inside a glyph-only TextLabel: the uploaded image
+-- when AssetIds.Images has its id (Glyphs.ImageKey), else the emoji. Any other string is shown
+-- as plain text (e.g. "!"), so call it again to switch icons. `fill` is the image size as a
+-- fraction of the label (default 1). Returns true when an image is shown.
+function Widgets.setIcon(label: TextLabel, action: string, fill: number?): boolean
+	local key = Glyphs.ImageKey[action]
+	local content = if key then AssetIds.content((AssetIds.Images :: any)[key]) else nil
+	local image = label:FindFirstChild("IconImage") :: ImageLabel?
+	if content == nil then
+		if image then
+			image:Destroy()
+		end
+		label.Text = Glyphs.ActionIcon[action] or action
+		return false
+	end
+	if image == nil then
+		local made = Instance.new("ImageLabel")
+		made.Name = "IconImage"
+		made.AnchorPoint = Vector2.new(0.5, 0.5)
+		made.Position = UDim2.fromScale(0.5, 0.5)
+		made.BackgroundTransparency = 1
+		made.BorderSizePixel = 0
+		made.ScaleType = Enum.ScaleType.Fit
+		made.Parent = label
+		image = made
+	end
+	assert(image, "unreachable")
+	local f = fill or 1
+	image.Size = UDim2.fromScale(f, f)
+	image.ZIndex = label.ZIndex
+	image.Image = content
+	label.Text = ""
+	return true
+end
+
+-- An ImageLabel showing one uploaded UI skin piece (UI/Slices), filling `parent`. Nil while the
+-- piece is not uploaded (AssetIds id 0), so callers keep their shape-based fallback.
+function Widgets.piece(parent: Instance, name: string, sliceName: string, zIndex: number?): ImageLabel?
+	local p = Slices[sliceName]
+	if p == nil then
+		return nil
+	end
+	local content = AssetIds.content((AssetIds.Images :: any)[p.key])
+	if content == nil then
+		return nil
+	end
+	local img = Instance.new("ImageLabel")
+	img.Name = name
+	img.BackgroundTransparency = 1
+	img.BorderSizePixel = 0
+	img.Size = UDim2.fromScale(1, 1)
+	img.Image = content
+	img.ZIndex = zIndex or 1
+	if p.mode == "slice" and p.center then
+		img.ScaleType = Enum.ScaleType.Slice
+		img.SliceCenter = p.center
+		img.SliceScale = 1 / SLICE_PX
+	elseif p.mode == "tile" then
+		img.ScaleType = Enum.ScaleType.Tile
+		img.TileSize = UDim2.fromOffset(p.size.X, p.size.Y)
+	else
+		img.ScaleType = Enum.ScaleType.Fit
+	end
+	img.Parent = parent
+	return img
+end
+
+-- True when the image skin is uploaded (else every widget uses its shape-based look).
+function Widgets.hasSkin(): boolean
+	return AssetIds.content(AssetIds.Images.UiToyTint) ~= nil and AssetIds.content(AssetIds.Images.UiWinFrame) ~= nil
+end
+
+-- Tiled diagonal stripes over `parent` (inset by `insetPx` on every side).
+function Widgets.stripes(parent: Instance, transparency: number, zIndex: number, insetPx: number?): ImageLabel?
+	local img = Widgets.piece(parent, "Stripes", "Stripes", zIndex)
+	if img then
+		local d = insetPx or 0
+		img.ImageTransparency = transparency
+		img.Position = UDim2.fromOffset(d, d)
+		img.Size = UDim2.new(1, -2 * d, 1, -2 * d)
+	end
+	return img
+end
+
+-- Slanted toy skin (the angular buttons/plates of the owner's references): tinted gradient face,
+-- tiled stripes, bevel + gloss + Ink outline, and the lip + drop shadow on `base`. The slant keeps
+-- its angle at any height (SliceScale follows the height). Returns the tint setter.
+local function slantSkin(face: GuiObject, base: GuiObject?, color: Color3): (Color3) -> ()
+	local tint = Widgets.piece(face, "SkinTint", "ToyTint", 1) :: ImageLabel
+	local stripes = Widgets.piece(face, "SkinStripes", "Stripes", 2) :: ImageLabel
+	local top = Widgets.piece(face, "SkinTop", "ToyTop", 3) :: ImageLabel
+	stripes.ImageTransparency = STRIPES_FADE
+	local lip = if base then Widgets.piece(base, "SkinLip", "ToyBase", 1) else nil
+	if lip then
+		lip.Size = UDim2.fromScale(1, Slices.ToyBase.size.Y / TOY_H)
+	end
+	local function rescale()
+		local h = face.AbsoluteSize.Y / Scale.get()
+		if h <= 1 then
+			return
+		end
+		local k = h / TOY_H
+		tint.SliceScale = k / SLICE_PX
+		top.SliceScale = k / SLICE_PX
+		if lip then
+			lip.SliceScale = k / SLICE_PX
+		end
+		-- stripes stay inside the parallelogram: inset past the slant on both ends
+		local slant = math.ceil(TOY_SLANT * k) + 3
+		stripes.Position = UDim2.fromOffset(slant, 4)
+		stripes.Size = UDim2.new(1, -2 * slant, 1, -8)
+	end
+	face:GetPropertyChangedSignal("AbsoluteSize"):Connect(rescale)
+	rescale()
+	local function setColor(c: Color3)
+		tint.ImageColor3 = c
+		if lip then
+			lip.ImageColor3 = c
+		end
+	end
+	setColor(color)
+	return setColor
 end
 
 function Widgets.corner(parent: Instance, radius: number?): UICorner
@@ -130,6 +266,52 @@ end
 -- header content (title, header buttons) at ZIndex 4+.
 function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number, color: Color3?): Frame
 	local fill = color or Theme.Header
+	if Widgets.hasSkin() then
+		-- Image skin: colored beveled frame -> recessed navy body (faint stripes) -> colored striped
+		-- header band with stitching -> outlines on top. The panel's own UIStroke stays (hidden) for
+		-- the red enemy-near edge (UI/Menu). Content keeps ZIndex 1+; the outlines sit at ZIndex 3.
+		panel.BackgroundTransparency = 1
+		local shade = panel:FindFirstChildOfClass("UIGradient")
+		if shade then
+			shade:Destroy()
+		end
+		local edge = panel:FindFirstChildOfClass("UIStroke")
+		if edge then
+			edge.Transparency = 1
+		end
+		local chrome = Widgets.frame(panel, "Chrome", UDim2.fromScale(1, 1))
+		chrome.ZIndex = 0
+		local frameImg = Widgets.piece(chrome, "Frame", "WinFrame", 1)
+		if frameImg then
+			frameImg.ImageColor3 = fill
+		end
+		Widgets.piece(chrome, "Body", "WinBody", 2)
+		local bodyStripes = Widgets.piece(chrome, "BodyStripes", "Stripes", 3)
+		if bodyStripes then
+			bodyStripes.ImageTransparency = 0.965
+			bodyStripes.Position = UDim2.fromOffset(14, 44)
+			bodyStripes.Size = UDim2.new(1, -28, 1, -58)
+		end
+		local band = Widgets.piece(chrome, "Band", "WinBand", 4)
+		if band then
+			band.ImageColor3 = fill
+			band.ImageTransparency = 0.35
+		end
+		local bandStripes = Widgets.piece(chrome, "BandStripes", "Stripes", 5)
+		if bandStripes then
+			bandStripes.ImageTransparency = STRIPES_FADE
+			bandStripes.Position = UDim2.fromOffset(12, 9)
+			bandStripes.Size = UDim2.new(1, -24, 0, 30)
+		end
+		local stitch = Widgets.piece(chrome, "Stitch", "Stitch", 6)
+		if stitch then
+			stitch.ImageTransparency = 0.45
+			stitch.Position = UDim2.fromOffset(18, 21)
+			stitch.Size = UDim2.new(1, -36, 0, 6)
+		end
+		Widgets.piece(panel, "ChromeTop", "WinTop", 3)
+		return chrome
+	end
 	local panelCorner = panel:FindFirstChildOfClass("UICorner")
 	if panelCorner then
 		panelCorner.CornerRadius = UDim.new(0, cornerPx)
@@ -153,6 +335,30 @@ end
 -- The window close button: a white square with an Ink X over the panel's top-right corner. White
 -- (not red: red means danger, 06 §1) stands out against every header color.
 function Widgets.closeButton(panel: Frame, overhangPx: number, sizePx: number): ToyButton
+	if Widgets.hasSkin() then
+		-- Slanted accent toy with the outlined white X (06 §1: still not red).
+		local toy = Widgets.toyButton(
+			panel,
+			"Close",
+			UDim2.fromOffset(sizePx + 4, sizePx),
+			UDim2.new(1, -sizePx + overhangPx, 0, -overhangPx),
+			Theme.Accent,
+			"",
+			30,
+			nil,
+			true
+		)
+		toy.button.ZIndex = 5
+		local x = Widgets.piece(toy.face, "X", "CloseX", 5)
+		if x then
+			x.AnchorPoint = Vector2.new(0.5, 0.5)
+			x.Position = UDim2.fromScale(0.5, 0.5)
+			x.Size = UDim2.fromScale(0.62, 0.72)
+		else
+			toy.setText("X")
+		end
+		return toy
+	end
 	local toy = Widgets.toyButton(
 		panel,
 		"Close",
@@ -164,6 +370,67 @@ function Widgets.closeButton(panel: Frame, overhangPx: number, sizePx: number): 
 	)
 	toy.button.ZIndex = 5
 	return toy
+end
+
+export type TitlePlate = {
+	frame: Frame, -- the slanted plate (title label lives inside its face)
+	icon: TextLabel?, -- the big icon that breaks out of the plate's left end
+	setCompact: (compact: boolean) -> (), -- full-screen windows have no room above: tuck it inside
+}
+
+local PLATE_H = 62 -- plate incl. its lip
+local PLATE_LIP = 7
+local PLATE_OVERHANG = 30 -- how far the plate sticks out above the window
+local PLATE_ICON = 84
+
+-- The window title as a slanted striped plate over the top-left corner, with the screen's icon
+-- (Glyphs action key) bursting out of its left end — the header style of the owner's references.
+-- Moves `title` into the plate and sizes the plate to the text. Only with the image skin.
+function Widgets.titlePlate(panel: Frame, title: TextLabel, iconKey: string?, color: Color3?): TitlePlate
+	local fill = Theme.lighten(color or Theme.Header, 0.12)
+	local plate = Widgets.frame(panel, "TitlePlate", UDim2.fromOffset(220, PLATE_H))
+	plate.ZIndex = 4
+	local base = Widgets.frame(plate, "Base", UDim2.new(1, 0, 1, -PLATE_LIP), UDim2.fromOffset(0, PLATE_LIP))
+	base.ZIndex = 1
+	local face = Widgets.frame(plate, "Face", UDim2.new(1, 0, 1, -PLATE_LIP))
+	face.ZIndex = 2
+	slantSkin(face, base, fill)
+	local iconLabel: TextLabel? = nil
+	local leftPx = 18
+	if iconKey then
+		local il = Widgets.label(panel, "TitleIcon", "", 40, UDim2.fromOffset(PLATE_ICON, PLATE_ICON), nil, true)
+		il.ZIndex = 5
+		Widgets.setIcon(il, iconKey)
+		iconLabel = il
+		leftPx = PLATE_ICON - 22
+	end
+	title.Parent = face
+	title.ZIndex = 4
+	title.AnchorPoint = Vector2.new(0, 0.5)
+	title.Position = UDim2.new(0, leftPx, 0.5, 0)
+	title.Size = UDim2.new(1, -leftPx - 18, 1, 0)
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	local plateX = 24
+	local function resize()
+		local textW = title.TextBounds.X / Scale.get()
+		local w = math.clamp(textW + leftPx + 40, 160, math.max(160, panel.AbsoluteSize.X / Scale.get() - 140))
+		plate.Size = UDim2.fromOffset(w, PLATE_H)
+	end
+	title:GetPropertyChangedSignal("TextBounds"):Connect(resize)
+	panel:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+	resize()
+	local function setCompact(compact: boolean)
+		local y = if compact then 4 else -PLATE_OVERHANG
+		plate.Position = UDim2.fromOffset(plateX + (if iconLabel then 18 else 0), y)
+		if iconLabel then
+			iconLabel.Position = UDim2.fromOffset(plateX - 22, y - 16)
+			iconLabel.Size = if compact
+				then UDim2.fromOffset(PLATE_ICON - 16, PLATE_ICON - 16)
+				else UDim2.fromOffset(PLATE_ICON, PLATE_ICON)
+		end
+	end
+	setCompact(false)
+	return { frame = plate, icon = iconLabel, setCompact = setCompact }
 end
 
 -- Text with a thick Ink outline so it reads on any background. `title` picks FredokaOne.
@@ -218,7 +485,9 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 end
 
 -- A toy button: darker base, colored face, Ink outline, press drop + bounce (06 §8, 05 §8).
--- `round` makes it a circle (HUD action buttons); menus use the 0.25 corner.
+-- `round` makes it a circle (HUD action buttons); menus use the 0.25 corner. `slant` gives the
+-- angular image skin (text action buttons, tabs, the close X); square cells keep the rounded box
+-- with a stripe texture (controllers recolor their face/stroke directly).
 function Widgets.toyButton(
 	parent: Instance?,
 	name: string,
@@ -227,8 +496,10 @@ function Widgets.toyButton(
 	color: Color3,
 	text: string,
 	textPx: number,
-	round: boolean?
+	round: boolean?,
+	slant: boolean?
 ): ToyButton
+	local skinned = slant == true and not round and Widgets.hasSkin()
 	local radius = if round then 0.5 else Theme.ButtonCorner
 	local button = Instance.new("TextButton")
 	button.Name = name
@@ -250,13 +521,36 @@ function Widgets.toyButton(
 	face.ZIndex = 2
 	Widgets.corner(face, radius)
 	local stroke = Widgets.stroke(face)
-	Widgets.shade(face)
-	Widgets.gloss(face, UDim.new(radius, 0), 2)
+	local skinColor: ((Color3) -> ())? = nil
+	if skinned then
+		-- Images draw the face, lip and outline; the frames only hold them (and keep the colors so
+		-- code that reads face.BackgroundColor3 still works). The stroke shows only when selected.
+		face.BackgroundTransparency = 1
+		base.BackgroundTransparency = 1
+		stroke.Enabled = false
+		local baseStroke = base:FindFirstChildOfClass("UIStroke")
+		if baseStroke then
+			baseStroke.Enabled = false
+		end
+		skinColor = slantSkin(face, base, color)
+		-- Controllers that recolor face.BackgroundColor3 directly still tint the skin.
+		face:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+			if skinColor then
+				skinColor(face.BackgroundColor3)
+			end
+		end)
+	else
+		Widgets.shade(face)
+		Widgets.gloss(face, UDim.new(radius, 0), 2)
+		if not round then
+			Widgets.stripes(face, 0.86, 2, 4)
+		end
+	end
 	local bounce = Instance.new("UIScale")
 	bounce.Parent = face
 
 	local label = Widgets.label(face, "Label", text, textPx, UDim2.fromScale(1, 1), nil, true)
-	label.ZIndex = 3
+	label.ZIndex = if skinned then 4 else 3
 	local labelStroke = label:FindFirstChildOfClass("UIStroke") :: UIStroke
 	-- Dark text without an outline on light buttons, white outlined text on bright ones.
 	local function inkFor(c: Color3)
@@ -304,10 +598,12 @@ function Widgets.toyButton(
 	button.SelectionGained:Connect(function()
 		stroke.Color = Theme.Cyan
 		stroke.Thickness = 4
+		stroke.Enabled = true
 	end)
 	button.SelectionLost:Connect(function()
 		stroke.Color = Theme.Ink
 		stroke.Thickness = Theme.StrokePx
+		stroke.Enabled = not skinned
 	end)
 
 	button.Parent = parent
@@ -318,7 +614,7 @@ function Widgets.toyButton(
 		label = label,
 		stroke = stroke,
 		setColor = function(c: Color3)
-			face.BackgroundColor3 = c
+			face.BackgroundColor3 = c -- also retints the skin (BackgroundColor3 listener)
 			base.BackgroundColor3 = Theme.darken(c, 0.35)
 			inkFor(c)
 		end,

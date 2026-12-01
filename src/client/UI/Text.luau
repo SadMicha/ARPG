@@ -122,8 +122,8 @@ local S: { [string]: string } = {
 
 	-- Bag (05 §5.1)
 	bagTitle = "BAG",
-	stashTitle = "%s STASH %d/%d",
-	stashCount = "%s %d/%d",
+	stashTitle = "STASH %d/%d", -- the stash icon sits before it (IconText)
+	stashCount = "%d/%d", -- the stash icon sits before it (IconText)
 	bagEmpty = "Your Bag is empty.",
 	stashEmpty = "Your Stash is empty.",
 	stashFull = "Stash full!",
@@ -132,7 +132,7 @@ local S: { [string]: string } = {
 	equipBest = "Equip Best",
 	sellJunk = "Sell junk",
 	worn = "Worn",
-	wornLine = "Worn: %s  %s %d\n%s",
+	wornLine = "Worn: %s  Power %d\n%s",
 	wornEmpty = "Worn: empty slot",
 	lockItem = "Lock",
 	unlockItem = "Unlock",
@@ -150,7 +150,7 @@ local S: { [string]: string } = {
 	stashTab = "%d",
 
 	-- Hero screen (05 §5.2)
-	heroTitle = "HERO: %s, %s · Lv %d · %s %d",
+	heroTitle = "HERO: %s, %s · Lv %d · Power %d",
 	yourButtons = "YOUR BUTTONS",
 	switchHero = "SWITCH HERO",
 	sparkWaiting = "! Spark",
@@ -170,11 +170,11 @@ local S: { [string]: string } = {
 	forgeEmpty = "Nothing to upgrade yet.",
 	upgrade = "Upgrade",
 	upgradeFree = "Upgrade · Free!",
-	upgradeCost = "Upgrade  %s %s",
+	upgradeCost = "Upgrade  %s", -- the gold icon sits before it (IconText)
 	lockedNeverSold = "Locked items are never sold.",
 
 	-- Tutorial (05 §2)
-	stillThere = "Still there? 👋",
+	stillThere = "Still there?",
 	crownStrong = "Crown = strong enemy!",
 	eliteNamed = "Elite: %s!",
 }

@@ -173,19 +173,20 @@ local function heroPicked(): boolean
 	return p ~= nil and p.tutorial.heroPicked == true
 end
 
+-- Glyphs.ActionIcon key for a beat's prompt icon.
 local function iconForBeat(b: number, ghostKind: string?): string
 	if b == Beat.Elite then
-		return Glyphs.ActionIcon.crown
+		return "crown"
 	elseif b == Beat.Portal then
-		return Glyphs.ActionIcon.portal
+		return "portal"
 	elseif b == Beat.HubMap then
-		return "🗺️"
+		return "map"
 	elseif b == Beat.PickHero then
-		return "⭐"
+		return "star"
 	elseif b == Beat.Grab then
-		return Glyphs.ActionIcon.bag
+		return "bag"
 	end
-	return if ghostKind then (Glyphs.ActionIcon :: any)[ghostKind] or Glyphs.ActionIcon.info else Glyphs.ActionIcon.info
+	return if ghostKind and Glyphs.ActionIcon[ghostKind] then ghostKind else "info"
 end
 
 -- A ladder step is "live" unless every system it adds is a reserved slot (Progression.NotYetLive):
@@ -237,6 +238,7 @@ local function buildGhost()
 	ghostScale.Parent = ghost
 	ghostHand = Widgets.label(ghost, "Hand", "👆", 52, UDim2.fromOffset(80, 64), nil, true)
 	ghostHand.ZIndex = 21
+	Widgets.setIcon(ghostHand, "tap", 0.8)
 	ghostChip, ghostChipText = Widgets.keyChip(ghost, "Key", "", 22)
 	ghostChip.AnchorPoint = Vector2.new(0.5, 0)
 	ghostChip.Position = UDim2.new(0.5, 0, 0, 6)
@@ -493,9 +495,9 @@ local function refreshGhostLook()
 		ghostChipText.Text = glyph
 		ghostChip.Size = UDim2.fromOffset(math.max(44, #glyph * 14 + 20), 40)
 	elseif kind == "move" then
-		ghostHand.Text = "👍"
+		Widgets.setIcon(ghostHand, "thumbsUp", 0.8)
 	else
-		ghostHand.Text = "👆"
+		Widgets.setIcon(ghostHand, "tap", 0.8)
 	end
 end
 
@@ -603,7 +605,7 @@ local function hidePrompt(success: boolean)
 		return
 	end
 	if success then
-		promptIcon.Text = "✓"
+		Widgets.setIcon(promptIcon, "check", 0.8)
 		promptIcon.TextColor3 = Theme.Better
 		Widgets.pop(promptChip, 0.15)
 		local token = promptToken
@@ -634,9 +636,10 @@ local function endBeat(success: boolean)
 	guideStartedAt = os.clock()
 end
 
+-- `icon` is a Glyphs.ActionIcon key (or a legacy emoji).
 local function showPrompt(text: string, icon: string)
 	promptToken += 1
-	promptIcon.Text = icon
+	Widgets.setIcon(promptIcon, Glyphs.keyOf(icon) or icon, 0.8)
 	promptIcon.TextColor3 = Theme.Text
 	promptText.Text = text
 	promptChip.Visible = true

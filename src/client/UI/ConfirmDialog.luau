@@ -51,10 +51,28 @@ function ConfirmDialog.new(canvas: Frame, trove: any): Dialog
 	local detail = Widgets.label(card, "Detail", "", 18, UDim2.new(1, -28, 0, 44), UDim2.fromOffset(14, 84), false)
 	detail.ZIndex = 52
 
-	local yes =
-		Widgets.toyButton(card, "Yes", UDim2.new(0.5, -21, 0, 60), UDim2.new(0.5, 7, 1, -74), Theme.Better, "Yes", 24)
-	local no =
-		Widgets.toyButton(card, "No", UDim2.new(0.5, -21, 0, 60), UDim2.new(0, 14, 1, -74), Theme.Disabled, "Keep", 24)
+	local yes = Widgets.toyButton(
+		card,
+		"Yes",
+		UDim2.new(0.5, -21, 0, 60),
+		UDim2.new(0.5, 7, 1, -74),
+		Theme.Better,
+		"Yes",
+		24,
+		nil,
+		true
+	)
+	local no = Widgets.toyButton(
+		card,
+		"No",
+		UDim2.new(0.5, -21, 0, 60),
+		UDim2.new(0, 14, 1, -74),
+		Theme.Disabled,
+		"Keep",
+		24,
+		nil,
+		true
+	)
 	for _, b in { yes, no } do
 		b.button.ZIndex = 52
 		b.face.ZIndex = 53

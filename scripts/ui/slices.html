@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Atlas of the in-game 9-slice/tile pieces. Rendered by `python scripts/ui/render.py --slices`. -->
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<link rel="stylesheet" href="common.css" />
+		<script src="slices.js"></script>
+	</head>
+	<body>
+		<div id="root"></div>
+		<pre id="layout" style="display: none"></pre>
+		<script>
+			const a = SLICES.atlas();
+			document.getElementById("root").innerHTML = a.svg;
+			document.getElementById("layout").textContent = JSON.stringify(a);
+		</script>
+	</body>
+</html>

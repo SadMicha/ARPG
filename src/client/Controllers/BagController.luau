@@ -42,6 +42,7 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Scale = require(UIFolder.Scale)
 local Glyphs = require(UIFolder.Glyphs)
+local IconText = require(UIFolder.IconText)
 local ItemInfo = require(UIFolder.ItemInfo)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
 local Text = require(UIFolder.Text)
@@ -324,6 +325,7 @@ local function newCell(index: number): Cell
 		Widgets.label(face, "Lock", Glyphs.ActionIcon.lock, 12, UDim2.fromOffset(18, 18), UDim2.new(1, -18, 0, 0), true)
 	lockIcon.ZIndex = 4
 	lockIcon.Visible = false
+	Widgets.setIcon(lockIcon, "lock")
 	button.SelectionGained:Connect(function()
 		stroke.Color = Theme.Cyan
 		stroke.Thickness = 4
@@ -471,7 +473,9 @@ local function buildHeader()
 		UDim2.new(1, -PAD - UI.MenuCloseButton - 110, 0, 6),
 		Theme.Gold,
 		Text.get("sellJunk"),
-		18
+		18,
+		nil,
+		true
 	)
 	sellJunkToy.button.ZIndex = 4
 	sellJunkToy.label.TextColor3 = Theme.Ink
@@ -520,8 +524,9 @@ local function buildDoll()
 		local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.Panel)
 		Widgets.corner(face, 0.2)
 		Widgets.stroke(face, 2)
-		local icon = Widgets.label(face, "Icon", Glyphs.SlotIcon[slot] or "?", 26, UDim2.fromScale(1, 1), nil, true)
+		local icon = Widgets.label(face, "Icon", "", 26, UDim2.fromScale(1, 1), nil, true)
 		icon.ZIndex = 3
+		Widgets.setIcon(icon, Glyphs.slotKey(slot), 0.8)
 		local marker = Widgets.label(face, "Marker", "", 12, UDim2.fromOffset(30, 14), UDim2.fromOffset(3, 1), true)
 		marker.TextXAlignment = Enum.TextXAlignment.Left
 		marker.ZIndex = 4
@@ -549,9 +554,12 @@ local function buildDoll()
 		UDim2.fromOffset(DOLL_W - 16, BEST_H - 6),
 		nil,
 		Theme.Better,
-		Glyphs.ActionIcon.equipBest .. " " .. Text.get("equipBest"),
-		22
+		Text.get("equipBest"),
+		22,
+		nil,
+		true
 	)
+	IconText.set(equipBestToy.label, "equipBest", Text.get("equipBest"))
 	equipBestToy.label.TextColor3 = Theme.Ink
 	noStroke(equipBestToy.label)
 	equipBestToy.button.Visible = false
@@ -643,21 +651,39 @@ local function buildCard()
 		end)
 	end
 
-	equipToy =
-		Widgets.toyButton(card, "Equip", UDim2.new(1, -16, 0, 56), UDim2.new(0, 8, 1, -66), Theme.Better, "Equip", 28)
+	equipToy = Widgets.toyButton(
+		card,
+		"Equip",
+		UDim2.new(1, -16, 0, 56),
+		UDim2.new(0, 8, 1, -66),
+		Theme.Better,
+		"Equip",
+		28,
+		nil,
+		true
+	)
 	lockToy = Widgets.toyButton(
 		card,
 		"Lock",
 		UDim2.new(0.5, -12, 0, 40),
 		UDim2.new(0, 8, 1, -112),
 		Theme.Parchment,
-		"Lock 🔒",
+		Text.get("lockItem"),
 		16
 	)
 	lockToy.label.TextColor3 = Theme.Ink
 	noStroke(lockToy.label)
-	sellToy =
-		Widgets.toyButton(card, "Sell", UDim2.new(0.5, -12, 0, 40), UDim2.new(0.5, 4, 1, -112), Theme.Gold, "Sell", 16)
+	sellToy = Widgets.toyButton(
+		card,
+		"Sell",
+		UDim2.new(0.5, -12, 0, 40),
+		UDim2.new(0.5, 4, 1, -112),
+		Theme.Gold,
+		"Sell",
+		16,
+		nil,
+		true
+	)
 	sellToy.label.TextColor3 = Theme.Ink
 	noStroke(sellToy.label)
 
@@ -745,7 +771,9 @@ local function buildStash()
 			UDim2.new(1, -(MAX_STASH_TABS + 1 - t) * (TAB_W + 6), 0, 0),
 			Theme.Parchment,
 			tostring(t),
-			18
+			18,
+			nil,
+			true
 		)
 		tab.label.TextColor3 = Theme.Ink
 		noStroke(tab.label)
@@ -841,7 +869,7 @@ local function paintCell(cell: Cell, item: Item?)
 	if item == nil then
 		cell.face.BackgroundColor3 = Theme.PanelDark
 		cell.face.BackgroundTransparency = 0.2
-		cell.icon.Text = ""
+		Widgets.setIcon(cell.icon, "")
 		cell.marker.Text = ""
 		cell.badge.Text = ""
 		cell.lockIcon.Visible = false
@@ -852,7 +880,7 @@ local function paintCell(cell: Cell, item: Item?)
 	local color = Theme.rarityColor(item.r)
 	cell.face.BackgroundColor3 = color
 	cell.face.BackgroundTransparency = 0
-	cell.icon.Text = Glyphs.SlotIcon[ItemInfo.slot(item)] or "?"
+	Widgets.setIcon(cell.icon, Glyphs.slotKey(ItemInfo.slot(item)), 0.8)
 	cell.marker.Text = Theme.RarityMarkerText[item.r] or ""
 	cell.marker.TextColor3 = Theme.White
 	local _, sign = ItemInfo.compare(item)
@@ -882,22 +910,23 @@ local function refreshDoll()
 		view.marker.Text = ""
 		if not unlocked then
 			view.face.BackgroundColor3 = Theme.Disabled
-			view.icon.Text = Glyphs.ActionIcon.lock
+			Widgets.setIcon(view.icon, "lock")
 			view.lockText.Text = string.format("Lv %d", (Items.SlotUnlockLevel :: any)[slot] or 1)
 		elseif worn then
 			view.face.BackgroundColor3 = Theme.darken(Theme.rarityColor(worn.r), 0.15)
-			view.icon.Text = Glyphs.SlotIcon[slot] or "?"
+			Widgets.setIcon(view.icon, Glyphs.slotKey(slot), 0.8)
 			view.marker.Text = Theme.RarityMarkerText[worn.r] or ""
 		else
 			-- Empty but unlocked: a faded slot icon.
 			view.face.BackgroundColor3 = Theme.Panel
-			view.icon.Text = Glyphs.SlotIcon[slot] or "?"
+			Widgets.setIcon(view.icon, Glyphs.slotKey(slot), 0.8)
 			view.icon.TextTransparency = 0.5
 		end
+		IconText.fade(view.icon, view.icon.TextTransparency)
 	end
 	local taught = ItemInfo.equipTaught()
 	dollPower.Visible = taught
-	dollPower.Text = Glyphs.ActionIcon.power .. " " .. tostring(ClientState.stats.power)
+	IconText.set(dollPower, "power", tostring(ClientState.stats.power))
 end
 
 local function refreshCard()
@@ -939,14 +968,13 @@ local function refreshCard()
 	cardLegend.Visible = taught and legendary ~= nil
 	cardLegend.Text = if legendary then Theme.RarityMarkerText[4] .. " " .. legendary.text else ""
 	if taught then
-		cardPower.Text = Glyphs.ActionIcon.power .. " " .. tostring(ItemInfo.power(item))
+		IconText.set(cardPower, "power", tostring(ItemInfo.power(item)))
 		cardStats.Text = table.concat(ItemInfo.statLines(item), "\n")
 		local worn = ItemInfo.worn(item)
 		if worn then
 			cardWorn.Text = Text.f(
 				"wornLine",
 				ItemInfo.name(worn),
-				Glyphs.ActionIcon.power,
 				ItemInfo.power(worn),
 				table.concat(ItemInfo.statLines(worn), " · ")
 			)
@@ -960,10 +988,10 @@ local function refreshCard()
 	equipToy.button.Visible = not selectedWorn
 	if canEquip then
 		equipToy.setColor(Theme.Better)
-		equipToy.setText(Text.get("equip"))
+		IconText.clear(equipToy.label, Text.get("equip"))
 	else
 		equipToy.setColor(Theme.Disabled)
-		equipToy.setText(Glyphs.ActionIcon.lock .. " " .. (why or ""))
+		IconText.set(equipToy.label, "lock", why or "")
 	end
 	-- The glowing Equip on a clear upgrade is the whole lesson (05 §2).
 	equipToy.stroke.Color = if canEquip and sign > 0 then Theme.Cyan else Theme.Ink
@@ -971,7 +999,7 @@ local function refreshCard()
 
 	local full = not simpleMode() and not selectedWorn
 	lockToy.button.Visible = not simpleMode()
-	lockToy.setText(if item.lk then Text.get("unlockItem") else Text.get("lockItem") .. " " .. Glyphs.ActionIcon.lock)
+	IconText.set(lockToy.label, if item.lk then nil else "lock", Text.get(if item.lk then "unlockItem" else "lockItem"))
 	sellToy.button.Visible = full
 	if full then
 		local price = LootRoll.sellPrice(item.r, item.il, Items.SellPrice)
@@ -1034,7 +1062,7 @@ local function refreshStash()
 		tab.setColor(if t == stashTab then Theme.Cyan else Theme.Parchment)
 	end
 	stashEmpty.Visible = #stashSorted == 0
-	stashTitle.Text = Text.f("stashTitle", Glyphs.ActionIcon.stash, #stashSorted, stashCapacity())
+	IconText.set(stashTitle, "stash", Text.f("stashTitle", #stashSorted, stashCapacity()))
 	stashHint.Text = stashHintText()
 end
 
@@ -1059,9 +1087,9 @@ refreshAll = function()
 		return -- open() refreshes everything
 	end
 	local profile = ClientState.get()
-	goldLabel.Text = Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(if profile then profile.gold else 0)
+	IconText.set(goldLabel, "gold", Damage.formatShort(if profile then profile.gold else 0))
 	local stashCount = if profile then #profile.stash else 0
-	stashCountLabel.Text = Text.f("stashCount", Glyphs.ActionIcon.stash, stashCount, stashCapacity())
+	IconText.set(stashCountLabel, "stash", Text.f("stashCount", stashCount, stashCapacity()))
 	stashCountLabel.Visible = not stashMode and ClientState.isUnlocked("stash")
 	sellJunkToy.button.Visible = not simpleMode() and not stashMode
 	if selectedId ~= 0 and selectedItem() == nil then
@@ -1476,6 +1504,13 @@ function BagController.Init(reg: Types.Registry)
 	gui:SetAttribute("ShardfallMenu", true) -- HUD toasts move out of the way while the Bag is open
 	Widgets.windowChrome(panel, HEADER, 16)
 	buildHeader()
+	if Widgets.hasSkin() then
+		-- Same slanted title plate with the bag bursting out of it as every other window (UI/Menu).
+		Widgets.titlePlate(panel, titleLabel, "bag")
+		-- the plate covers the top-left, so the Stash count moves next to the gold
+		stashCountLabel.Position = UDim2.new(0.5, 104, 0, 0)
+		stashCountLabel.Size = UDim2.fromOffset(110, HEADER)
+	end
 	buildDoll()
 	buildGrid()
 	buildCard()
