@@ -343,6 +343,7 @@ local function build()
 	menu = Menu.new({
 		name = "Daily",
 		title = "BOARD",
+		icon = "board",
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,

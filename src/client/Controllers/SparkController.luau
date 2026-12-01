@@ -442,6 +442,7 @@ function SparkController.Init(reg: Types.Registry)
 	menu = Menu.new({
 		name = "Sparks",
 		title = SparksConfig.CardPrompt,
+		icon = "spark",
 		displayOrder = 14,
 		width = 760,
 		height = 470,

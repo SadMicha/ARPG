@@ -619,6 +619,7 @@ function HeroPickerController.Init(reg: Types.Registry)
 	menu = Menu.new({
 		name = "HeroScreen",
 		title = Text.get("actHero"),
+		icon = "hero",
 		displayOrder = 12,
 		width = 880,
 		height = 540,

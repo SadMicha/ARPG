@@ -229,6 +229,7 @@ local function build()
 	menu = Menu.new({
 		name = "Inspect",
 		title = "HERO",
+		icon = "hero",
 		displayOrder = 14,
 		width = MENU_W,
 		height = MENU_H,
@@ -285,9 +286,11 @@ local function build()
 		gearCards[slot] = { frame = card, stroke = stroke, icon = icon, name = name, power = power, line = line }
 	end
 
-	-- Phones: stack the hero above the gear.
+	-- Tall/narrow full-screen panels: stack the hero above the gear. Landscape phones are wide
+	-- (~700x280), so they keep hero left, gear right.
 	trove:Add(menu.onLayout(function(compact: boolean)
-		if compact then
+		local wide = menu.panel.Size.X.Offset > menu.panel.Size.Y.Offset * 1.6
+		if compact and not wide then
 			left.Size = UDim2.new(1, 0, 0.42, -GAP)
 			right.Size = UDim2.fromScale(1, 0.58)
 			right.Position = UDim2.fromScale(0, 0.42)

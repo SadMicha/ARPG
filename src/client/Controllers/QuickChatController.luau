@@ -284,7 +284,7 @@ end
 -- Build
 
 local function build()
-	local g, c, stopScale = Widgets.screenGui("QuickChat", 11)
+	local g, c, stopScale = Widgets.screenGui("QuickChat", 9) -- under the Bag and menus
 	gui, canvas = g, c
 	trove:Add(stopScale)
 	trove:Add(gui)

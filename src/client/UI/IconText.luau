@@ -9,6 +9,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local AssetIds = require(Shared.Assets.AssetIds)
 
 local Glyphs = require(script.Parent.Glyphs)
+local Scale = require(script.Parent.Scale)
 
 local IconText = {}
 
@@ -39,7 +40,8 @@ local function layout(label: TextLabel, st: State)
 	end
 	local px = math.floor(label.TextSize * ICON_RATIO + 0.5)
 	local push = px + GAP
-	local tb = label.TextBounds.X
+	-- TextBounds is in screen pixels after UIScale; positions here are in unscaled points.
+	local tb = label.TextBounds.X / Scale.of(label)
 	st.image.Visible = true
 	st.image.Size = UDim2.fromOffset(px, px)
 	st.image.ZIndex = label.ZIndex

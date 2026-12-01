@@ -1142,6 +1142,7 @@ function MapController.Init(reg: Types.Registry)
 	menu = Menu.new({
 		name = "Map",
 		title = "MAP",
+		icon = "map",
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,

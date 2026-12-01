@@ -41,6 +41,9 @@ type Item = Types.Item
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local LIST_W = 360
 local ROW_H = 52
+local CARD_TEXT_H = 240 -- the card's scrolling text (name .. stats)
+local CARD_BOTTOM = 154 -- note + Upgrade + Sell under it
+local SHORT_PANEL_H = 420 -- panels shorter than this use the one-row button layout
 local HEADER_ROW_H = 28
 local GAP = 12
 local BUSY_TIMEOUT = 3 -- seconds to wait for ItemUpgraded before the button works again
@@ -72,6 +75,7 @@ local rows: { Row } = {}
 local entries: { Entry } = {}
 local card: Frame
 local goldLabel: TextLabel
+local cardScroll: ScrollingFrame
 local cardName: TextLabel
 local cardInfo: TextLabel
 local cardLegend: TextLabel
@@ -277,21 +281,33 @@ local function buildCard()
 	card = Widgets.panel(menu.body, "Card", UDim2.new(1, -(LIST_W + GAP), 1, 0), UDim2.fromOffset(LIST_W + GAP, 0))
 	card.BackgroundColor3 = Theme.Parchment
 	card.BackgroundTransparency = 0
+	-- The item text scrolls above the buttons: short phone cards (~200 pt) cannot fit it all.
+	cardScroll = Instance.new("ScrollingFrame")
+	cardScroll.Name = "Scroll"
+	cardScroll.BackgroundTransparency = 1
+	cardScroll.BorderSizePixel = 0
+	cardScroll.ScrollBarThickness = 6
+	cardScroll.ScrollBarImageColor3 = Theme.Ink
+	cardScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	cardScroll.CanvasSize = UDim2.fromOffset(0, CARD_TEXT_H)
+	cardScroll.Size = UDim2.new(1, 0, 1, -CARD_BOTTOM)
+	cardScroll.Parent = card
 	local y = 10
-	cardName = Widgets.label(card, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, y), true)
+	cardName = Widgets.label(cardScroll, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, y), true)
 	y += 32
-	cardInfo = Widgets.label(card, "Info", "", 17, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, y), false)
+	cardInfo = Widgets.label(cardScroll, "Info", "", 17, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, y), false)
 	cardInfo.TextColor3 = Theme.TextOnParchment
 	Widgets.noStroke(cardInfo)
 	y += 24
-	cardLegend = Widgets.label(card, "Legendary", "", 17, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), false)
+	cardLegend =
+		Widgets.label(cardScroll, "Legendary", "", 17, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), false)
 	cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
 	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
 	y += 40
-	cardPower = Widgets.label(card, "Power", "", 30, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), true)
+	cardPower = Widgets.label(cardScroll, "Power", "", 30, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), true)
 	cardPower.TextColor3 = Theme.Gold
 	y += 42
-	cardStats = Widgets.label(card, "Stats", "", 19, UDim2.new(1, -20, 0, 84), UDim2.fromOffset(10, y), false)
+	cardStats = Widgets.label(cardScroll, "Stats", "", 19, UDim2.new(1, -20, 0, 84), UDim2.fromOffset(10, y), false)
 	cardStats.TextColor3 = Theme.TextOnParchment
 	cardStats.TextYAlignment = Enum.TextYAlignment.Top
 	cardStats.TextXAlignment = Enum.TextXAlignment.Left
@@ -673,6 +689,23 @@ function ForgeController.Init(reg: Types.Registry)
 		list.Size = UDim2.new(0, listW, 1, 0)
 		card.Size = UDim2.new(1, -(listW + GAP), 1, 0)
 		card.Position = UDim2.fromOffset(listW + GAP, 0)
+		-- Short screens (landscape phones): Upgrade and Sell share one smaller row at the bottom.
+		local short = menu.panel.Size.Y.Offset < SHORT_PANEL_H
+		if short then
+			upgradeToy.button.Size = UDim2.new(0.6, -14, 0, 52)
+			upgradeToy.button.Position = UDim2.new(0, 10, 1, -60)
+			sellToy.button.Size = UDim2.new(0.4, -6, 0, 52)
+			sellToy.button.Position = UDim2.new(0.6, -2, 1, -60)
+			cardNote.Position = UDim2.new(0, 10, 1, -88)
+			cardScroll.Size = UDim2.new(1, 0, 1, -92)
+		else
+			upgradeToy.button.Size = UDim2.new(1, -20, 0, 72)
+			upgradeToy.button.Position = UDim2.new(0, 10, 1, -126)
+			sellToy.button.Size = UDim2.fromOffset(170, 40)
+			sellToy.button.Position = UDim2.new(1, -180, 1, -46)
+			cardNote.Position = UDim2.new(0, 10, 1, -150)
+			cardScroll.Size = UDim2.new(1, 0, 1, -CARD_BOTTOM)
+		end
 	end))
 end
 

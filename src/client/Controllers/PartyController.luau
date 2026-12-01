@@ -832,6 +832,7 @@ local function buildPanel()
 	menu = Menu.new({
 		name = "Party",
 		title = "BOARD",
+		icon = "board",
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,

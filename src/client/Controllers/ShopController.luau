@@ -757,8 +757,10 @@ end
 -- Build
 
 local function applyLayout(compact: boolean)
-	-- Phones: preview on top, list below. Wider screens: list left, preview right.
-	if compact then
+	-- Tall/narrow full-screen panels: preview on top, list below. Anything wide (PC, and landscape
+	-- phones, whose full-screen panel is ~700x280) keeps the list left, preview right.
+	local wide = menu.panel.Size.X.Offset > menu.panel.Size.Y.Offset * 1.6
+	if compact and not wide then
 		detail.Size = UDim2.new(1, 0, 0.5, -GAP / 2)
 		detail.Position = UDim2.new()
 		listScroll.Size = UDim2.new(1, 0, 0.5, -GAP / 2)

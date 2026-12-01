@@ -426,17 +426,28 @@ local function buildMenu()
 end
 
 local function buildGear(canvas: Frame)
-	gearToy = Widgets.toyButton(
-		canvas,
-		"SettingsGear",
-		UDim2.fromOffset(GEAR, GEAR),
-		UDim2.new(1, -EDGE - BAG_SIZE - 12 - GEAR, 0, EDGE + 8),
-		Theme.Parchment,
-		"⚙️",
-		30,
-		true
-	)
-	Widgets.setIcon(gearToy.label, "settings", 0.8)
+	if Widgets.hasSkin() then
+		gearToy = Widgets.navButton(
+			canvas,
+			"SettingsGear",
+			GEAR,
+			UDim2.new(1, -EDGE - BAG_SIZE - 16 - GEAR, 0, EDGE + 18),
+			Theme.Light,
+			"settings"
+		)
+	else
+		gearToy = Widgets.toyButton(
+			canvas,
+			"SettingsGear",
+			UDim2.fromOffset(GEAR, GEAR),
+			UDim2.new(1, -EDGE - BAG_SIZE - 12 - GEAR, 0, EDGE + 8),
+			Theme.Parchment,
+			"⚙️",
+			30,
+			true
+		)
+		Widgets.setIcon(gearToy.label, "settings", 0.8)
+	end
 	trove:Connect(gearToy.button.Activated, function()
 		if menu.isOpen() then
 			menu.close()
@@ -527,7 +538,7 @@ end
 
 function SettingsController.Init(reg: Types.Registry)
 	registry = reg
-	local gui, canvas, stopScale = Widgets.screenGui("Settings", 12)
+	local gui, canvas, stopScale = Widgets.screenGui("Settings", 6) -- the HUD gear: under every menu
 	trove:Add(stopScale)
 	trove:Add(gui)
 	buildMenu()

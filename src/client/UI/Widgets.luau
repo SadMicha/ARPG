@@ -163,7 +163,7 @@ local function slantSkin(face: GuiObject, base: GuiObject?, color: Color3): (Col
 		lip.Size = UDim2.fromScale(1, Slices.ToyBase.size.Y / TOY_H)
 	end
 	local function rescale()
-		local h = face.AbsoluteSize.Y / Scale.get()
+		local h = face.AbsoluteSize.Y / Scale.of(face)
 		if h <= 1 then
 			return
 		end
@@ -411,6 +411,66 @@ function Widgets.closeButton(panel: Frame, overhangPx: number, sizePx: number): 
 	return toy
 end
 
+-- A slanted striped plate that is not a button (HUD counters, hanging name plates). Returns the
+-- container and its face: put content in the face at ZIndex 4+.
+function Widgets.plate(
+	parent: Instance?,
+	name: string,
+	size: UDim2,
+	position: UDim2?,
+	color: Color3,
+	lipPx: number?
+): (Frame, Frame)
+	local lip = lipPx or 5
+	local plate = Widgets.frame(parent, name, size, position)
+	local base = Widgets.frame(plate, "Base", UDim2.new(1, 0, 1, -lip), UDim2.fromOffset(0, lip))
+	base.ZIndex = 1
+	local face = Widgets.frame(plate, "Face", UDim2.new(1, 0, 1, -lip))
+	face.ZIndex = 2
+	if Widgets.hasSkin() then
+		slantSkin(face, base, color)
+	else
+		face.BackgroundColor3 = color
+		face.BackgroundTransparency = 0
+		Widgets.corner(face, 0.3)
+		Widgets.stroke(face)
+	end
+	return plate, face
+end
+
+-- HUD menu button in the reference style: a colored slanted toy whose icon pops out above it, with
+-- a dark name plate hanging off its bottom edge (Bag, Settings, gifts).
+function Widgets.navButton(
+	parent: Instance?,
+	name: string,
+	sizePx: number,
+	position: UDim2?,
+	color: Color3,
+	iconKey: string,
+	text: string?
+): ToyButton
+	local toy = Widgets.toyButton(parent, name, UDim2.fromOffset(sizePx, sizePx), position, color, "", 30, nil, true)
+	Widgets.setIcon(toy.label, iconKey, 1)
+	if Widgets.hasSkin() then
+		-- the icon is bigger than the button and rises out of its top
+		toy.label.Size = UDim2.fromScale(0.92, 0.92)
+		toy.label.Position = UDim2.fromScale(0.04, if text then -0.2 else -0.12)
+		local glow = Widgets.frame(toy.face, "Glow", UDim2.fromScale(0.8, 0.8), UDim2.fromScale(0.1, 0.1), Theme.White)
+		glow.BackgroundTransparency = 0.82
+		glow.ZIndex = 3
+		Widgets.corner(glow, 0.5)
+	end
+	if text then
+		local plate, face =
+			Widgets.plate(toy.face, "NamePlate", UDim2.new(1, 4, 0, 26), UDim2.new(0, -2, 1, -14), Theme.PanelDark, 4)
+		plate.ZIndex = 5
+		local l = Widgets.label(face, "Name", text, 16, UDim2.fromScale(1, 1), nil, true)
+		l.ZIndex = 4
+		Widgets.fit(l, 16)
+	end
+	return toy
+end
+
 export type TitlePlate = {
 	frame: Frame, -- the slanted plate (title label lives inside its face)
 	icon: TextLabel?, -- the big icon that breaks out of the plate's left end
@@ -449,17 +509,26 @@ function Widgets.titlePlate(panel: Frame, title: TextLabel, iconKey: string?, co
 	title.Position = UDim2.new(0, leftPx, 0.5, 0)
 	title.Size = UDim2.new(1, -leftPx - 18, 1, 0)
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	-- The plate grows with the title; a title wider than the room left shrinks instead of being cut
+	-- off ("HERO:..." measured its own ellipsis and never grew).
+	title.TextTruncate = Enum.TextTruncate.None
+	title.TextWrapped = false
 	local plateX = 24
 	local function resize()
-		local textW = title.TextBounds.X / Scale.get()
-		local w = math.clamp(textW + leftPx + 40, 160, math.max(160, panel.AbsoluteSize.X / Scale.get() - 140))
-		plate.Size = UDim2.fromOffset(w, PLATE_H)
+		local textW = title.TextBounds.X / Scale.of(title)
+		local maxW = math.max(160, panel.AbsoluteSize.X / Scale.of(panel) - 140)
+		local want = textW + leftPx + 40
+		if want > maxW and textW > 0 then
+			title.TextSize = math.max(14, math.floor(title.TextSize * (maxW - leftPx - 40) / textW))
+		end
+		plate.Size = UDim2.fromOffset(math.clamp(want, 160, maxW), PLATE_H)
 	end
 	title:GetPropertyChangedSignal("TextBounds"):Connect(resize)
 	panel:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
 	resize()
 	local function setCompact(compact: boolean)
-		local y = if compact then 4 else -PLATE_OVERHANG
+		-- full-screen panels sit 8 pt from the screen top: the plate may only peek out 4 pt
+		local y = if compact then -4 else -PLATE_OVERHANG
 		plate.Position = UDim2.fromOffset(plateX + (if iconLabel then 18 else 0), y)
 		if iconLabel then
 			iconLabel.Position = UDim2.fromOffset(plateX - 22, y - 16)
@@ -682,6 +751,29 @@ function Widgets.bar(parent: Instance?, name: string, size: UDim2, position: UDi
 	Widgets.corner(trail, 0.5)
 	local fill = Widgets.frame(frame, "Fill", UDim2.fromScale(1, 1), nil, color)
 	Widgets.corner(fill, 0.5)
+	if Widgets.hasSkin() then
+		-- Sunken track (dark top edge) and a textured fill: shading, stripes and a shine band.
+		local sink = Widgets.frame(frame, "Sink", UDim2.fromScale(1, 0.5), nil, Theme.Ink)
+		sink.BackgroundTransparency = 0.4
+		Widgets.corner(sink, 0.5)
+		local fade = Instance.new("UIGradient")
+		fade.Rotation = 90
+		fade.Transparency = NumberSequence.new(0, 1)
+		fade.Parent = sink
+		sink.ZIndex = 1
+		trail.ZIndex = 1
+		fill.ZIndex = 2
+		Widgets.shade(fill)
+		local stripes = Widgets.stripes(fill, 0.8, 2)
+		if stripes then
+			stripes.Position = UDim2.fromOffset(8, 2)
+			stripes.Size = UDim2.new(1, -16, 1, -4)
+		end
+		local shine = Widgets.frame(fill, "Shine", UDim2.new(1, -12, 0.28, 0), UDim2.new(0, 6, 0.1, 0), Theme.White)
+		shine.BackgroundTransparency = 0.55
+		shine.ZIndex = 2
+		Widgets.corner(shine, 0.5)
+	end
 	local text = Widgets.label(frame, "Text", "", textPx, UDim2.fromScale(1, 1), nil, true)
 	text.ZIndex = 3
 	local lastFraction = 1
@@ -757,8 +849,11 @@ function Widgets.pop(target: GuiObject, amount: number?)
 		uiScale.Name = "PopScale"
 		uiScale.Parent = target
 	end
-	uiScale.Scale = 1 + (amount or 0.2)
-	TweenService:Create(uiScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+	-- "Base" lets a panel keep a fit-to-screen scale (Roblox applies one UIScale per object).
+	local base = uiScale:GetAttribute("Base")
+	local rest = if type(base) == "number" then base else 1
+	uiScale.Scale = rest * (1 + (amount or 0.2))
+	TweenService:Create(uiScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = rest })
 		:Play()
 end
 

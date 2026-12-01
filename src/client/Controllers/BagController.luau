@@ -123,6 +123,7 @@ local equipRing: Frame
 local dollPower: TextLabel
 local gridFrame: Frame
 local card: Frame
+local cardTint: Frame? -- rarity glow at the top of the dark card (image skin only)
 local cardName: TextLabel
 local cardRarity: TextLabel
 local cardDelta: TextLabel
@@ -603,7 +604,7 @@ end
 -- is in screen pixels (after UIScale), positions are not: heights are divided by the scale, or
 -- the lines overlapped on small screens (second playtest 2026-12-01).
 local function textHeight(label: TextLabel, minPx: number): number
-	return math.max(label.TextBounds.Y / math.max(Scale.get(), 0.01), minPx)
+	return math.max(label.TextBounds.Y / Scale.of(label), minPx)
 end
 
 stackCardLines = function()
@@ -617,7 +618,7 @@ stackCardLines = function()
 	end
 	cardWorn.Position = UDim2.fromOffset(8, y)
 	-- No room above the Lock/Sell row (a Legendary's power takes it): the ▲ delta already compares.
-	local rowTop = card.AbsoluteSize.Y / math.max(Scale.get(), 0.01) - 112
+	local rowTop = card.AbsoluteSize.Y / Scale.of(card) - 112
 	local fits = card.AbsoluteSize.Y <= 0 or y + textHeight(cardWorn, 18) <= rowTop
 	cardWorn.Visible = fits and cardWorn.Text ~= "" and not selectedWorn
 end
@@ -654,6 +655,30 @@ local function buildCard()
 	cardWorn.TextColor3 = Theme.Disabled
 	cardWorn.TextYAlignment = Enum.TextYAlignment.Top
 	noStroke(cardWorn)
+	if Widgets.hasSkin() then
+		-- Dark sunken card with a glow in the item's rarity color (owner's references), white text.
+		card.BackgroundTransparency = 1
+		local shade = card:FindFirstChildOfClass("UIGradient")
+		if shade then
+			shade:Destroy()
+		end
+		local edge = card:FindFirstChildOfClass("UIStroke")
+		if edge then
+			edge.Enabled = false
+		end
+		Widgets.piece(card, "Well", "Well", 0)
+		local tint = Widgets.frame(card, "Tint", UDim2.new(1, -6, 0.6, 0), UDim2.fromOffset(3, 3), Theme.Gold)
+		tint.ZIndex = 0
+		Widgets.corner(tint, 0).CornerRadius = UDim.new(0, 8)
+		local fade = Instance.new("UIGradient")
+		fade.Rotation = 90
+		fade.Transparency = NumberSequence.new(0.35, 1)
+		fade.Parent = tint
+		cardTint = tint
+		for _, l in { cardRarity, cardPower, cardStats } do
+			l.TextColor3 = Theme.Text
+		end
+	end
 	-- Text lays out after it is set: re-stack once the real heights are known.
 	for _, l in { cardStats, cardLegend, cardWorn } do
 		trove:Connect(l:GetPropertyChangedSignal("TextBounds"), function()
@@ -808,6 +833,34 @@ local function placeCells(list: { Cell }, cols: number, cell: number, gap: numbe
 	end
 end
 
+-- Short phones (05 §5): when the Bag is taller or wider than the screen, the whole panel scales
+-- down to fit (an 800x360 phone needs ~0.8: 48 pt touch cells become ~38 pt; a cut-off Bag is
+-- worse). FIT_MIN only guards against absurd screens. TODO: a scrolling grid for tiny screens.
+-- Centered, nudged down so the title plate sticking out above it stays on screen.
+local FIT_MIN = 0.6
+local PLATE_ROOM = 30
+local function fitPanel(width: number, height: number)
+	local s = Scale.get()
+	local availW = canvas.AbsoluteSize.X / s
+	local availH = canvas.AbsoluteSize.Y / s
+	local room = if Widgets.hasSkin() then PLATE_ROOM else 0
+	local k = math.clamp(math.min((availW - 16) / width, (availH - 12 - room) / height), FIT_MIN, 1)
+	-- Shares Widgets.pop's UIScale (one UIScale per object): the pop animates around Base.
+	local fit = panel:FindFirstChild("PopScale") :: UIScale?
+	if fit == nil then
+		local made = Instance.new("UIScale")
+		made.Name = "PopScale"
+		made.Parent = panel
+		fit = made
+	end
+	assert(fit, "unreachable")
+	fit:SetAttribute("Base", k)
+	-- A tween (not a plain set): it cancels an open pop still running toward the old scale.
+	Widgets.tween(fit, 0.12, { Scale = k })
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Position = UDim2.new(0.5, 0, 0.5, room / 2)
+end
+
 -- Stash mode: Bag grid left, Stash grid right; cells shrink on narrow phones rather than scroll,
 -- but never below the touch minimum (UI.TouchButtons.minHit).
 local function layoutStash(touch: boolean)
@@ -824,7 +877,7 @@ local function layoutStash(touch: boolean)
 	local height = top + gridH + STASH_HINT_H + PAD
 	compact = false
 	panel.Size = UDim2.fromOffset(width, height)
-	panel.Position = UDim2.new(0.5, -width / 2, 0.5, -height / 2)
+	fitPanel(width, height)
 	gridFrame.Size = UDim2.fromOffset(gridW, gridH)
 	gridFrame.Position = UDim2.fromOffset(PAD, top)
 	placeCells(cells, cols, cell, gap)
@@ -855,7 +908,7 @@ local function layout()
 	local width = if compact then PAD + math.max(DOLL_W, CARD_W) + GAP + gridW + PAD else wide
 	local height = HEADER + bodyH + PAD
 	panel.Size = UDim2.fromOffset(width, height)
-	panel.Position = UDim2.new(0.5, -width / 2, 0.5, -height / 2)
+	fitPanel(width, height)
 
 	local leftW = if compact then math.max(DOLL_W, CARD_W) else DOLL_W
 	-- The Equip Best row takes the bottom of the doll column only when it is shown.
@@ -950,6 +1003,12 @@ local function refreshDoll()
 end
 
 local function refreshCard()
+	-- Stash mode shows the Bag and Stash grids only (the doll would draw over the Bag grid).
+	if stashMode then
+		card.Visible = false
+		doll.Visible = false
+		return
+	end
 	local item = selectedItem()
 	if item == nil then
 		card.Visible = false
@@ -962,6 +1021,9 @@ local function refreshCard()
 	local taught = ItemInfo.equipTaught()
 	cardName.Text = ItemInfo.name(item)
 	cardName.TextColor3 = Theme.rarityColor(item.r)
+	if cardTint then
+		cardTint.BackgroundColor3 = Theme.rarityColor(item.r)
+	end
 	local rarityDef = Items.Rarities[item.r]
 	cardRarity.Text = string.format(
 		"%s %s · %s",
@@ -1072,7 +1134,7 @@ local function refreshStash()
 	end
 	-- Up to 7 tabs share the row right of the title; they narrow (never below the touch minimum
 	-- width of 32) rather than overlap it.
-	local room = stashFrame.AbsoluteSize.X / Scale.get() - 156
+	local room = stashFrame.AbsoluteSize.X / Scale.of(stashFrame) - 156
 	local tabW = math.clamp(math.floor(room / math.max(1, tabs)) - 6, 32, TAB_W)
 	for t, tab in stashTabs do
 		tab.button.Visible = t <= tabs and tabs > 1

@@ -46,6 +46,7 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local IconText = require(UIFolder.IconText)
+local Scale = require(UIFolder.Scale)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Text = require(UIFolder.Text)
 local BetaHud = require(UIFolder.BetaHud)
@@ -81,6 +82,8 @@ local K = {
 	TRAVEL_TIPS = { "tip1", "tip2", "tip3", "tip4", "tip5", "tip6", "tip7", "tip8" },
 	MAX_STAR_PIPS = 5, -- Star Count: every 5th Attack (4 with the Faster Count Spark)
 	TOUCH_CLUSTER = Vector2.new(400, 330), -- area the touch buttons live in (scaled by button size)
+	COMPACT_H = 450, -- canvas points: below this the HUD uses its compact layout (short phones)
+	COMPACT_SCALE = 0.78, -- top-left cluster size on short phones (read-only info, not touch targets)
 }
 
 local HUDController = {}
@@ -773,6 +776,10 @@ local function buildTopLeft()
 		Widgets.frame(root, "Level", UDim2.fromOffset(40, 40), UDim2.fromOffset(0, K.HEALTH_HEIGHT + 6), Theme.Cyan)
 	Widgets.corner(Ui.levelCircle, 0.5)
 	Widgets.stroke(Ui.levelCircle, 3)
+	local levelTile = Widgets.tileSkin(Ui.levelCircle)
+	if levelTile then
+		levelTile(Theme.Cyan) -- the level badge is a glossy cyan tile (cyan = you)
+	end
 	Ui.levelLabel = Widgets.label(Ui.levelCircle, "Text", "1", 20, UDim2.fromScale(1, 1), nil, true)
 	Ui.xpBar = Widgets.bar(
 		root,
@@ -820,32 +827,53 @@ local function buildTopLeft()
 
 	-- Gold pill (05 §3 ladder L1 "Gold counter"): dark pill, coin overlapping its left edge, big
 	-- outlined number. Every popular Roblox game keeps its currency on screen like this.
-	Ui.goldPill = Widgets.frame(
-		root,
-		"Gold",
-		UDim2.fromOffset(K.GOLD_PILL_W, 32),
-		UDim2.fromOffset(14, K.HEALTH_HEIGHT + 92),
-		Theme.Pill
-	)
-	Ui.goldPill.BackgroundTransparency = 0.15
-	Widgets.corner(Ui.goldPill, 0.5)
-	Widgets.stroke(Ui.goldPill, 3)
-	local coin = Widgets.frame(Ui.goldPill, "Coin", UDim2.fromOffset(36, 36), UDim2.fromOffset(-16, -2), Theme.Gold)
-	coin.ZIndex = 2
-	Widgets.corner(coin, 0.5)
-	local coinStroke = Widgets.stroke(coin, 3)
-	local coinShade = Widgets.shade(coin)
-	local coinMark = Widgets.label(coin, "Mark", "G", 20, UDim2.fromScale(1, 1), nil, true)
-	coinMark.ZIndex = 3
-	-- The Gold icon is a whole coin: drop the drawn one when it is uploaded.
-	if Widgets.setIcon(coinMark, "gold", 1.2) then
-		coin.BackgroundTransparency = 1
-		coinStroke.Enabled = false
-		coinShade.Enabled = false
+	if Widgets.hasSkin() then
+		-- Slanted striped counter with the coin bursting out of its left end (owner's references).
+		local plate, face = Widgets.plate(
+			root,
+			"Gold",
+			UDim2.fromOffset(K.GOLD_PILL_W + 10, 38),
+			UDim2.fromOffset(20, K.HEALTH_HEIGHT + 88),
+			Theme.Pill,
+			5
+		)
+		Ui.goldPill = plate
+		local coinIcon = Widgets.label(plate, "Coin", "", 20, UDim2.fromOffset(46, 46), UDim2.fromOffset(-22, -6), true)
+		coinIcon.ZIndex = 5
+		Widgets.setIcon(coinIcon, "gold")
+		Ui.goldLabel = Widgets.label(face, "Value", "0", 22, UDim2.new(1, -46, 1, 0), UDim2.fromOffset(30, 0), true)
+		Ui.goldLabel.ZIndex = 4
+		Ui.goldLabel.TextXAlignment = Enum.TextXAlignment.Left
+		Ui.goldLabel.TextColor3 = Theme.Gold
+	else
+		Ui.goldPill = Widgets.frame(
+			root,
+			"Gold",
+			UDim2.fromOffset(K.GOLD_PILL_W, 32),
+			UDim2.fromOffset(14, K.HEALTH_HEIGHT + 92),
+			Theme.Pill
+		)
+		Ui.goldPill.BackgroundTransparency = 0.15
+		Widgets.corner(Ui.goldPill, 0.5)
+		Widgets.stroke(Ui.goldPill, 3)
+		local coin = Widgets.frame(Ui.goldPill, "Coin", UDim2.fromOffset(36, 36), UDim2.fromOffset(-16, -2), Theme.Gold)
+		coin.ZIndex = 2
+		Widgets.corner(coin, 0.5)
+		local coinStroke = Widgets.stroke(coin, 3)
+		local coinShade = Widgets.shade(coin)
+		local coinMark = Widgets.label(coin, "Mark", "G", 20, UDim2.fromScale(1, 1), nil, true)
+		coinMark.ZIndex = 3
+		-- The Gold icon is a whole coin: drop the drawn one when it is uploaded.
+		if Widgets.setIcon(coinMark, "gold", 1.2) then
+			coin.BackgroundTransparency = 1
+			coinStroke.Enabled = false
+			coinShade.Enabled = false
+		end
+		Ui.goldLabel =
+			Widgets.label(Ui.goldPill, "Value", "0", 22, UDim2.new(1, -30, 1, 0), UDim2.fromOffset(24, 0), true)
+		Ui.goldLabel.TextXAlignment = Enum.TextXAlignment.Left
+		Ui.goldLabel.TextColor3 = Theme.Gold
 	end
-	Ui.goldLabel = Widgets.label(Ui.goldPill, "Value", "0", 22, UDim2.new(1, -30, 1, 0), UDim2.fromOffset(24, 0), true)
-	Ui.goldLabel.TextXAlignment = Enum.TextXAlignment.Left
-	Ui.goldLabel.TextColor3 = Theme.Gold
 
 	-- Hub only: the one story line (05 §4.5 "Story: Heal Glimmerwood (n/3)").
 	Ui.storyLabel = Widgets.label(
@@ -1080,28 +1108,40 @@ local function buildTravel(parent: Frame)
 end
 
 local function buildBag()
-	Ui.bagToy = Widgets.toyButton(
-		Ui.canvas,
-		"Bag",
-		UDim2.fromOffset(K.BAG_SIZE, K.BAG_SIZE),
-		UDim2.new(1, -K.EDGE - K.BAG_SIZE, 0, K.EDGE),
-		Theme.Parchment,
-		Glyphs.ActionIcon.bag,
-		36
-	)
-	Widgets.setIcon(Ui.bagToy.label, "bag", 0.8)
-	-- Outlined name across the tile's bottom edge, like the menu tiles of the top Roblox games.
-	local bagName = Widgets.label(
-		Ui.bagToy.face,
-		"Name",
-		Text.get("bagTitle"),
-		18,
-		UDim2.new(1, 8, 0, 22),
-		UDim2.new(0, -4, 1, -14),
-		true
-	)
-	bagName.ZIndex = 5
-	Widgets.fit(bagName, bagName.TextSize)
+	if Widgets.hasSkin() then
+		Ui.bagToy = Widgets.navButton(
+			Ui.canvas,
+			"Bag",
+			K.BAG_SIZE,
+			UDim2.new(1, -K.EDGE - K.BAG_SIZE, 0, K.EDGE + 10),
+			Theme.Accent,
+			"bag",
+			Text.get("bagTitle")
+		)
+	else
+		Ui.bagToy = Widgets.toyButton(
+			Ui.canvas,
+			"Bag",
+			UDim2.fromOffset(K.BAG_SIZE, K.BAG_SIZE),
+			UDim2.new(1, -K.EDGE - K.BAG_SIZE, 0, K.EDGE),
+			Theme.Parchment,
+			Glyphs.ActionIcon.bag,
+			36
+		)
+		Widgets.setIcon(Ui.bagToy.label, "bag", 0.8)
+		-- Outlined name across the tile's bottom edge, like the menu tiles of the top Roblox games.
+		local bagName = Widgets.label(
+			Ui.bagToy.face,
+			"Name",
+			Text.get("bagTitle"),
+			18,
+			UDim2.new(1, 8, 0, 22),
+			UDim2.new(0, -4, 1, -14),
+			true
+		)
+		bagName.ZIndex = 5
+		Widgets.fit(bagName, bagName.TextSize)
+	end
 	Ui.bagBadge =
 		Widgets.frame(Ui.bagToy.button, "Badge", UDim2.fromOffset(28, 28), UDim2.new(1, -16, 0, -10), Theme.Better)
 	Ui.bagBadge.ZIndex = 6
@@ -1653,12 +1693,32 @@ end
 ---------------------------------------------------------------------------------------------
 -- Lumi, countdown, "Still there?", travel screen
 
+-- Any open menu (UI/Menu tags its ScreenGui): toasts go to the bottom of the screen so they never
+-- cover a menu's title or its close button (playtest 2026-12-01). Otherwise under the prompt slot.
+local function menuOpen(): boolean
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui == nil then
+		return false
+	end
+	for _, gui in playerGui:GetChildren() do
+		if gui:IsA("ScreenGui") and gui.Enabled and gui:GetAttribute("ShardfallMenu") then
+			return true
+		end
+	end
+	return false
+end
+
 local function hideLumi()
 	lumiToken += 1
 	Ui.lumiFrame.Visible = false
 end
 
 local function stepLumi()
+	-- An open menu covers the middle of the screen: Lumi's bubble must never draw over it.
+	if Ui.lumiFrame.Visible and menuOpen() then
+		hideLumi()
+		return
+	end
 	if not Ui.lumiFrame.Visible or os.clock() - lumiShownAt < K.LUMI_MOVE_GRACE then
 		return
 	end
@@ -1770,21 +1830,6 @@ local function iconText(icon: string?): string
 	end
 	local mapped = (Glyphs.ActionIcon :: any)[icon]
 	return if type(mapped) == "string" then mapped else icon
-end
-
--- Any open menu (UI/Menu tags its ScreenGui): toasts go to the bottom of the screen so they never
--- cover a menu's title or its close button (playtest 2026-12-01). Otherwise under the prompt slot.
-local function menuOpen(): boolean
-	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
-	if playerGui == nil then
-		return false
-	end
-	for _, gui in playerGui:GetChildren() do
-		if gui:IsA("ScreenGui") and gui.Enabled and gui:GetAttribute("ShardfallMenu") then
-			return true
-		end
-	end
-	return false
 end
 
 local function placeToastHost()
@@ -2436,6 +2481,40 @@ function HUDController.Init(reg: Types.Registry)
 	buildPcBar()
 	buildAdventure()
 	buildOverlay()
+	-- Short phones (canvas under COMPACT_H points tall, e.g. 800x360 Android): the read-only
+	-- top-left cluster shrinks and Lumi's bubble sits lower, so neither covers the other or the
+	-- world. Touch buttons keep their size (05 §4.1 touch minimum).
+	local topLeft = Ui.canvas:FindFirstChild("TopLeft")
+	local function compactLayout()
+		local h = Ui.canvas.AbsoluteSize.Y / Scale.get()
+		local short = h > 0 and h < K.COMPACT_H
+		if topLeft then
+			local s = topLeft:FindFirstChild("Compact") :: UIScale?
+			if s == nil then
+				local made = Instance.new("UIScale")
+				made.Name = "Compact"
+				made.Parent = topLeft
+				s = made
+			end
+			assert(s, "unreachable")
+			s.Scale = if short then K.COMPACT_SCALE else 1
+		end
+		local lumiScale = Ui.lumiFrame:FindFirstChild("PopScale") :: UIScale?
+		if lumiScale == nil then
+			local made = Instance.new("UIScale")
+			made.Name = "PopScale"
+			made.Parent = Ui.lumiFrame
+			lumiScale = made
+		end
+		assert(lumiScale, "unreachable")
+		local k = if short then 0.85 else 1
+		lumiScale:SetAttribute("Base", k)
+		lumiScale.Scale = k
+		Ui.lumiFrame.AnchorPoint = Vector2.new(0.5, 1)
+		Ui.lumiFrame.Position = UDim2.new(0.5, 0, 1, if short then -K.EDGE - 70 else -K.EDGE - 116)
+	end
+	trove:Connect(Ui.canvas:GetPropertyChangedSignal("AbsoluteSize"), compactLayout)
+	compactLayout()
 	Ui.betaHud = BetaHud.new(Ui.canvas, Ui.overlayCanvas, trove, playSound)
 	-- Start every button as locked; refreshLocks unlocks what the level allows.
 	for _, set in { touchButtons, pcButtons } do

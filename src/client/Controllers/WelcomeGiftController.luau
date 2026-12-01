@@ -390,18 +390,29 @@ local function buildBox()
 	gui.Enabled = false
 	trove:Add(stopScale)
 	trove:Add(gui)
-	boxToy = Widgets.toyButton(
-		canvas,
-		"GiftBox",
-		UDim2.fromOffset(BOX, BOX),
-		UDim2.new(1, -EDGE - BOX, 0, BOX_TOP),
-		Theme.Gold,
-		"🎁",
-		32,
-		true
-	)
-	Widgets.setIcon(boxToy.label, "gift", 0.75)
-	boxToy.label.TextColor3 = Theme.Ink
+	if Widgets.hasSkin() then
+		boxToy = Widgets.navButton(
+			canvas,
+			"GiftBox",
+			BOX,
+			UDim2.new(1, -EDGE - BOX, 0, BOX_TOP + 10),
+			Theme.HeaderGift,
+			"gift"
+		)
+	else
+		boxToy = Widgets.toyButton(
+			canvas,
+			"GiftBox",
+			UDim2.fromOffset(BOX, BOX),
+			UDim2.new(1, -EDGE - BOX, 0, BOX_TOP),
+			Theme.Gold,
+			"🎁",
+			32,
+			true
+		)
+		Widgets.setIcon(boxToy.label, "gift", 0.75)
+		boxToy.label.TextColor3 = Theme.Ink
+	end
 	boxBob = Instance.new("UIScale")
 	boxBob.Parent = boxToy.button
 	boxDot = Widgets.label(boxToy.button, "Dot", "!", 20, UDim2.fromOffset(24, 24), UDim2.new(1, -18, 0, -6), true)

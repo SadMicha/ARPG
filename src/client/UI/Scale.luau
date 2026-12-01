@@ -114,6 +114,23 @@ function Scale.attach(canvas: Frame): () -> ()
 	return Scale.onChanged(apply)
 end
 
+-- The total UIScale applied to `obj` (its own UIScales and every ancestor's, the canvas included).
+-- Divide AbsoluteSize / TextBounds by this to get the object's own offset units, also inside a
+-- panel that is scaled down to fit a small phone (Bag) or popping in (Widgets.pop).
+function Scale.of(obj: Instance): number
+	local s = 1
+	local node: Instance? = obj
+	while node and not node:IsA("LayerCollector") do
+		for _, child in node:GetChildren() do
+			if child:IsA("UIScale") then
+				s *= child.Scale
+			end
+		end
+		node = node.Parent
+	end
+	return if s > 0 then s else 1
+end
+
 -- Converts a point in screen (AbsolutePosition) space to canvas offset space.
 function Scale.toCanvas(canvas: GuiObject, screen: Vector2): Vector2
 	return (screen - canvas.AbsolutePosition) / current
