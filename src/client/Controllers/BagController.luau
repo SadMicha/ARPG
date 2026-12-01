@@ -309,9 +309,10 @@ local function newCell(index: number): Cell
 	button.AutoButtonColor = false
 	button.BackgroundTransparency = 1
 	button.Selectable = true
-	local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.Panel)
+	local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.PanelDark)
 	Widgets.corner(face, 0.2)
-	local stroke = Widgets.stroke(face, 2)
+	local stroke = Widgets.stroke(face, 3)
+	Widgets.shade(face) -- items read as glossy rarity tiles, like the top simulators' inventories
 	local icon = Widgets.label(face, "Icon", "", 26, UDim2.fromScale(1, 1), nil, true)
 	icon.ZIndex = 3
 	local marker = Widgets.label(face, "Marker", "", 14, UDim2.fromOffset(30, 16), UDim2.fromOffset(3, 1), true)
@@ -329,7 +330,7 @@ local function newCell(index: number): Cell
 	end)
 	button.SelectionLost:Connect(function()
 		stroke.Color = Theme.Ink
-		stroke.Thickness = 2
+		stroke.Thickness = 3
 	end)
 	return {
 		button = button,
@@ -457,18 +458,8 @@ local function buildHeader()
 	stashCountLabel.TextXAlignment = Enum.TextXAlignment.Left
 	goldLabel.ZIndex = 4
 	stashCountLabel.ZIndex = 4
-	-- Same round red X over the corner as every other window (UI/Menu).
-	closeToy = Widgets.toyButton(
-		panel,
-		"Close",
-		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton + 4),
-		UDim2.new(1, -UI.MenuCloseButton + 14, 0, -14),
-		Theme.Danger,
-		"X",
-		30,
-		true
-	)
-	closeToy.button.ZIndex = 5
+	-- Same X over the corner as every other window (UI/Menu).
+	closeToy = Widgets.closeButton(panel, 14, UI.MenuCloseButton)
 	trove:Connect(closeToy.button.Activated, function()
 		playSound("UIClick")
 		closeBag()
@@ -590,19 +581,27 @@ local function buildGrid()
 end
 
 -- Stats, the Legendary power and the "Worn:" line are stacked by their real text height: a 3-line
--- Legendary plus a 2-line power used to run into the Worn line (playtest 2026-12-01).
+-- Legendary plus a 2-line power used to run into the Worn line (playtest 2026-12-01). TextBounds
+-- is in screen pixels (after UIScale), positions are not: heights are divided by the scale, or
+-- the lines overlapped on small screens (second playtest 2026-12-01).
+local function textHeight(label: TextLabel, minPx: number): number
+	return math.max(label.TextBounds.Y / math.max(Scale.get(), 0.01), minPx)
+end
+
 stackCardLines = function()
-	local y = cardStats.Position.Y.Offset + math.max(cardStats.TextBounds.Y, 18) + 4
+	if not cardStats.Visible then
+		return
+	end
+	local y = cardStats.Position.Y.Offset + textHeight(cardStats, 18) + 4
 	if cardLegend.Visible then
 		cardLegend.Position = UDim2.fromOffset(8, y)
-		y += math.max(cardLegend.TextBounds.Y, 16) + 4
+		y += textHeight(cardLegend, 16) + 4
 	end
 	cardWorn.Position = UDim2.fromOffset(8, y)
 	-- No room above the Lock/Sell row (a Legendary's power takes it): the ▲ delta already compares.
 	local rowTop = card.AbsoluteSize.Y / math.max(Scale.get(), 0.01) - 112
-	if card.AbsoluteSize.Y > 0 and y + 18 > rowTop then
-		cardWorn.Visible = false
-	end
+	local fits = card.AbsoluteSize.Y <= 0 or y + textHeight(cardWorn, 18) <= rowTop
+	cardWorn.Visible = fits and cardWorn.Text ~= "" and not selectedWorn
 end
 
 local function buildCard()
@@ -627,7 +626,8 @@ local function buildCard()
 	cardStats.TextYAlignment = Enum.TextYAlignment.Top
 	noStroke(cardStats)
 	-- The Legendary power in orange (06 §8), in the stats slot's last line.
-	cardLegend = Widgets.label(card, "Legendary", "", 16, UDim2.new(1, -16, 0, 40), UDim2.fromOffset(8, y + 52), false)
+	-- Tall enough for 3 lines: TextBounds is clipped to the label, so a short box under-measures.
+	cardLegend = Widgets.label(card, "Legendary", "", 16, UDim2.new(1, -16, 0, 64), UDim2.fromOffset(8, y + 52), false)
 	cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
 	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
 	cardLegend.Visible = false
@@ -636,6 +636,12 @@ local function buildCard()
 	cardWorn.TextColor3 = Theme.Disabled
 	cardWorn.TextYAlignment = Enum.TextYAlignment.Top
 	noStroke(cardWorn)
+	-- Text lays out after it is set: re-stack once the real heights are known.
+	for _, l in { cardStats, cardLegend, cardWorn } do
+		trove:Connect(l:GetPropertyChangedSignal("TextBounds"), function()
+			stackCardLines()
+		end)
+	end
 
 	equipToy =
 		Widgets.toyButton(card, "Equip", UDim2.new(1, -16, 0, 56), UDim2.new(0, 8, 1, -66), Theme.Better, "Equip", 28)
@@ -833,8 +839,8 @@ end
 local function paintCell(cell: Cell, item: Item?)
 	cell.item = item
 	if item == nil then
-		cell.face.BackgroundColor3 = Theme.Panel
-		cell.face.BackgroundTransparency = 0.5
+		cell.face.BackgroundColor3 = Theme.PanelDark
+		cell.face.BackgroundTransparency = 0.2
 		cell.icon.Text = ""
 		cell.marker.Text = ""
 		cell.badge.Text = ""
@@ -844,7 +850,7 @@ local function paintCell(cell: Cell, item: Item?)
 		return
 	end
 	local color = Theme.rarityColor(item.r)
-	cell.face.BackgroundColor3 = Theme.darken(color, 0.15)
+	cell.face.BackgroundColor3 = color
 	cell.face.BackgroundTransparency = 0
 	cell.icon.Text = Glyphs.SlotIcon[ItemInfo.slot(item)] or "?"
 	cell.marker.Text = Theme.RarityMarkerText[item.r] or ""
@@ -1468,7 +1474,7 @@ function BagController.Init(reg: Types.Registry)
 	panel = Widgets.panel(canvas, "Panel", UDim2.fromOffset(900, 420))
 	panelStroke = panel:FindFirstChildOfClass("UIStroke") :: UIStroke
 	gui:SetAttribute("ShardfallMenu", true) -- HUD toasts move out of the way while the Bag is open
-	Widgets.windowChrome(panel, HEADER, 22)
+	Widgets.windowChrome(panel, HEADER, 16)
 	buildHeader()
 	buildDoll()
 	buildGrid()

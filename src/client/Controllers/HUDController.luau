@@ -1073,6 +1073,18 @@ local function buildBag()
 		Glyphs.ActionIcon.bag,
 		36
 	)
+	-- Outlined name across the tile's bottom edge, like the menu tiles of the top Roblox games.
+	local bagName = Widgets.label(
+		Ui.bagToy.face,
+		"Name",
+		Text.get("bagTitle"),
+		18,
+		UDim2.new(1, 8, 0, 22),
+		UDim2.new(0, -4, 1, -14),
+		true
+	)
+	bagName.ZIndex = 5
+	Widgets.fit(bagName, bagName.TextSize)
 	Ui.bagBadge =
 		Widgets.frame(Ui.bagToy.button, "Badge", UDim2.fromOffset(28, 28), UDim2.new(1, -16, 0, -10), Theme.Better)
 	Ui.bagBadge.ZIndex = 6

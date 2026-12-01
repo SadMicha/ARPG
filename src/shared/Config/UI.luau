@@ -3,6 +3,7 @@
 -- in pixels at 1080p-equivalent scale; UIScale adapts them. Zero requires.
 
 local UI = {
+	-- Rounded heavy titles with a thick Ink outline: the lettering of the top Roblox games.
 	Fonts = { title = "FredokaOne", body = "BuilderSans" },
 	MinTextPx = { phone = 18, tv = 24 },
 	ScaleRange = { 0.8, 1.3 },
@@ -15,9 +16,9 @@ local UI = {
 		spacing = 12,
 		joystickArea = 0.4, -- left 40% of the screen
 	},
-	ButtonCorner = 0.25,
+	ButtonCorner = 0.18,
 	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
-	ButtonBasePx = 4,
+	ButtonBasePx = 4, -- darker lip under each button (the toy look)
 	PressDropPx = 3,
 	PressBounce = 0.1,
 

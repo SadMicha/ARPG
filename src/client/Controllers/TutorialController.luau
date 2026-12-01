@@ -70,6 +70,12 @@ local MENUS = {
 	"SparkController",
 	"PartyController",
 	"DailyController",
+	-- Every UI/Menu screen belongs here, or the hint prompt draws over its header (playtest 2026-12-01).
+	"WelcomeGiftController",
+	"ShopController",
+	"SettingsController",
+	"LeaderboardController",
+	"InspectController",
 }
 
 local Beat = Protocol.TutorialBeat

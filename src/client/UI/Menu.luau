@@ -20,10 +20,10 @@ local Scale = require(script.Parent.Scale)
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local PAD = 14
-local HEADER = 60
-local CORNER_PX = 22
+local HEADER = 60 -- the glossy header bar with the title
+local CORNER_PX = 16
 local BODY_GAP = 10
-local CLOSE_OVERHANG = 14 -- px the round X sticks out past the panel's corner
+local CLOSE_OVERHANG = 14 -- px the X sticks out past the panel's corner
 local MENU_ATTR = "ShardfallMenu"
 local PHONE_MARGIN = 8 -- full-screen panels keep this much of the world visible
 local ENEMY_CHECK = 0.25
@@ -33,6 +33,7 @@ local Menu = {}
 export type Options = {
 	name: string,
 	title: string,
+	headerColor: Color3?, -- header bar color (default Theme.Header); one color per kind of screen
 	displayOrder: number,
 	width: number, -- preferred panel size in phone points (centered panel)
 	height: number,
@@ -72,7 +73,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	local panelStroke = panel:FindFirstChildOfClass("UIStroke") :: UIStroke
 	panel.Active = true
 	gui:SetAttribute(MENU_ATTR, true) -- HUD toasts move out of the way while any menu is open
-	Widgets.windowChrome(panel, HEADER, CORNER_PX)
+	Widgets.windowChrome(panel, HEADER, CORNER_PX, opts.headerColor)
 
 	local title = Widgets.label(
 		panel,
@@ -88,18 +89,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	title.TextWrapped = false
 	title.ZIndex = 4
 
-	-- Round red X that sits over the panel's top-right corner (the Roblox convention for "close").
-	local closeToy = Widgets.toyButton(
-		panel,
-		"Close",
-		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton + 4),
-		UDim2.new(1, -UI.MenuCloseButton + CLOSE_OVERHANG, 0, -CLOSE_OVERHANG),
-		Theme.Danger,
-		"X",
-		30,
-		true
-	)
-	closeToy.button.ZIndex = 5
+	local closeToy = Widgets.closeButton(panel, CLOSE_OVERHANG, UI.MenuCloseButton)
 
 	-- BODY_GAP keeps content off the line under the header banner.
 	local body = Widgets.frame(

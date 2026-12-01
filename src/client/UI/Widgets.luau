@@ -1,6 +1,7 @@
 --!strict
--- Small builders for the chunky toy UI (06 §8): rounded panels, Ink outlines, buttons with a
--- darker 4 px base that drop 3 px when pressed, bars and rarity markers. All UI is built in code
+-- Small builders for the chunky toy UI (06 §8): navy panels with glossy header bars, thick Ink
+-- outlines, glossy buttons with a darker 4 px base that drop 3 px when pressed, bars and rarity
+-- markers. All UI is built in code
 -- because no image assets exist yet; icons are emoji/text glyphs until AssetIds.Images are set.
 
 local Players = game:GetService("Players")
@@ -79,19 +80,6 @@ function Widgets.shade(parent: Instance, bottom: Color3?): UIGradient
 	return g
 end
 
--- Glossy highlight across the top of a button face (the shine on top Roblox buttons).
-function Widgets.gloss(parent: GuiObject, radius: number, zIndex: number): Frame
-	local gloss = Widgets.frame(parent, "Gloss", UDim2.new(1, -8, 0.42, 0), UDim2.fromOffset(4, 3), Theme.ShadeTop)
-	gloss.BackgroundTransparency = 0.72
-	gloss.ZIndex = zIndex
-	Widgets.corner(gloss, radius)
-	local fade = Instance.new("UIGradient")
-	fade.Rotation = 90
-	fade.Transparency = NumberSequence.new(0, 0.6)
-	fade.Parent = gloss
-	return gloss
-end
-
 function Widgets.padding(parent: Instance, px: number)
 	local p = Instance.new("UIPadding")
 	local u = UDim.new(0, px)
@@ -114,41 +102,71 @@ function Widgets.frame(parent: Instance?, name: string, size: UDim2, position: U
 	return f
 end
 
--- Rounded dark panel with an Ink outline (menus, prompt chip, toasts).
+-- Glossy highlight across the top of a face (the shine on top Roblox buttons and header bars).
+function Widgets.gloss(parent: GuiObject, radius: UDim, zIndex: number): Frame
+	local gloss = Widgets.frame(parent, "Gloss", UDim2.new(1, -8, 0.45, 0), UDim2.fromOffset(4, 3), Theme.ShadeTop)
+	gloss.BackgroundTransparency = 0.7
+	gloss.ZIndex = zIndex
+	Widgets.corner(gloss, 0).CornerRadius = radius
+	local fade = Instance.new("UIGradient")
+	fade.Rotation = 90
+	fade.Transparency = NumberSequence.new(0, 0.7)
+	fade.Parent = gloss
+	return gloss
+end
+
+-- Navy panel with a chunky Ink outline and a soft top-down shade (menus, prompt chip, toasts).
 function Widgets.panel(parent: Instance?, name: string, size: UDim2, position: UDim2?): Frame
 	local f = Widgets.frame(parent, name, size, position, Theme.Panel)
 	f.BackgroundTransparency = Theme.PanelTransparency
-	Widgets.corner(f, 0.12)
-	Widgets.stroke(f, 4)
-	Widgets.shade(f)
+	Widgets.corner(f, 0).CornerRadius = UDim.new(0, 12)
+	Widgets.stroke(f, 3)
+	Widgets.shade(f, Color3.fromRGB(205, 208, 228))
 	return f
 end
 
--- Window look for a big panel (menus, the Bag): a fixed pixel corner, a header banner in
--- Theme.Header with an Ink line under it, and a faint inner light edge (the "double outline" of
--- popular Roblox windows). Header and bevel sit at ZIndex 1/3: put header content at ZIndex 2+.
-function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number): Frame
+-- Window look for a big panel (menus, the Bag): a glossy colored header bar across the top with
+-- an Ink line under it, and a faint inner light edge. Header and bevel sit at ZIndex 1-3: put
+-- header content (title, header buttons) at ZIndex 4+.
+function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number, color: Color3?): Frame
+	local fill = color or Theme.Header
 	local panelCorner = panel:FindFirstChildOfClass("UICorner")
 	if panelCorner then
 		panelCorner.CornerRadius = UDim.new(0, cornerPx)
 	end
-	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, Theme.Header)
+	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, fill)
 	Widgets.corner(header, 0).CornerRadius = UDim.new(0, cornerPx)
 	Widgets.shade(header)
 	-- Squares off the banner's bottom corners where it meets the body.
-	local fill =
-		Widgets.frame(header, "Fill", UDim2.new(1, 0, 0, cornerPx), UDim2.new(0, 0, 1, -cornerPx), Theme.Header)
-	Widgets.shade(fill, Theme.ShadeBottom)
+	local square = Widgets.frame(header, "Fill", UDim2.new(1, 0, 0, cornerPx), UDim2.new(0, 0, 1, -cornerPx), fill)
+	Widgets.shade(square, Theme.ShadeBottom).Color = ColorSequence.new(Theme.ShadeBottom)
+	Widgets.gloss(header, UDim.new(0, cornerPx - 2), 2)
 	local line = Widgets.frame(panel, "HeaderLine", UDim2.new(1, 0, 0, 3), UDim2.fromOffset(0, headerPx), Theme.Ink)
 	line.ZIndex = 2
 	local bevel = Widgets.frame(panel, "Bevel", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3))
-	Widgets.corner(bevel, 0).CornerRadius = UDim.new(0, cornerPx - 3)
-	Widgets.stroke(bevel, 2, Theme.ShadeTop, 0.82)
+	Widgets.corner(bevel, 0).CornerRadius = UDim.new(0, math.max(0, cornerPx - 3))
+	Widgets.stroke(bevel, 2, Theme.ShadeTop, 0.85)
 	bevel.ZIndex = 3
 	return header
 end
 
--- Text with an Ink outline so it reads on any background. `title` picks FredokaOne.
+-- The window close button: a white square with an Ink X over the panel's top-right corner. White
+-- (not red: red means danger, 06 §1) stands out against every header color.
+function Widgets.closeButton(panel: Frame, overhangPx: number, sizePx: number): ToyButton
+	local toy = Widgets.toyButton(
+		panel,
+		"Close",
+		UDim2.fromOffset(sizePx, sizePx),
+		UDim2.new(1, -sizePx + overhangPx, 0, -overhangPx),
+		Theme.Light,
+		"X",
+		30
+	)
+	toy.button.ZIndex = 5
+	return toy
+end
+
+-- Text with a thick Ink outline so it reads on any background. `title` picks FredokaOne.
 function Widgets.label(
 	parent: Instance?,
 	name: string,
@@ -171,9 +189,9 @@ function Widgets.label(
 	l.TextWrapped = true
 	l.RichText = false
 	local s = Instance.new("UIStroke")
-	-- Thicker outline on big text (the bold, outlined lettering of popular Roblox games), thin on
+	-- Thick outline on big text (the bold, outlined lettering of popular Roblox games), thinner on
 	-- small text so it never turns into a blob.
-	s.Thickness = math.clamp(textPx / 10, 1.5, 3.5)
+	s.Thickness = math.clamp(textPx / 9, 1.5, 4)
 	s.Color = Theme.Ink
 	s.LineJoinMode = Enum.LineJoinMode.Round
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
@@ -233,12 +251,20 @@ function Widgets.toyButton(
 	Widgets.corner(face, radius)
 	local stroke = Widgets.stroke(face)
 	Widgets.shade(face)
-	Widgets.gloss(face, radius, 2)
+	Widgets.gloss(face, UDim.new(radius, 0), 2)
 	local bounce = Instance.new("UIScale")
 	bounce.Parent = face
 
 	local label = Widgets.label(face, "Label", text, textPx, UDim2.fromScale(1, 1), nil, true)
 	label.ZIndex = 3
+	local labelStroke = label:FindFirstChildOfClass("UIStroke") :: UIStroke
+	-- Dark text without an outline on light buttons, white outlined text on bright ones.
+	local function inkFor(c: Color3)
+		local light = Theme.isLight(c)
+		label.TextColor3 = if light then Theme.TextOnParchment else Theme.Text
+		labelStroke.Enabled = not light
+	end
+	inkFor(color)
 	-- Buttons have a fixed size, so a long translation shrinks instead of spilling out.
 	Widgets.fit(label, label.TextSize)
 	local inset = Instance.new("UIPadding")
@@ -294,6 +320,7 @@ function Widgets.toyButton(
 		setColor = function(c: Color3)
 			face.BackgroundColor3 = c
 			base.BackgroundColor3 = Theme.darken(c, 0.35)
+			inkFor(c)
 		end,
 		setText = function(t: string)
 			label.Text = t

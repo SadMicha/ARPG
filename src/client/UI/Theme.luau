@@ -30,8 +30,11 @@ Theme.TitleFont = fontFace(UI.Fonts.title, Enum.Font.FredokaOne)
 Theme.BodyFont = fontFace(UI.Fonts.body, Enum.Font.GothamMedium, Enum.FontWeight.Bold)
 
 Theme.Ink = Color.fromHex(Palette.Ink)
-Theme.Panel = Color.fromHex(Palette.NightPanel)
-Theme.PanelTransparency = Palette.NightPanelTransparency
+Theme.Panel = Color.fromHex(Palette.UIPanel)
+Theme.PanelDark = Color.fromHex(Palette.UIPanelDark)
+Theme.Light = Color.fromHex(Palette.UILight)
+Theme.Accent = Color.fromHex(Palette.UIAccent)
+Theme.PanelTransparency = 0.04
 Theme.Parchment = Color.fromHex(Palette.Parchment)
 Theme.Text = Color.fromHex(Palette.Text)
 Theme.TextOnParchment = Color.fromHex(Palette.TextOnParchment)
@@ -46,13 +49,21 @@ Theme.Elite = Color.fromHex(Palette.ElitePurple)
 Theme.Health = Color.fromHex(Palette.MintGreen)
 Theme.Xp = Color.fromHex(Palette.PlayerCyan)
 Theme.Boss = Color.fromHex(Palette.WeakSpotMagenta)
-Theme.Header = Color.fromHex(Palette.MenuHeader)
+Theme.Header = Theme.Accent
+Theme.HeaderShop = Color.fromHex(Palette.UIHeaderShop)
+Theme.HeaderGift = Color.fromHex(Palette.UIHeaderGift)
 Theme.Pill = Color.fromHex(Palette.Pill)
 
 -- Vertical light-to-dark shading for buttons and panels: the glossy, "toy plastic" look of popular
 -- Roblox games without image assets. It multiplies the BackgroundColor3, so setColor keeps working.
 Theme.ShadeTop = Color3.new(1, 1, 1)
-Theme.ShadeBottom = Color3.fromRGB(196, 198, 214)
+Theme.ShadeBottom = Color3.fromRGB(178, 182, 206) -- strong, so every face reads as a glossy tile
+
+-- Light fills (white buttons, parchment cards) get dark text without an outline; dark and
+-- saturated fills get white text with a thick Ink outline.
+function Theme.isLight(c: Color3): boolean
+	return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B > 0.72
+end
 
 Theme.ButtonCorner = UI.ButtonCorner
 Theme.StrokePx = UI.ButtonStrokePx

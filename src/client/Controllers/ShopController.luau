@@ -772,6 +772,7 @@ local function build()
 	menu = Menu.new({
 		name = "Shop",
 		title = "SHOP",
+		headerColor = Theme.HeaderShop,
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,

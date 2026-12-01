@@ -314,6 +314,7 @@ local function buildCard()
 	menu = Menu.new({
 		name = "WelcomeGifts",
 		title = "🎁 WELCOME GIFTS",
+		headerColor = Theme.HeaderGift,
 		displayOrder = 14,
 		width = MENU_W,
 		height = MENU_H,
