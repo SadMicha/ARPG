@@ -89,6 +89,7 @@ type Cell = {
 	marker: TextLabel,
 	badge: TextLabel,
 	lockIcon: TextLabel,
+	skin: ((Color3?) -> ())?, -- image tile skin (Widgets.tileSkin); nil = colored frame look
 	item: Item?,
 	pressedAt: number,
 }
@@ -100,6 +101,7 @@ type SlotView = {
 	icon: TextLabel,
 	marker: TextLabel,
 	lockText: TextLabel,
+	skin: ((Color3?) -> ())?,
 }
 
 local registry: Types.Registry
@@ -342,6 +344,7 @@ local function newCell(index: number): Cell
 		marker = marker,
 		badge = badge,
 		lockIcon = lockIcon,
+		skin = Widgets.tileSkin(face),
 		item = nil,
 		pressedAt = 0,
 	}
@@ -532,8 +535,15 @@ local function buildDoll()
 		marker.ZIndex = 4
 		local lockText = Widgets.label(face, "Locked", "", 14, UDim2.new(1, 0, 0, 18), UDim2.new(0, 0, 1, -18), true)
 		lockText.ZIndex = 4
-		local view: SlotView =
-			{ slot = slot, button = button, face = face, icon = icon, marker = marker, lockText = lockText }
+		local view: SlotView = {
+			slot = slot,
+			button = button,
+			face = face,
+			icon = icon,
+			marker = marker,
+			lockText = lockText,
+			skin = Widgets.tileSkin(face),
+		}
 		slotViews[slot] = view
 		trove:Connect(button.Activated, function()
 			local hero = ClientState.hero()
@@ -875,11 +885,17 @@ local function paintCell(cell: Cell, item: Item?)
 		cell.lockIcon.Visible = false
 		cell.button.Selectable = false
 		cell.stroke.Color = Theme.Ink
+		if cell.skin then
+			cell.skin(nil)
+		end
 		return
 	end
 	local color = Theme.rarityColor(item.r)
 	cell.face.BackgroundColor3 = color
 	cell.face.BackgroundTransparency = 0
+	if cell.skin then
+		cell.skin(color)
+	end
 	Widgets.setIcon(cell.icon, Glyphs.slotKey(ItemInfo.slot(item)), 0.8)
 	cell.marker.Text = Theme.RarityMarkerText[item.r] or ""
 	cell.marker.TextColor3 = Theme.White
@@ -923,6 +939,10 @@ local function refreshDoll()
 			view.icon.TextTransparency = 0.5
 		end
 		IconText.fade(view.icon, view.icon.TextTransparency)
+		if view.skin then
+			-- locked = grey tile, worn = its rarity, empty = sunken well with the faded slot icon
+			view.skin(if not unlocked then Theme.Disabled elseif worn then Theme.rarityColor(worn.r) else nil)
+		end
 	end
 	local taught = ItemInfo.equipTaught()
 	dollPower.Visible = taught

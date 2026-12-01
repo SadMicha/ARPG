@@ -190,6 +190,45 @@ local function slantSkin(face: GuiObject, base: GuiObject?, color: Color3): (Col
 	return setColor
 end
 
+-- Item-tile skin on a cell's `face` (Bag/Stash grid, gear slots): a rarity-tinted gradient tile with
+-- a checker texture and a white inner rim, or the sunken well when painted with nil (empty slot).
+-- Keeps the face's UIStroke (selection outline) and rounds it to the tile corner. Returns the
+-- painter, or nil without the image skin (callers keep their colored frame).
+function Widgets.tileSkin(face: Frame): ((Color3?) -> ())?
+	if not Widgets.hasSkin() then
+		return nil
+	end
+	local well = Widgets.piece(face, "TileWell", "Well", 1)
+	local tint = Widgets.piece(face, "TileTint", "TileTint", 1)
+	local checker = Widgets.piece(face, "TileChecker", "Checker", 2)
+	local top = Widgets.piece(face, "TileTop", "TileTop", 2)
+	if not (well and tint and checker and top) then
+		return nil
+	end
+	checker.ImageTransparency = 0.84
+	checker.Position = UDim2.fromOffset(4, 4)
+	checker.Size = UDim2.new(1, -8, 1, -8)
+	local corner = face:FindFirstChildOfClass("UICorner")
+	if corner then
+		corner.CornerRadius = UDim.new(0, 9)
+	end
+	local shade = face:FindFirstChildOfClass("UIGradient")
+	if shade then
+		shade:Destroy()
+	end
+	return function(color: Color3?)
+		face.BackgroundTransparency = 1
+		local filled = color ~= nil
+		well.Visible = not filled
+		tint.Visible = filled
+		checker.Visible = filled
+		top.Visible = filled
+		if color then
+			tint.ImageColor3 = color
+		end
+	end
+end
+
 function Widgets.corner(parent: Instance, radius: number?): UICorner
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(radius or Theme.ButtonCorner, 0)

@@ -2,6 +2,7 @@
 
 Usage:  python scripts/ui/render.py [page ...]      (default: every mockup *.html here)
         python scripts/ui/render.py --slices        (in-game 9-slice pieces, see slices.js)
+        python scripts/ui/render.py --own-icons     (our icon art, scripts/icons/own_icons.js)
 Output: assets/ui/preview/<page>.png  (transparent background)
         --slices: assets/ui/slices/Ui<Name>.png (2x) + src/client/UI/Slices.luau (generated)
 
@@ -126,6 +127,32 @@ def render_slices(chrome):
     print(f"{len(atlas['layout'])} pieces -> {os.path.relpath(SLICE_OUT, ROOT)} + {os.path.relpath(SLICE_LUAU, ROOT)}")
 
 
+def page_layout(chrome, url):
+    dom = subprocess.run(chrome_args(chrome, url, "--dump-dom"), check=True, capture_output=True, text=True,
+                         encoding="utf-8").stdout
+    raw = dom.split('<pre id="layout" style="display: none">', 1)[1].split("</pre>", 1)[0]
+    return json.loads(html.unescape(raw))
+
+
+def render_own_icons(chrome):
+    """scripts/icons/own_icons.html -> assets/icons/_own/<Name>.png (256x256, no outline yet)."""
+    from PIL import Image
+
+    page = os.path.join(ROOT, "scripts", "icons", "own_icons.html")
+    url = "file:///" + page.replace("\\", "/")
+    atlas = page_layout(chrome, url)
+    dest = os.path.join(ROOT, "assets", "icons", "_own")
+    shot = os.path.join(dest, "_atlas.png")
+    subprocess.run(chrome_args(chrome, url, "--default-background-color=00000000",
+                               f"--window-size={atlas['width']},{atlas['height']}", f"--screenshot={shot}"),
+                   check=True, capture_output=True)
+    img = Image.open(shot)
+    for i, name in enumerate(atlas["names"]):
+        img.crop((i * 256, 0, (i + 1) * 256, 256)).save(os.path.join(dest, f"{name}.png"))
+    os.remove(shot)
+    print(f"{len(atlas['names'])} own icons -> {os.path.relpath(dest, ROOT)}")
+
+
 def main():
     chrome = next((c for c in CHROMES if os.path.exists(c)), None)
     if not chrome:
@@ -134,6 +161,9 @@ def main():
     copy_fonts()
     if "--slices" in sys.argv:
         render_slices(chrome)
+        return
+    if "--own-icons" in sys.argv:
+        render_own_icons(chrome)
         return
     mockups = [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.html")) if not p.endswith("slices.html")]
     for page in sys.argv[1:] or sorted(mockups):

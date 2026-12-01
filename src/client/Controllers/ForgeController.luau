@@ -56,6 +56,7 @@ type Row = {
 	name: TextLabel,
 	power: TextLabel,
 	lock: TextLabel,
+	tile: ((Color3?) -> ())?, -- small rarity tile behind the icon (image skin only)
 	itemId: number,
 }
 
@@ -199,7 +200,13 @@ local function newRow(): Row
 	local stroke = Widgets.stroke(face, 2)
 	local marker = Widgets.label(face, "Marker", "", 14, UDim2.fromOffset(30, 16), UDim2.fromOffset(4, 2), true)
 	marker.TextXAlignment = Enum.TextXAlignment.Left
+	-- the item sits on a small rarity tile, like the Bag grid
+	local tileFrame = Widgets.frame(face, "IconTile", UDim2.fromOffset(ROW_H - 12, ROW_H - 12), UDim2.fromOffset(6, 4))
+	Widgets.corner(tileFrame, 0.2)
+	local tile = Widgets.tileSkin(tileFrame)
+	tileFrame.Visible = tile ~= nil
 	local icon = Widgets.label(face, "Icon", "", 24, UDim2.fromOffset(40, ROW_H - 4), UDim2.fromOffset(6, 0), true)
+	icon.ZIndex = 3
 	local name = Widgets.label(face, "Name", "", 18, UDim2.new(1, -150, 1, 0), UDim2.fromOffset(48, 0), true)
 	name.TextXAlignment = Enum.TextXAlignment.Left
 	name.TextTruncate = Enum.TextTruncate.AtEnd
@@ -220,6 +227,7 @@ local function newRow(): Row
 		name = name,
 		power = power,
 		lock = lock,
+		tile = tile,
 		itemId = 0,
 	}
 	trove:Connect(button.Activated, function()
@@ -327,6 +335,9 @@ local function paintRow(row: Row, item: Item)
 	row.itemId = item.id
 	local color = Theme.rarityColor(item.r)
 	row.face.BackgroundColor3 = Theme.darken(color, 0.55)
+	if row.tile then
+		row.tile(color)
+	end
 	row.marker.Text = Theme.RarityMarkerText[item.r] or ""
 	row.marker.TextColor3 = color
 	Widgets.setIcon(row.icon, Glyphs.slotKey(ItemInfo.slot(item)), 0.8)
