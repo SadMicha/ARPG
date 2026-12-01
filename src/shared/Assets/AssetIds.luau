@@ -134,6 +134,12 @@ local AssetIds = {
 		EmoteWave = 0,
 		EmoteSpin = 0,
 	},
+	-- Skinned enemy meshes, keyed by Config/Enemies key (scripts/models -> FBX -> Open Cloud). Loaded
+	-- by the server (ModelService) into ReplicatedStorage.EnemyModels; enemies without one keep
+	-- their code-built rig (EntityRenderer).
+	Models = {
+		acornBeetle = 119883556210716, -- ENM_Swarmer_Glimmerwood (Swarmer rig, 11 bones)
+	},
 	Images = {
 		LoadingScreen = 0,
 		ParticleDot = 0,
