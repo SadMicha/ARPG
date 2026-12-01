@@ -728,6 +728,9 @@ refresh = function()
 	if not menu.isOpen() then
 		return
 	end
+	-- The balance next to the title: kids need it to know what they can afford (playtest 2026-12-01).
+	local profile = ClientState.get()
+	menu.title.Text = if profile then string.format("SHOP   %s %d", GOLD_GLYPH, profile.gold) else "SHOP"
 	rebuildList()
 	local exists = false
 	for _, r in rows do

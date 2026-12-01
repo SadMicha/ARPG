@@ -28,7 +28,9 @@ local Lighting = {
 		Glimmerwood = { ClockTime = 16.4, TintHex = "#F2FFF0", Bloom = 0.7, ShadowHex = "#3E5C6E", FogHex = "#CFEBD2" },
 		-- [v3]
 		Coralcrest = { ClockTime = 16.5, TintHex = "#FFF0F3", Bloom = 0.5, ShadowHex = "#6E6A9E", FogHex = "#FFE0E6" },
-		PrismClimb = { ClockTime = 18.2, TintHex = "#F3ECFF", Bloom = 0.7, ShadowHex = "#2E2266", FogHex = "#B9A6F0" },
+		-- Purple, but as bright as the biomes: a near-sunset clock and a dark shadow tint made the arena
+		-- edges black on phones (playtest 2026-12-01).
+		PrismClimb = { ClockTime = 16.8, TintHex = "#F3ECFF", Bloom = 0.7, ShadowHex = "#6A58B0", FogHex = "#C9B8F5" },
 	},
 	TweenSeconds = 1,
 

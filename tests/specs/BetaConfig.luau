@@ -605,5 +605,26 @@ return function(t)
 			expect(#Protocol.FunnelName).toBe(count(Protocol.Funnel))
 			expect((AssetIds.Music :: any).CoralcrestExplore).toBe(0)
 		end)
+
+		it("gives a late-start hero a full catch-up kit in the right slots", function()
+			local kit = (Heroes :: any).CatchUpKit
+			expect(kit.rarity).toBe(2)
+			for _, slot in Items.Slots do
+				local piece = kit[slot]
+				expect(piece ~= nil).toBe(true)
+				expect(#piece.s).toBe(Items.Rarities[kit.rarity].lines)
+				expect(piece.s[1][1] == Items.MainStat[slot] or Items.MainStat[slot] == 0).toBe(true)
+				if slot ~= "Weapon" then
+					expect((Items :: any).Bases[piece.b].slot).toBe(slot)
+				end
+			end
+			for _, heroId in Heroes.Playable do
+				local def = (Heroes :: any)[heroId]
+				local weapon = (Items :: any).Bases[def.catchUpWeapon]
+				local starter = (Items :: any).Bases[def.starterGear.Weapon.b]
+				expect(weapon.slot).toBe("Weapon")
+				expect(weapon.weaponType).toBe(starter.weaponType)
+			end
+		end)
 	end)
 end

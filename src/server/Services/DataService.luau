@@ -196,9 +196,36 @@ local function isPlayableHero(heroId: any): boolean
 	return type(def) == "table" and def.id == heroId
 end
 
+-- Heroes.CatchUpKit for a hero that starts above level 1: one Magic piece per slot at that level.
+local function catchUpGear(profile: Profile, def: any, level: number): { [string]: Item }
+	local kit = (Heroes :: any).CatchUpKit
+	local gear: { [string]: Item } = {}
+	if type(kit) ~= "table" then
+		return gear
+	end
+	local scale = 1 + Items.StatPerItemLevel * level
+	for _, slot in Items.Slots do
+		local piece = kit[slot]
+		local base = if piece and piece.b == 0 then def.catchUpWeapon else piece and piece.b
+		if type(base) == "number" and base > 0 then
+			local lines = {}
+			for _, line in piece.s do
+				local stat = Items.Stats[line[1]]
+				table.insert(lines, { line[1], math.max(1, math.floor(stat.base * scale * line[2] + 0.5)) })
+			end
+			gear[slot] = { id = takeId(profile), b = base, r = kit.rarity, il = level, s = lines }
+		end
+	end
+	return gear
+end
+
 local function newHeroSave(profile: Profile, heroId: string, level: number?): HeroSave
 	local def = (Heroes :: any)[heroId]
 	local gear: { [string]: Item } = {}
+	local startLevel = math.clamp(math.floor(level or 1), 1, Progression.MaxLevel)
+	if startLevel > 1 and type(def) == "table" then
+		return { level = startLevel, xp = 0, sparks = {}, gear = catchUpGear(profile, def, startLevel) }
+	end
 	if type(def) == "table" and type(def.starterGear) == "table" then
 		for _, slot in Items.Slots do
 			local t = def.starterGear[slot]
@@ -207,7 +234,6 @@ local function newHeroSave(profile: Profile, heroId: string, level: number?): He
 			end
 		end
 	end
-	local startLevel = math.clamp(math.floor(level or 1), 1, Progression.MaxLevel)
 	return { level = startLevel, xp = 0, sparks = {}, gear = gear }
 end
 

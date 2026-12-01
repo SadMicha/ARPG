@@ -11,6 +11,20 @@ local Heroes = {
 	-- A second/third hero starts at this level in the hub with all 4 buttons (02 §1.2); its save is
 	-- created on the first SwitchHero. The prologue is never replayed.
 	SecondHeroStartLevel = 6,
+	-- A hero that starts above level 1 (the second/third hero, 02 §1.2) skipped the prologue drops, so
+	-- they get a full Magic kit at their start level instead of the L1 Common weapon; without it a
+	-- new Vela at L6 has ~280 Health against Brann's ~900 (playtest 2026-12-01).
+	-- Each line: { stat id, share of that stat's scaled value }
+	-- (scaled = Items.Stats[id].base × (1 + Items.StatPerItemLevel × level), like a drop).
+	CatchUpKit = {
+		rarity = 2, -- Magic: two lines, clearly better than the Common starter
+		Weapon = { b = 0, s = { { 1, 1.0 }, { 3, 1.0 } } }, -- b = 0: the hero's catchUpWeapon base
+		Helmet = { b = 5, s = { { 2, 1.0 }, { 1, 0.4 } } },
+		Armor = { b = 7, s = { { 2, 1.0 }, { 4, 1.0 } } },
+		Gloves = { b = 9, s = { { 1, 1.0 }, { 3, 1.0 } } },
+		Boots = { b = 11, s = { { 2, 1.0 }, { 5, 1.0 } } },
+		Charm = { b = 13, s = { { 1, 1.0 }, { 2, 0.6 } } },
+	},
 
 	brann = {
 		id = "brann",
@@ -42,6 +56,7 @@ local Heroes = {
 		starterGear = {
 			Weapon = { b = 1, r = 1, il = 1, s = { { 1, 20 } } },
 		},
+		catchUpWeapon = 2, -- CatchUpKit weapon base
 	},
 
 	-- Vela, the Starshot (02 §7.2): ranged, low Health, high damage, the projectile hero.
@@ -77,6 +92,7 @@ local Heroes = {
 		starterGear = {
 			Weapon = { b = 24, r = 1, il = 1, s = { { 1, 20 } } },
 		},
+		catchUpWeapon = 25, -- CatchUpKit weapon base
 	},
 
 	mox = {
@@ -108,6 +124,7 @@ local Heroes = {
 		starterGear = {
 			Weapon = { b = 15, r = 1, il = 1, s = { { 1, 20 } } },
 		},
+		catchUpWeapon = 16, -- CatchUpKit weapon base
 	},
 
 	ComingSoonText = "Coming soon!",

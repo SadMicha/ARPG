@@ -269,7 +269,8 @@ local function build()
 			showTab(id)
 		end)
 	end
-	refreshToy = Widgets.toyButton(tabs, "Refresh", UDim2.fromOffset(64, TAB_H - 4), nil, Theme.Parchment, "↻", 26)
+	refreshToy =
+		Widgets.toyButton(tabs, "Refresh", UDim2.fromOffset(104, TAB_H - 4), nil, Theme.Parchment, "Refresh", 16)
 	refreshToy.button.LayoutOrder = 3
 	refreshToy.label.TextColor3 = Theme.Ink
 	Widgets.noStroke(refreshToy.label)
