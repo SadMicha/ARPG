@@ -82,6 +82,7 @@ local K = {
 	TRAVEL_TIPS = { "tip1", "tip2", "tip3", "tip4", "tip5", "tip6", "tip7", "tip8" },
 	MAX_STAR_PIPS = 5, -- Star Count: every 5th Attack (4 with the Faster Count Spark)
 	TOUCH_CLUSTER = Vector2.new(400, 330), -- area the touch buttons live in (scaled by button size)
+	JUMP_ROOM = 100, -- touch: Roblox's jump button needs the bottom-right corner (hub jumping is on)
 	COMPACT_H = 450, -- canvas points: below this the HUD uses its compact layout (short phones)
 	COMPACT_SCALE = 0.78, -- top-left cluster size on short phones (read-only info, not touch targets)
 }
@@ -2529,11 +2530,17 @@ function HUDController.Start()
 	listen()
 	listenBeta()
 	local Input = controller("InputController")
+	local function placeAdventure()
+		local shift = if inputKind() == "Touch" then K.JUMP_ROOM else 0
+		Ui.adventureToy.button.Position = UDim2.new(1, -K.EDGE - 190 - shift, 1, -K.EDGE - 76)
+	end
 	if Input and Input.onInputKindChanged then
 		trove:Add(Input.onInputKindChanged(function()
 			refreshButtonSet()
+			placeAdventure()
 		end))
 	end
+	placeAdventure()
 	trove:Connect(RunService.Heartbeat, onHeartbeat)
 	trove:Connect(RunService.Heartbeat, onHeartbeatExtras)
 	refreshButtonSet()

@@ -34,6 +34,7 @@ local MENU_H = 470
 local EDGE = 16
 local BOX = 64
 local BOX_TOP = EDGE + 72 + 12 + 64 + 12 -- under the Bag button and the Quick Chat button
+local TOP_ROW_LEFT = 72 + 16 + 56 + 14 -- touch: left of the Bag and the Settings gear
 local PIP = 30
 local GAP = 10
 local CLAIM_TIMEOUT = 4
@@ -493,7 +494,25 @@ function WelcomeGiftController.Init(reg: Types.Registry)
 	buildBox()
 end
 
+-- Touch screens: Roblox's own jump button (hub jumping is on) sits in the bottom-right, right
+-- where the box would be; the box moves to the top row, left of the Settings gear.
+local function placeBox()
+	if boxToy == nil then
+		return
+	end
+	local Input = controller("InputController")
+	local touch = Input and Input.getInputKind and Input.getInputKind() == "Touch"
+	boxToy.button.Position = if touch
+		then UDim2.new(1, -EDGE - TOP_ROW_LEFT - BOX, 0, EDGE + 18)
+		else UDim2.new(1, -EDGE - BOX, 0, BOX_TOP + 10)
+end
+
 function WelcomeGiftController.Start()
+	placeBox()
+	local Input = controller("InputController")
+	if Input and Input.onInputKindChanged then
+		trove:Add(Input.onInputKindChanged(placeBox))
+	end
 	trove:Add(StateEvents.on(Protocol.StateEvent.WelcomeGift, function(ev)
 		local got = tonumber(ev.gotIndex)
 		if got and menu.isOpen() and justGot == nil then

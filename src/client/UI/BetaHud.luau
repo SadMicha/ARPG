@@ -87,18 +87,19 @@ end
 
 -- `hud` is the HUD canvas (hidden during the ending), `overlay` the always-on overlay canvas.
 function BetaHud.new(hud: Frame, overlay: Frame, trove: Trove.Trove, playSound: (string) -> ()): BetaHud
-	-- Beta label: small, top-right corner left of the Settings gear, never covers a button.
+	-- Beta label: small, under the Settings gear (the row left of the gear holds the gift box on
+	-- touch screens), never covers a button.
 	local betaLabel = Widgets.label(
 		hud,
 		"BetaLabel",
 		Text.tr(Beta.Label),
 		UI.BetaLabel.textPx,
-		UDim2.fromOffset(70, 24),
-		UDim2.new(1, -EDGE - 72 - 12 - 56 - 8 - 70, 0, EDGE + 24),
+		UDim2.fromOffset(70, 20),
+		UDim2.new(1, -EDGE - 72 - 16 - 56 / 2 - 35, 0, EDGE + 84),
 		true
 	)
 	betaLabel.TextColor3 = Theme.Disabled
-	betaLabel.TextXAlignment = Enum.TextXAlignment.Right
+	betaLabel.TextXAlignment = Enum.TextXAlignment.Center
 	Widgets.fit(betaLabel, UI.BetaLabel.textPx)
 	betaLabel.Visible = Beta.IsBeta
 
