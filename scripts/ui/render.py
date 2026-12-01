@@ -52,7 +52,10 @@ def render(page, chrome):
     with open(path, encoding="utf-8") as f:
         m = re.search(r"<!--\s*size:\s*(\d+)x(\d+)\s*-->", f.read())
     w, h = (int(m.group(1)), int(m.group(2))) if m else (1280, 720)
-    out = os.path.join(OUT, os.path.splitext(page)[0] + ".png")
+    # tex_* pages are game textures (committed); everything else is a mockup preview (ignored)
+    out_dir = os.path.join(ROOT, "assets", "textures") if page.startswith("tex_") else OUT
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, os.path.splitext(page)[0] + ".png")
     subprocess.run(
         [
             chrome,

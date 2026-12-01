@@ -1069,13 +1069,22 @@ local function presetTargets(name: string): any
 	return {
 		lighting = {
 			ClockTime = preset.ClockTime,
+			Brightness = preset.Brightness or base.Brightness,
 			-- Colored shadows, never black: the biome shadow tint at 40% / 60% (06 §5.1).
 			Ambient = Color3.new(0, 0, 0):Lerp(shadow, base.AmbientStrength),
 			OutdoorAmbient = Color3.new(0, 0, 0):Lerp(shadow, base.OutdoorAmbientStrength),
 		},
-		atmosphere = { Color = fog, Decay = fog:Lerp(shadow, 0.45) },
+		atmosphere = {
+			Color = fog,
+			Decay = fog:Lerp(shadow, 0.45),
+			Density = preset.Density or base.Atmosphere.Density,
+		},
 		bloom = { Intensity = preset.Bloom },
-		color = { TintColor = hex(preset.TintHex) },
+		color = {
+			TintColor = hex(preset.TintHex),
+			Saturation = preset.Saturation or base.ColorCorrection.Saturation,
+			Contrast = preset.Contrast or base.ColorCorrection.Contrast,
+		},
 	}
 end
 

@@ -146,6 +146,7 @@ local AssetIds = {
 		Glimmerwood = 96136793520841, -- KIT_Glimmerwood (16 props)
 	},
 	Images = {
+		TexGrass = 98519056278443, -- scripts/ui/tex_grass.html: seamless grass overlay for floors
 		LoadingScreen = 0,
 		ParticleDot = 0,
 		ParticleStar = 0,

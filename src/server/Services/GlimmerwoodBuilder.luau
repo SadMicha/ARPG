@@ -40,6 +40,7 @@ local Palette = require(Shared.Config.Palette)
 local Enemies = require(Shared.Config.Enemies)
 local RoomPlan = require(Shared.Logic.RoomPlan)
 local Color = require(Shared.Util.Color)
+local AssetIds = require(Shared.Assets.AssetIds)
 
 local GW = Palette.Glimmerwood
 
@@ -279,6 +280,7 @@ local SCATTER: { ScatterEntry } = { -- floor scatter (no collision, no shadow), 
 }
 local SCATTER_PER_AREA = 1 / 55 -- items per square stud of floor
 local SCATTER_MAX = 45
+local FRINGE_STEP = 2.6 -- studs between edge-fringe tufts
 
 local kitModel: Model? = nil
 
@@ -724,6 +726,29 @@ local function gwFloorPatches(ctx: Ctx, parent: Instance, cx: number, cz: number
 			)
 		end
 	end
+	-- Edge fringe: grass and ferns along the inside of the floor edge hide the slab's hard border.
+	-- Low (≤ 1.6 studs) and non-colliding, so doorways stay readable and walkable.
+	local step = FRINGE_STEP
+	local function fringeAt(fx: number, fz: number)
+		local name = if ctx.rng:NextNumber() < 0.65 then "PRP_GW_Grass" else "PRP_GW_Fern"
+		local size = kitSize(name)
+		if size then
+			placeProp(parent, name, fx, fz, size * ctx.rng:NextNumber(1.1, 1.6), ctx.rng:NextNumber(0, 6.28), false)
+		end
+	end
+	local x0, x1, z0, z1 = cx - sx / 2 + 0.6, cx + sx / 2 - 0.6, cz - sz / 2 + 0.6, cz + sz / 2 - 0.6
+	local fx = x0
+	while fx <= x1 do
+		fringeAt(fx + ctx.rng:NextNumber(-0.6, 0.6), z0 + ctx.rng:NextNumber(0, 0.8))
+		fringeAt(fx + ctx.rng:NextNumber(-0.6, 0.6), z1 - ctx.rng:NextNumber(0, 0.8))
+		fx += step
+	end
+	local fz = z0 + step
+	while fz <= z1 - step do
+		fringeAt(x0 + ctx.rng:NextNumber(0, 0.8), fz + ctx.rng:NextNumber(-0.6, 0.6))
+		fringeAt(x1 - ctx.rng:NextNumber(0, 0.8), fz + ctx.rng:NextNumber(-0.6, 0.6))
+		fz += step
+	end
 end
 
 -- Bushes line the path so it reads as a forest trail, not a bridge.
@@ -874,8 +899,37 @@ local function edgeWalls(
 	end
 end
 
+-- [art] Grass overlay (scripts/ui/tex_grass.html): the same tile twice on the floor's top face, a
+-- dark and a light layer offset from each other, so the floor reads as grass, not plastic.
+local GRASS_TILE = 17 -- studs per tile
+local function grassOverlay(floor: BasePart, color: Color3)
+	local content = AssetIds.content(AssetIds.Images.TexGrass)
+	if content == nil then
+		return
+	end
+	local layers = {
+		{ tint = Color.darken(color, 0.2), transparency = 0.45, offset = 0 },
+		{ tint = color:Lerp(Color3.new(1, 1, 0.85), 0.4), transparency = 0.4, offset = GRASS_TILE * 0.47 },
+	}
+	for _, l in layers do
+		local t = Instance.new("Texture")
+		t.Texture = content
+		t.Face = Enum.NormalId.Top
+		t.StudsPerTileU = GRASS_TILE
+		t.StudsPerTileV = GRASS_TILE
+		t.OffsetStudsU = l.offset
+		t.OffsetStudsV = l.offset * 0.6
+		t.Color3 = l.tint
+		t.Transparency = l.transparency
+		t.Parent = floor
+	end
+end
+
 local function floorSlab(parent: Instance, name: string, cx: number, cz: number, sx: number, sz: number, color: Color3)
-	solid(block(parent, name, Vector3.new(sx, FLOOR_THICKNESS, sz), CFrame.new(cx, -FLOOR_THICKNESS / 2, cz), color))
+	local floor = solid(
+		block(parent, name, Vector3.new(sx, FLOOR_THICKNESS, sz), CFrame.new(cx, -FLOOR_THICKNESS / 2, cz), color)
+	)
+	grassOverlay(floor, color)
 	-- A darker lip below the floor edge gives the bevelled-toy look without extra geometry.
 	local lip = block(
 		parent,
