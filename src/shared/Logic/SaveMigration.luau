@@ -190,6 +190,11 @@ SaveMigration.Steps = {
 			data.founder = false
 		end
 	end,
+
+	-- v3 -> v4 (10 §3): the Orb purse { [orbKey]: count }. Empty for everyone; orbs only drop.
+	[3] = function(data: any, _ctx: Ctx)
+		ensureTable(data, "orbs")
+	end,
 }
 
 -- Returns the version the save had before migrating.

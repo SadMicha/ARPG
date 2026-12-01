@@ -35,3 +35,5 @@ assets/icons/*.png
 assets/ui/preview/
 # Blender autosave backups
 *.blend1
+# Slicer previews (scripts/icons/slice_sheets.py) are rebuilt on every run.
+assets/icons/_gen/preview_*.png

@@ -61,6 +61,10 @@ local UI = {
 		freeUpgrade = "Your first upgrade is free!",
 		notEnoughGold = "Not enough Gold yet.",
 		maxItemLevel = "Level up to upgrade this more.",
+		-- [v4] Craft (10 §3)
+		noOrb = "You need that Orb first.",
+		craftRarity = "This Orb can't change that item.",
+		craftPerfect = "Already perfect!",
 		hubOnly = "Do this in the hub.",
 		sparkHubOnly = "Change Sparks in the hub.",
 		soldJunk = "Sold junk for %d Gold.",

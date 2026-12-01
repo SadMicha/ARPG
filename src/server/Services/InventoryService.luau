@@ -25,6 +25,9 @@ local Save = require(Shared.Config.Save)
 local Power = require(Shared.Logic.Power)
 local LootRoll = require(Shared.Logic.LootRoll)
 local Forge = require(Shared.Logic.Forge)
+local Craft = require(Shared.Logic.Craft)
+local Rng = require(Shared.Logic.Rng)
+local Orbs = require(Shared.Config.Orbs)
 local Shapes2D = require(Shared.Logic.Shapes2D)
 local EquipBest = require(Shared.Logic.EquipBest)
 local ShopGrant = require(Shared.Logic.ShopGrant)
@@ -342,6 +345,12 @@ function InventoryService.Start()
 		end)
 		AntiCheat.onIntent(A.Upgrade, function(player: Player, itemId: any)
 			local ok, err = InventoryService.upgrade(player, itemId)
+			if not ok then
+				InventoryService._explain(player, err)
+			end
+		end)
+		AntiCheat.onIntent(A.Craft, function(player: Player, arg: any)
+			local ok, err = InventoryService.craft(player, arg.itemId, arg.orb)
 			if not ok then
 				InventoryService._explain(player, err)
 			end
@@ -902,6 +911,94 @@ function InventoryService.upgrade(player: Player, itemId: number): (boolean, str
 	return true, nil
 end
 
+-- ---------------------------------------------------------------------------------------------
+-- [v4] Orbs (10 §3): a purse of crafting orbs. Drops add them; the Forge Craft tab spends them.
+
+local ORB_KEYS: { [string]: boolean } = {}
+for _, def in Orbs.List do
+	ORB_KEYS[def.key] = true
+end
+local craftRng = Rng.new(Random.new():NextInteger(1, 2 ^ 31 - 1))
+
+local function sendOrbs(player: Player, profile: Profile, key: string?, delta: number?, x: number?, z: number?)
+	StateEvents.send(
+		player,
+		SE.Orbs,
+		{ orbs = table.clone(profile.orbs or {}), key = key, delta = delta, x = x, z = z }
+	)
+end
+
+function InventoryService.orbCount(player: Player, key: string): number
+	local profile = getProfile(player)
+	return if profile and profile.orbs then profile.orbs[key] or 0 else 0
+end
+
+-- Server-only: LootService drops, rewards. Never callable from a client intent.
+function InventoryService.addOrbs(player: Player, key: string, amount: number, reason: string, x: number?, z: number?)
+	local profile = getProfile(player)
+	if profile == nil or not ORB_KEYS[key] or not Shapes2D.isFiniteNumber(amount) or amount < 1 then
+		return
+	end
+	local purse: { [string]: number } = profile.orbs or {}
+	profile.orbs = purse
+	local before = purse[key] or 0
+	purse[key] = math.min(before + math.floor(amount), Orbs.MaxStack)
+	local delta = purse[key] - before
+	if delta <= 0 then
+		return
+	end
+	sendOrbs(player, profile, key, delta, x, z)
+	markDirty(player, "orbs:" .. reason)
+	analytics(player, "orbGained:" .. key, delta)
+end
+
+-- Forge Craft: spend one orb on one item (Bag, Stash or worn). Same station rules as Upgrade.
+function InventoryService.craft(player: Player, itemId: number, orbKey: string): (boolean, string?)
+	local profile = getProfile(player)
+	if profile == nil or type(itemId) ~= "number" or type(orbKey) ~= "string" or not ORB_KEYS[orbKey] then
+		return false, "unavailable"
+	end
+	if isKilled("forge") or isKilled("craft") then
+		return false, "featureOff"
+	end
+	if not isUnlocked(player, Orbs.UnlockId) then
+		return false, "locked"
+	end
+	if Orbs.HubOnly and not atStation(player, Protocol.StationId.Forge) then
+		return false, "notInHub"
+	end
+	local purse: { [string]: number } = profile.orbs or {}
+	if (purse[orbKey] or 0) < 1 then
+		return false, "noOrb"
+	end
+	local loc = locate(profile, itemId)
+	if loc == nil then
+		return false, "unavailable"
+	end
+	local item = loc.item
+	-- Work on a copy: the item only changes when the craft succeeds.
+	local copy = { b = item.b, r = item.r, il = item.il, s = table.clone(item.s), lp = item.lp }
+	local ok, reason = Craft.apply(orbKey, copy, craftRng :: any, Items :: any)
+	if not ok then
+		return false, if reason == "perfect" then "craftPerfect" else "craftRarity"
+	end
+	purse[orbKey] -= 1
+	if purse[orbKey] <= 0 then
+		purse[orbKey] = nil
+	end
+	profile.orbs = purse
+	item.r, item.s = copy.r, copy.s
+
+	StateEvents.send(player, SE.ItemUpgraded, { item = item, cost = 0, free = false, orb = orbKey })
+	sendOrbs(player, profile, orbKey, -1, nil, nil)
+	if loc.where == "gear" and loc.heroId == profile.activeHero then
+		gearChanged(player)
+	end
+	markDirty(player, "craft")
+	analytics(player, "orbCraft:" .. orbKey, item.r)
+	return true, nil
+end
+
 -- One short toast for an Upgrade that did not happen (Intents have no reply channel).
 function InventoryService._explain(player: Player, err: string?)
 	if err == "gold" then
@@ -914,6 +1011,12 @@ function InventoryService._explain(player: Player, err: string?)
 		toast(player, "locked", UIConfig.Errors.locked)
 	elseif err == "featureOff" then
 		toast(player, "featureOff", Toasts.featureOff)
+	elseif err == "noOrb" then
+		toast(player, "noOrb", Toasts.noOrb)
+	elseif err == "craftRarity" then
+		toast(player, "craftRarity", Toasts.craftRarity)
+	elseif err == "craftPerfect" then
+		toast(player, "craftPerfect", Toasts.craftPerfect)
 	end
 end
 

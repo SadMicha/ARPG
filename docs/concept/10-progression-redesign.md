@@ -70,13 +70,20 @@ Unlock levels follow `05` §3 (one new system per level): L8 (Sparks), L12 (Seas
 
 ## 3. Orbs (crafting currency, PoE-style but kid-named)
 
-| Orb | Does | Rarity | Like PoE |
+| Orb | Does | Drop weight | Like PoE |
 |---|---|---|---|
-| **Swirl Orb** | Rerolls all stats of a Magic or Rare item. | Common | Chaos |
-| **Star Orb** | Adds one more stat to an item (up to its rarity's max). | Uncommon | Exalted |
-| **Bloom Orb** | Raises an item's rarity by one (Magic → Rare). | Uncommon | Regal / Alch |
-| **Prism Orb** | Rerolls the numbers of an item's stats, keeping the stats. | Rare | Divine |
+| **Swirl Orb** | Magic+: every stat except the main one rerolls (new stats, new numbers). | 55 | Chaos |
+| **Prism Orb** | Any item: keeps its stats, rerolls the numbers. | 25 | Divine |
+| **Bloom Orb** | Common/Magic: one rarity up, plus one new stat. | 15 | Regal / Alch |
+| **Star Orb** | Any item: its weakest stat gets the best possible number. | 5 | Exalted (feel) |
 | **Gold** | Forge upgrade (+item level), as today. | – | – |
+
+Items always carry their rarity's full number of stats (Common 1, Magic 2, Rare 3), so the
+"add a stat" orb became Bloom (rarity up adds the line) and Star perfects a line instead.
+Legendary powers are never changed. Drops (`Config/Orbs`): normal 3%, Elite 40%, chest 1–2,
+mini-boss 2–3, boss and Crack Keeper 3–4; orbs fly straight into the purse (no pickup).
+On the Forge card the Craft tab is an **Orb strip**: tap an Orb and the big button becomes
+"Use <Orb>" with its one-line rule.
 
 - Orbs **drop** (never sold for Robux), show in the Bag's currency row, and are used at the
   **Forge** (tabs: Upgrade, Craft, Market).

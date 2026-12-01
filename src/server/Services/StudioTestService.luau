@@ -11,6 +11,7 @@
 --   player:SetAttribute("StudioTest", "glimmerwood")   Glimmerwood done: Coralcrest zones open
 --   player:SetAttribute("StudioTest", "story")         story done: all zones + Prism Climb open
 --   player:SetAttribute("StudioTest", "gold 5000")     add Gold
+--   player:SetAttribute("StudioTest", "orbs 5")        add 5 of every crafting Orb (10 §3)
 --   player:SetAttribute("StudioTest", "newhero vela")  drop that hero's save so it is created again
 --   player:SetAttribute("StudioTest", "clear")         kill every enemy in the player's current room
 --   player:SetAttribute("StudioTest", "next")          clear the room, then move into the next room
@@ -159,6 +160,16 @@ local function run(player: Player, command: string): string
 		end
 		svc("InventoryService").addGold(player, math.floor(n), "studioTest")
 		return "gold " .. tostring(profile.gold)
+	elseif verb == "orbs" then
+		local n = tonumber(arg)
+		if n == nil or n <= 0 then
+			return "usage: orbs <n>"
+		end
+		local Inventory = svc("InventoryService")
+		for _, key in { "swirl", "prism", "bloom", "star" } do
+			Inventory.addOrbs(player, key, math.floor(n), "studioTest", nil, nil)
+		end
+		return "orbs " .. tostring(Inventory.orbCount(player, "swirl"))
 	elseif verb == "newhero" then
 		if (Heroes :: any)[arg] == nil or arg == profile.activeHero then
 			return "usage: newhero <heroId> (not the active hero)"

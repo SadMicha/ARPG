@@ -172,6 +172,10 @@ local S: { [string]: string } = {
 	upgradeFree = "Upgrade · Free!",
 	upgradeCost = "Upgrade  %s", -- the gold icon sits before it (IconText)
 	lockedNeverSold = "Locked items are never sold.",
+	-- [v4] Craft with Orbs (10 §3)
+	useOrb = "Use %s",
+	orbGained = "+%d %s",
+	pickOrb = "Tap an Orb to craft.",
 
 	-- Tutorial (05 §2)
 	stillThere = "Still there?",

@@ -4,7 +4,6 @@
 --   enemyCount(base, n, perExtra)                 +perExtra per extra player, rounded up
 --   splitByCap(total, alive, cap)                 -> (spawnNow, queued): extras become a later wave
 --   xpMult(n, perMember, max)                     party XP bonus (+10% per extra member, max +30%)
---   zoneLevel(highestLevel, baseLevel, cap)       party's highest level clamped to [base, cap]
 --   raisedLevel(heroLevel, baseLevel)             combat level of a lower member during a run
 
 local PartyScaling = {}
@@ -34,10 +33,6 @@ end
 
 function PartyScaling.xpMult(partySize: number, perMember: number, maxBonus: number): number
 	return 1 + math.min(perMember * (clampSize(partySize) - 1), maxBonus)
-end
-
-function PartyScaling.zoneLevel(highestLevel: number, baseLevel: number, cap: number): number
-	return math.clamp(math.floor(highestLevel), baseLevel, math.max(baseLevel, cap))
 end
 
 -- Lower-level members get the zone's base Health and skill damage, but XP and loot at their own level.

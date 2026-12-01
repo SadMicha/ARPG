@@ -26,6 +26,7 @@ local Protocol = require(Shared.Net.Protocol)
 local StateEvents = require(Shared.Net.StateEvents)
 local Items = require(Shared.Config.Items)
 local Loot = require(Shared.Config.Loot)
+local Orbs = require(Shared.Config.Orbs)
 local Enemies = require(Shared.Config.Enemies)
 local Legendaries = require(Shared.Config.Legendaries)
 local Glimmerwood = require(Shared.Config.Glimmerwood)
@@ -499,6 +500,25 @@ local function dropGold(
 	end
 end
 
+-- [v4] Orbs (10 §3): crafting orbs fly straight into the purse (no pickup), once "orbs" is
+-- unlocked (L13), never in the prologue. Per source: Orbs.Drops chance, then min..max orbs.
+local function dropOrbs(player: Player, state: PlayerLoot, sourceKey: string, x: number, z: number)
+	local rule = Orbs.Drops[sourceKey]
+	if rule == nil or isPrologue(player) or not state.rng:chance(rule.chance) then
+		return
+	end
+	local Progress = services().ProgressionService
+	local Inventory = services().InventoryService
+	if Inventory == nil or Progress == nil or not Progress.isUnlocked(player, Orbs.UnlockId) then
+		return
+	end
+	for _ = 1, state.rng:int(rule.min, rule.max) do
+		local i = state.rng:weighted(Orbs.Weights)
+		local def = Orbs.List[if i > 0 then i else 1]
+		Inventory.addOrbs(player, def.key, 1, "drop", x, z)
+	end
+end
+
 -- Zone config by id across both islands (nil for the climb and unknown ids).
 local function zoneDef(zoneId: string?): any
 	if zoneId == nil then
@@ -617,6 +637,7 @@ function LootService.dropFromSource(player: Player, sourceKey: string, level: nu
 		end
 	end
 	dropGold(player, state, source.gold, source.goldChance, level, x, z)
+	dropOrbs(player, state, sourceKey, x, z)
 end
 
 -- Room chest, Treasure room, Lantern Guard reward and the end-of-zone loot fountain (one per
@@ -666,6 +687,7 @@ function LootService.dropChest(player: Player, sourceKey: string, level: number,
 		end
 	end
 	dropGold(player, state, source.gold, source.goldChance, level, x, z)
+	dropOrbs(player, state, sourceKey, x, z)
 	if isBoss then
 		-- After the drops: a Legendary above already emptied the meter.
 		sendBadLuck(player, profile)

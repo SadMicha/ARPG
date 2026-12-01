@@ -221,7 +221,7 @@ Robux buys **looks, Stash space and a thank-you**. Launch catalog: Supporter of 
 | **Season Pass / Season bar / Step** | *(From Season 1)* Playing fills the bar; each step gives a reward. |
 | **Shop** | Looks for Gold or Robux. |
 | **Loot Rush / fountain** | Piles of loot from every fight; big moments explode into a fountain. |
-| **Orb (Swirl / Star / Bloom / Prism)** | Crafting money for gear: reroll it, add a stat, make it rarer, reroll the numbers. |
+| **Orb (Swirl / Prism / Bloom / Star)** | Crafting money for gear: new extra stats, new numbers, one rarity up, or a perfect stat. |
 | **Craft** | The Forge tab where you use Orbs. |
 | **Market** | The Forge tab where you sell Orbs for Gold or buy them from other players. |
 | **Rune** | Goes into a skill and changes how it works (Fire, Frost, Storm, Split, Chain, Echo, Burst). |

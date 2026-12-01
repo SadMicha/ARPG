@@ -63,6 +63,11 @@ function ArgCheck.check(kind: string?, arg: any, limits: Limits): (boolean, any)
 			and ArgCheck.isInteger(arg.itemId, 1, limits.maxId)
 			and (arg.to == "bag" or arg.to == "stash")
 		return ok, if ok then { itemId = arg.itemId, to = arg.to } else nil
+	elseif kind == "craft" then
+		local ok = type(arg) == "table"
+			and ArgCheck.isInteger(arg.itemId, 1, limits.maxId)
+			and ArgCheck.isShortString(arg.orb, limits.maxString)
+		return ok, if ok then { itemId = arg.itemId, orb = arg.orb } else nil
 	elseif kind == "point" then
 		local ok = type(arg) == "table"
 			and ArgCheck.isFinite(arg.x)
