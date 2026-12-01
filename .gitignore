@@ -33,3 +33,5 @@ scripts/ui/.fonts/
 assets/icons/*.png
 !assets/icons/_own/
 assets/ui/preview/
+# Blender autosave backups
+*.blend1
