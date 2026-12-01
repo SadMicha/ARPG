@@ -4,7 +4,7 @@
 > Rule: a milestone is done only when its **exit check** passes. Nothing from a later milestone starts before the current exit check, except art pre-production.
 
 ```
-Spike (wk 1-2) -> MVP (wk 3-10) -> Alpha (wk 11-22) -> Beta (wk 23-32) -> Launch (wk 33-36) -> Season 1 (+4-6 wk)
+Spike (wk 1-2) -> MVP (wk 3-10) -> Alpha (wk 11-22) -> Beta (wk 23-32) -> v3 Rebuild -> Launch -> Season 1 (+4-6 wk)
 ```
 
 ---
@@ -130,6 +130,42 @@ The two riskiest unknowns are tested before any gameplay work (`06` §23).
 - Beta KPIs: prologue completion ≥ 80%, **D1 ≥ 25%** (target 30%), crash-free sessions ≥ 99%, save errors < 0.1% of sessions.
 - No open "pay to win" or "lost my items" reports.
 - Maturity questionnaire filed; audio uploads complete within the monthly quotas.
+
+---
+
+## 3b. v3 Rebuild: early, mid and endgame (after Beta, before Launch)
+
+**Goal:** the game has a real early / mid / endgame (`GDD.md` v3, `10-progression-redesign.md`), and every zone and the hub are rebuilt with the art pipeline. Each step ships to the open Beta on its own.
+
+### Step 1: Foundation (biggest fun per effort)
+- [ ] Fixed zone levels (1-1 = 6 … 2-3 = 24) replace "Zones grow with you"; party catch-up kept; ⚡ ✓ / ! on the Map unchanged.
+- [ ] **Loot Rush:** loot piles per kill, magnet pickup, fountains for Elites/chests/bosses (sound build-up, shake, Legendary slow beat), Shiny Snatcher critter.
+- [ ] **Orbs:** 4 orbs as save-file currency, drop tables per zone/Tier, Bag currency row, Forge **Craft** tab (L13).
+- [ ] **Market** (L20): escrow listings (MemoryStore sorted map per orb + DataStore escrow), idempotent settlement, 5% fee, price band, caps, expiry returns, settlement log, kill switch.
+
+### Step 2: Builds
+- [ ] **Runes** (L14): 6 kinds, sockets per skill (1 at L14, 2 at L20), Hero-screen socket UI, budget test extended to Rune × skill × Spark.
+- [ ] **Elements:** Burn / Chill / Shock statuses on entities; Shatter / Overload / Freeze combos with a first-time big icon.
+- [ ] **Flow** (L17): HUD meter, buff at full, boss "stand-still punishers".
+- [ ] **Weapon swap** (L18): second weapon slot, one Swap button (touch, key, pad), Swap Strike.
+
+### Step 3: Endgame
+- [ ] **Tiers** Normal → Torment V on every zone (`Config/Tiers`), Tier selector on the Map, per-zone Tier unlocks.
+- [ ] Boss-only Legendaries (2 per boss, Tier 3+) and set pairs; zone signature drops.
+- [ ] **Mastery** (after L25): Mastery bar, ~40-node board, free respec in the hub, hybrid-slot keystone.
+
+### Step 4: Prism Rifts
+- [ ] Rifts (5 rooms + Keeper), 1-of-3 relic picks, a danger modifier per room, Rift Shards and permanent unlocks.
+- [ ] Prism Climb rebuilt as fixed-difficulty Rifts; Twists become Rift danger modifiers; leaderboard keyed to Climb floors.
+
+### Alongside steps 1–4: world rebuild
+- [ ] Every Glimmerwood and Coralcrest zone rebuilt with the art pipeline (prop kit, ground textures, lighting preset), more room layouts, one new danger per zone.
+- [ ] Coralcrest prop kit and ground; the hub rebuilt last.
+
+### Exit check
+- Internal playtest: testers can name the three phases' new things in one sentence each; L1 → L16 still ~2.5 h and the first hour as easy as v2 (FTUE funnel unchanged or better).
+- Market: zero duplication in a scripted stress test (parallel buys of one listing, server kill mid-settlement, cancel during purchase).
+- Perf gate holds with Loot Rush fountains and 4-player Rifts (30 FPS on the mid phone, ≤ 400 particles).
 
 ---
 

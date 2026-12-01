@@ -1,6 +1,6 @@
 # Shardfall – Game Design Document
 
-> **Single source of truth.** Status: v2 (concept locked for MVP) · Platform: Roblox (mobile, PC, console) · Working title pending a name check (`DECISIONS.md`).
+> **Single source of truth.** Status: v3 (2026-12-01: progression, build depth and endgame redesign, detail in `10-progression-redesign.md`) · Platform: Roblox (mobile, PC, console) · Working title pending a name check (`DECISIONS.md`).
 > Inspired by the bright, stylized look and fast, loot-driven isometric combat of Torchlight: Infinite, as **feel and style only**. Every name, hero, world, enemy, item, sound and UI is original. No Torchlight: Infinite-specific terms are used, not even as placeholders.
 > When this file and an area doc disagree, this file wins and the area doc gets fixed.
 
@@ -14,17 +14,19 @@
 
 **The loop.** Fight → grab loot → get stronger → go somewhere harder.
 
+**Three phases** (`10` §1): **Early** "Grab everything" (L1–16, ~2.5 h) · **Mid** "Make it mine" (L15–25, ~3.5 h) · **End** "Push and farm" (Tiers, Rifts, Mastery). The first hour is as simple as v2; every deeper system arrives on its own level with one Lumi line.
+
 | | |
 |---|---|
 | **Who** | Roblox players aged 9–16 (mobile first, ~60%), plus older ARPG fans |
 | **Session** | 8–12 min per zone, 20–40 min per session |
-| **Controls** | 5 buttons: **Attack, Skill, Skill, Super, Dodge** + a joystick |
+| **Controls** | 5 buttons: **Attack, Skill, Skill, Super, Dodge** + a joystick; a 6th **Swap** button from L18 |
 | **Heroes** | 3 at launch: **Brann** (hammer bruiser), **Mox** (robot-buddy tinkerer), **Vela** (star-crossbow sharpshooter). Each has 4 skills and 1 **Special** |
-| **Growth** | Levels 1–25 at launch + gear. One number shows strength: **⚡ Power** |
-| **Loot** | 6 slots, 4 rarities (white/blue/yellow/orange), 5 stats, green ▲ = better, junk turns into Gold |
-| **Choices** | **Spark** cards: pick 1 of 2 upgrades per skill (5 per hero), free to change in the hub |
-| **World** | Prologue **Sunfall Cove** → hub **Lumen Square** → 2 islands (**Glimmerwood**, **Coralcrest Shores**) × 3 zones |
-| **Endgame** | **Prism Climb**: numbered Floors 1–10, one **Twist** icon per climb, a leaderboard |
+| **Growth** | Levels 1–25 + **Mastery** levels after that, + gear. One number shows strength: **⚡ Power** |
+| **Loot** | **Loot Rush**: piles and fountains of loot. 6 slots (+ a second weapon at L18), 4 rarities, 5 stats, green ▲ = better, junk turns into Gold. **Orbs** craft gear and trade on the **Market** |
+| **Choices** | **Spark** cards (1 of 2 per skill), **Runes** in skills, **Fire / Frost / Storm** combos, weapon swap, a **hybrid** skill slot |
+| **World** | Prologue **Sunfall Cove** → hub **Lumen Square** → 2 islands (**Glimmerwood**, **Coralcrest Shores**) × 3 zones, each zone a fixed level and one new danger |
+| **Endgame** | **Tiers** (Normal → Torment V) on every zone, **Prism Rifts** (roguelite runs with relics) and the **Prism Climb** leaderboard built on them |
 | **Together** | Parties of up to 4; loot is per player, so nobody steals anything |
 | **Daily** | 3 **Daily Goals**; **Welcome Gifts** for the first 7 play days |
 | **Money** | Robux buys looks, Stash space and a Supporter pass. Never strength, never random boxes |
@@ -58,6 +60,17 @@
 | 16 | Show-off Stage | Stand on the stage in the hub so everyone can see your hero. | `07` §3.3 |
 | 17 | Shop | Robux buys looks and storage, never strength. | `07` §4 |
 | 18 | Season Pass *(Season 1)* | Playing fills a bar, and every step gives you a cool look. | `07` §2.4 |
+| 19 | Loot Rush | Enemies burst into piles of loot, and big moments explode into fountains. | `10` §2 |
+| 20 | Orbs | Rare glowing orbs change your gear at the Forge: reroll it, add a stat or make it rarer. | `10` §3 |
+| 21 | Market | Put Orbs up for Gold, or buy other players' Orbs, safely at the Forge. | `10` §3.1 |
+| 22 | Runes & elements | Put a Rune into a skill to change how it works; Fire, Frost and Storm mix into combos. | `10` §4.1–4.2 |
+| 23 | Flow | Keep moving and fighting to fill your Flow; full Flow makes you faster and stronger. | `10` §4.3 |
+| 24 | Weapon swap | Carry two weapons and swap mid-fight; the first hit after a swap is a Swap Strike. | `10` §4.4 |
+| 25 | Tiers | After the story, every zone can be played harder for better loot, up to Torment V. | `10` §5.1 |
+| 26 | Mastery | After max level, every level gives a Mastery point, including a slot for another hero's skill. | `10` §5.2 |
+| 27 | Prism Rifts | A short run where you pick a relic after every room and the danger keeps rising. | `10` §5.3 |
+
+Systems 19–27 are the v3 redesign (`10`). Prism Climb (14) is now a fixed-difficulty Rift ladder; "Zones grow with you" is replaced by fixed zone levels (`10` §1.1).
 
 **Guided tutorial moments in the whole game: 3** (first equip, first dodge, first Spark card). Everything else is a glow, a pulse or a golden trail.
 
@@ -69,12 +82,13 @@
 |---|---|---|
 | Heroes | Brann, Mox, Vela; 4 skills each | Skills 5–6 + skill swapping; Nyra (support) |
 | Sparks | 4 skill Sparks + 1 Special Spark (L16) per hero | More with new skills |
-| Levels | Cap **25** | +10 per new biome (target 50) |
+| Levels | Cap **25**, then **Mastery** levels (board ~40 nodes, hybrid slot) | +10 per new biome (target 50) |
 | World | Prologue + hub + **2 biomes × 3 zones**, 5 room layouts per biome | Sunspire Dunes, Frostbloom Peaks, Prism Heart (one per content drop) |
 | Bosses | Old Crackshell (prologue), Old Thornhorn, Queen Clatterclaw + 4 mini-bosses | One boss per new biome |
 | Loot | 4 rarities, 5 stats, **12 Legendaries** | 2–3 Legendaries per season; Collection page (Season 2) |
-| Forge | **Upgrade** button + Sell | Reforge (maybe, L30+) |
-| Endgame | **Prism Climb Floors 1–10**, 3 Twists, no lives, 1 leaderboard | +5 Floors and 1 Twist per season |
+| Forge | **Upgrade** + Sell, **Craft** with 4 Orbs (Swirl, Star, Bloom, Prism), **Market** (Orbs for Gold) | More orbs |
+| Builds | **Runes** (6 kinds, 1–2 sockets per skill), **Fire / Frost / Storm** + 3 combos, **Flow**, **weapon swap** | More runes and combos |
+| Endgame | **Tiers** Normal → Torment V, boss-only Legendaries + set pairs, **Prism Rifts** (relics, Rift Shards), **Prism Climb Floors 1–10** on Rifts, 1 leaderboard | +5 Floors, relics and Tiers per season |
 | Social | Friend invites, same-server Party Board, Quick Chat, Show-off Stage + Inspect | Cross-server Quick Play, mid-run join |
 | Retention | Daily Goals, Welcome Gifts | Season Pass from Season 1 (4–6 weeks after launch) |
 | Shop | Supporter pass, Stash tabs, 6–9 fixed cosmetics | Season Pass, rotation, bundle |
@@ -110,8 +124,15 @@ Milestones and build order: **`ROADMAP.md`**.
 | 10 | Daily Goals |
 | 11 | Welcome Gifts |
 | 12 | Season bar (once a season is live) |
+| 13 | Orbs (Forge Craft tab) |
+| 14 | Runes + elements |
 | 15 | Shop |
-| Story end (~22–25) | Prism Climb |
+| 17 | Flow |
+| 18 | Weapon swap |
+| 20 | Market (Forge tab) |
+| Story end (~22–25) | Tiers |
+| First Hard clear | Prism Rifts + Prism Climb |
+| 25 | Mastery |
 
 ---
 
@@ -133,6 +154,9 @@ Milestones and build order: **`ROADMAP.md`**.
 | Bag / Stash | 30 / 60 (+1 free tab at L20, up to 4 bought) | `03` §6 |
 | Party scaling | Enemy Health × (1 + 0.7 × (n − 1)); bosses 0.8 | `04` §7.3 |
 | Prism Climb | × (1 + 0.15 × (Floor − 1)) | `04` §8.3 |
+| Zone levels | Fixed: 1-1 = 6 … 2-3 = 24; party catch-up kept | `10` §1.1 |
+| Tiers | 9 steps, Normal → Torment V; multipliers in `Config/Tiers` (first pass pending) | `10` §5.1 |
+| Market | 5% listing fee, ≤ 10 listings, price band per orb, unlock L20 | `10` §3.1 |
 | Performance | 30 FPS on a mid phone; ≤ 400 particles; ≤ 800 B per unreliable packet | `06` §17, §21 |
 
 ---
@@ -151,7 +175,7 @@ Milestones and build order: **`ROADMAP.md`**.
 
 ## 7. Monetization summary (`07` §4)
 
-Robux buys **looks, Stash space and a thank-you**. Launch catalog: Supporter of the Light (199), Extra Stash Tab (99, max 4), 3 hero skins (249–399), 2–3 glows and 2–3 emotes (49–99). Season Pass (299–399, price in `DECISIONS.md` C2) arrives with Season 1. **Never sold:** Gold, XP, items, drop rates, Power, Spark picks, revives, Floors, goals, steps, heroes, anything random.
+Robux buys **looks, Stash space and a thank-you**. Launch catalog: Supporter of the Light (199), Extra Stash Tab (99, max 4), 3 hero skins (249–399), 2–3 glows and 2–3 emotes (49–99). Season Pass (299–399, price in `DECISIONS.md` C2) arrives with Season 1. **Never sold:** Gold, XP, items, Orbs, Runes, relics, Rift Shards, Mastery, drop rates, Power, Spark picks, revives, Floors, Tiers, goals, steps, heroes, anything random. The Market trades Orbs for Gold only, never Robux.
 
 ---
 
@@ -196,6 +220,19 @@ Robux buys **looks, Stash space and a thank-you**. Launch catalog: Supporter of 
 | **Crack Keeper** | The boss at the top of each Prism Climb floor. |
 | **Season Pass / Season bar / Step** | *(From Season 1)* Playing fills the bar; each step gives a reward. |
 | **Shop** | Looks for Gold or Robux. |
+| **Loot Rush / fountain** | Piles of loot from every fight; big moments explode into a fountain. |
+| **Orb (Swirl / Star / Bloom / Prism)** | Crafting money for gear: reroll it, add a stat, make it rarer, reroll the numbers. |
+| **Craft** | The Forge tab where you use Orbs. |
+| **Market** | The Forge tab where you sell Orbs for Gold or buy them from other players. |
+| **Rune** | Goes into a skill and changes how it works (Fire, Frost, Storm, Split, Chain, Echo, Burst). |
+| **Burn / Chill / Shock** | What Fire, Frost and Storm do to enemies. |
+| **Shatter / Overload / Freeze** | Combos: Fire on Chilled, Storm on Burning, Frost on Shocked. |
+| **Flow** | The meter that fills while you move and fight; full Flow = faster and stronger. |
+| **Swap / Swap Strike** | Change to your other weapon; the next hit is extra big. |
+| **Tier / Torment** | How hard a zone is after the story: Normal, Hard, Expert, Nightmare, Torment I–V. |
+| **Mastery** | Points you earn after max level. |
+| **Hybrid slot** | One skill slot that can hold another hero's skill. |
+| **Prism Rift / relic / Rift Shard** | A short run; pick a relic after each room; Shards unlock new relics for next time. |
 | **uses / freeze in place / goes through** | The only "rules words" on Spark cards (never "charges", "root", "pierce"). |
 
 Internal-only words (never shown): item level, zone clamp, biome cap, units/points, snapshot, entity.
@@ -241,6 +278,7 @@ All must-fix items from `90-critique-simplicity.md` and `91-critique-feasibility
 | Welcome Gifts at L6 | **L11** | One new thing per level. |
 | "Hero Trial" room for a second hero (old `05`) | **Second/third hero starts at L6 in the hub** | No in-hub instancing, no replayed prologue. |
 | Invite reward (cosmetic) | **Dropped at launch** | Policy risk; can return after a guideline check. |
+| "No new currency or menu" for the v2 Beta, Prism Climb as the only endgame, "Zones grow with you", Orbs never traded | **Replaced by v3** (owner, 2026-12-01; `10`) | The game had no real early / mid / endgame. Depth now comes in phases so the first hour stays simple; trading only through the escrowed Market against duplication. |
 
 ---
 
@@ -256,6 +294,7 @@ All must-fix items from `90-critique-simplicity.md` and `91-critique-feasibility
 | `05-onboarding-ux.md` | First 15 minutes, **master unlock ladder**, HUD, menus, accessibility |
 | `06-art-audio-tech.md` | Palette, rigs, VFX, audio, places, netcode, entities, saves, anti-exploit, performance |
 | `07-social-monetization.md` | Retention, social extras, shop, live-ops, KPIs |
+| `10-progression-redesign.md` | v3: phases, Loot Rush, Orbs + Market, Runes, elements, Flow, weapon swap, Tiers, Mastery, Prism Rifts |
 | `ROADMAP.md` | MVP → Alpha → Beta → Launch, with checklists and Roblox systems in build order |
 | `DECISIONS.md` | Questions for the project owner, each with a recommendation |
 | `90-…`, `91-…` | The critiques (historical input) |
