@@ -16,7 +16,7 @@ local UI = {
 		joystickArea = 0.4, -- left 40% of the screen
 	},
 	ButtonCorner = 0.25,
-	ButtonStrokePx = 2,
+	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
 	ButtonBasePx = 4,
 	PressDropPx = 3,
 	PressBounce = 0.1,

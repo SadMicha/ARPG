@@ -346,6 +346,7 @@ end
 
 local refreshAll: () -> ()
 local selectItem: (id: number, worn: boolean) -> ()
+local stackCardLines: () -> ()
 
 -- Stash mode: a tap moves the item to the other side (05 §5.1 "tap moves an item across").
 local function moveAcross(item: Item, to: string)
@@ -447,21 +448,27 @@ local function buildHeader()
 		true
 	)
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.ZIndex = 4
 	goldLabel = Widgets.label(panel, "Gold", "", 24, UDim2.fromOffset(200, HEADER), UDim2.new(0.5, -100, 0, 0), true)
 	goldLabel.TextColor3 = Theme.Gold
 	-- Where "Bag full → Stash" items went, readable from anywhere (the Stash itself is hub-only).
 	stashCountLabel =
 		Widgets.label(panel, "StashCount", "", 18, UDim2.fromOffset(150, HEADER), UDim2.fromOffset(PAD + 110, 0), false)
 	stashCountLabel.TextXAlignment = Enum.TextXAlignment.Left
+	goldLabel.ZIndex = 4
+	stashCountLabel.ZIndex = 4
+	-- Same round red X over the corner as every other window (UI/Menu).
 	closeToy = Widgets.toyButton(
 		panel,
 		"Close",
-		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton - 8),
-		UDim2.new(1, -PAD - UI.MenuCloseButton, 0, 4),
+		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton + 4),
+		UDim2.new(1, -UI.MenuCloseButton + 14, 0, -14),
 		Theme.Danger,
 		"X",
-		28
+		30,
+		true
 	)
+	closeToy.button.ZIndex = 5
 	trove:Connect(closeToy.button.Activated, function()
 		playSound("UIClick")
 		closeBag()
@@ -470,11 +477,12 @@ local function buildHeader()
 		panel,
 		"SellJunk",
 		UDim2.fromOffset(130, 44),
-		UDim2.new(1, -PAD - UI.MenuCloseButton - 140, 0, 6),
+		UDim2.new(1, -PAD - UI.MenuCloseButton - 110, 0, 6),
 		Theme.Gold,
 		Text.get("sellJunk"),
 		18
 	)
+	sellJunkToy.button.ZIndex = 4
 	sellJunkToy.label.TextColor3 = Theme.Ink
 	noStroke(sellJunkToy.label)
 	trove:Connect(sellJunkToy.button.Activated, function()
@@ -579,6 +587,22 @@ local function buildGrid()
 		false
 	)
 	emptyHint.Visible = false
+end
+
+-- Stats, the Legendary power and the "Worn:" line are stacked by their real text height: a 3-line
+-- Legendary plus a 2-line power used to run into the Worn line (playtest 2026-12-01).
+stackCardLines = function()
+	local y = cardStats.Position.Y.Offset + math.max(cardStats.TextBounds.Y, 18) + 4
+	if cardLegend.Visible then
+		cardLegend.Position = UDim2.fromOffset(8, y)
+		y += math.max(cardLegend.TextBounds.Y, 16) + 4
+	end
+	cardWorn.Position = UDim2.fromOffset(8, y)
+	-- No room above the Lock/Sell row (a Legendary's power takes it): the ▲ delta already compares.
+	local rowTop = card.AbsoluteSize.Y / math.max(Scale.get(), 0.01) - 112
+	if card.AbsoluteSize.Y > 0 and y + 18 > rowTop then
+		cardWorn.Visible = false
+	end
 end
 
 local function buildCard()
@@ -923,6 +947,7 @@ local function refreshCard()
 		else
 			cardWorn.Text = Text.get("wornEmpty")
 		end
+		stackCardLines()
 	end
 
 	local canEquip, why = ItemInfo.canEquip(item)
@@ -1442,6 +1467,8 @@ function BagController.Init(reg: Types.Registry)
 
 	panel = Widgets.panel(canvas, "Panel", UDim2.fromOffset(900, 420))
 	panelStroke = panel:FindFirstChildOfClass("UIStroke") :: UIStroke
+	gui:SetAttribute("ShardfallMenu", true) -- HUD toasts move out of the way while the Bag is open
+	Widgets.windowChrome(panel, HEADER, 22)
 	buildHeader()
 	buildDoll()
 	buildGrid()

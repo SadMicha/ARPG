@@ -46,6 +46,13 @@ Theme.Elite = Color.fromHex(Palette.ElitePurple)
 Theme.Health = Color.fromHex(Palette.MintGreen)
 Theme.Xp = Color.fromHex(Palette.PlayerCyan)
 Theme.Boss = Color.fromHex(Palette.WeakSpotMagenta)
+Theme.Header = Color.fromHex(Palette.MenuHeader)
+Theme.Pill = Color.fromHex(Palette.Pill)
+
+-- Vertical light-to-dark shading for buttons and panels: the glossy, "toy plastic" look of popular
+-- Roblox games without image assets. It multiplies the BackgroundColor3, so setColor keeps working.
+Theme.ShadeTop = Color3.new(1, 1, 1)
+Theme.ShadeBottom = Color3.fromRGB(196, 198, 214)
 
 Theme.ButtonCorner = UI.ButtonCorner
 Theme.StrokePx = UI.ButtonStrokePx

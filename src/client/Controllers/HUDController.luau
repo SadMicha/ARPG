@@ -76,6 +76,7 @@ local K = {
 	TRAVEL_MIN_SECONDS = 1.2,
 	MAX_USES_PIPS = 3,
 	-- One tip per travel screen (06 §14: biome image + one tip). ≤ 8 words each (UI/Text keys).
+	GOLD_PILL_W = 150, -- HUD Gold pill width
 	TRAVEL_TIPS = { "tip1", "tip2", "tip3", "tip4", "tip5", "tip6", "tip7", "tip8" },
 	MAX_STAR_PIPS = 5, -- Star Count: every 5th Attack (4 with the Faster Count Spark)
 	TOUCH_CLUSTER = Vector2.new(400, 330), -- area the touch buttons live in (scaled by button size)
@@ -153,6 +154,8 @@ type UiRefs = {
 	pcRoot: Frame,
 	adventureToy: Widgets.ToyButton,
 	storyLabel: TextLabel,
+	goldPill: Frame,
+	goldLabel: TextLabel,
 	xpPartyIcon: TextLabel,
 	xpCatchUpIcon: TextLabel,
 	partyRoot: Frame,
@@ -747,7 +750,7 @@ local function buildTopLeft()
 	local root = Widgets.frame(
 		Ui.canvas,
 		"TopLeft",
-		UDim2.fromOffset(K.HEALTH_WIDTH + 60, 140),
+		UDim2.fromOffset(K.HEALTH_WIDTH + 60, 180),
 		UDim2.fromOffset(K.EDGE, K.EDGE)
 	)
 	local heart =
@@ -809,6 +812,29 @@ local function buildTopLeft()
 	Ui.powerArrow.Visible = false
 	Ui.powerFrame.Visible = false
 
+	-- Gold pill (05 §3 ladder L1 "Gold counter"): dark pill, coin overlapping its left edge, big
+	-- outlined number. Every popular Roblox game keeps its currency on screen like this.
+	Ui.goldPill = Widgets.frame(
+		root,
+		"Gold",
+		UDim2.fromOffset(K.GOLD_PILL_W, 32),
+		UDim2.fromOffset(14, K.HEALTH_HEIGHT + 92),
+		Theme.Pill
+	)
+	Ui.goldPill.BackgroundTransparency = 0.15
+	Widgets.corner(Ui.goldPill, 0.5)
+	Widgets.stroke(Ui.goldPill, 3)
+	local coin = Widgets.frame(Ui.goldPill, "Coin", UDim2.fromOffset(36, 36), UDim2.fromOffset(-16, -2), Theme.Gold)
+	coin.ZIndex = 2
+	Widgets.corner(coin, 0.5)
+	Widgets.stroke(coin, 3)
+	Widgets.shade(coin)
+	local coinMark = Widgets.label(coin, "Mark", "G", 20, UDim2.fromScale(1, 1), nil, true)
+	coinMark.ZIndex = 3
+	Ui.goldLabel = Widgets.label(Ui.goldPill, "Value", "0", 22, UDim2.new(1, -30, 1, 0), UDim2.fromOffset(24, 0), true)
+	Ui.goldLabel.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.goldLabel.TextColor3 = Theme.Gold
+
 	-- Hub only: the one story line (05 §4.5 "Story: Heal Glimmerwood (n/3)").
 	Ui.storyLabel = Widgets.label(
 		root,
@@ -816,7 +842,7 @@ local function buildTopLeft()
 		"",
 		18,
 		UDim2.fromOffset(K.HEALTH_WIDTH + 40, 24),
-		UDim2.fromOffset(0, K.HEALTH_HEIGHT + 88),
+		UDim2.fromOffset(0, K.HEALTH_HEIGHT + 132),
 		false
 	)
 	Ui.storyLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -1276,6 +1302,31 @@ local function refreshXp()
 	Ui.xpBar.set(if s.xpToNext > 0 then s.xp / s.xpToNext else 1)
 end
 
+-- 1234 -> "1,234"; 12345 -> "12.3K"; 1234567 -> "1.2M" (short enough for a phone pill).
+local function shortNumber(n: number): string
+	if n >= 1e6 then
+		return string.format("%.1fM", n / 1e6)
+	elseif n >= 1e4 then
+		return string.format("%.1fK", n / 1e3)
+	end
+	local s = tostring(math.floor(n))
+	return (string.reverse((string.gsub(string.reverse(s), "(%d%d%d)", "%1,"))):gsub("^,", ""))
+end
+
+local shownGold = -1
+local function refreshGold()
+	local profile = ClientState.get()
+	local gold = if profile then profile.gold else 0
+	if gold == shownGold then
+		return
+	end
+	if shownGold >= 0 and gold > shownGold then
+		Widgets.pop(Ui.goldPill, 0.12)
+	end
+	shownGold = gold
+	Ui.goldLabel.Text = shortNumber(gold)
+end
+
 local function refreshPower()
 	local visible = ItemInfo.equipTaught()
 	local target = ClientState.stats.power
@@ -1688,6 +1739,29 @@ local function iconText(icon: string?): string
 	return if type(mapped) == "string" then mapped else icon
 end
 
+-- Any open menu (UI/Menu tags its ScreenGui): toasts go to the bottom of the screen so they never
+-- cover a menu's title or its close button (playtest 2026-12-01). Otherwise under the prompt slot.
+local function menuOpen(): boolean
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui == nil then
+		return false
+	end
+	for _, gui in playerGui:GetChildren() do
+		if gui:IsA("ScreenGui") and gui.Enabled and gui:GetAttribute("ShardfallMenu") then
+			return true
+		end
+	end
+	return false
+end
+
+local function placeToastHost()
+	if menuOpen() then
+		Ui.toastHost.Position = UDim2.new(0.5, -260, 1, -(60 + K.EDGE))
+	else
+		layoutTop()
+	end
+end
+
 local function runToasts()
 	if toastRunning then
 		return
@@ -1696,6 +1770,7 @@ local function runToasts()
 	task.spawn(function()
 		while #toastQueue > 0 do
 			local entry = table.remove(toastQueue, 1) :: ToastEntry
+			placeToastHost()
 			local card = Widgets.panel(Ui.toastHost, "Toast", UDim2.fromScale(1, 1))
 			card.BackgroundColor3 = Theme.Parchment
 			card.BackgroundTransparency = 0
@@ -2133,6 +2208,9 @@ local function listen()
 		if what == "stats" or what == "profile" or what == "gear" then
 			refreshPower()
 		end
+		if what == "gold" or what == "profile" then
+			refreshGold()
+		end
 		if what == "bag" or what == "gear" or what == "profile" or what == "level" or what == "stats" then
 			refreshBagBadge()
 		end
@@ -2347,6 +2425,7 @@ function HUDController.Start()
 	refreshHealth()
 	refreshXp()
 	refreshPower()
+	refreshGold()
 	refreshBagBadge()
 	refreshSkillIcons()
 	refreshSparkBadges()

@@ -70,6 +70,28 @@ function Widgets.stroke(parent: Instance, thickness: number?, color: Color3?, tr
 	return s
 end
 
+-- Top-to-bottom shading (Theme.ShadeTop -> ShadeBottom). Safe inside layouts (not a GuiObject).
+function Widgets.shade(parent: Instance, bottom: Color3?): UIGradient
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(Theme.ShadeTop, bottom or Theme.ShadeBottom)
+	g.Rotation = 90
+	g.Parent = parent
+	return g
+end
+
+-- Glossy highlight across the top of a button face (the shine on top Roblox buttons).
+function Widgets.gloss(parent: GuiObject, radius: number, zIndex: number): Frame
+	local gloss = Widgets.frame(parent, "Gloss", UDim2.new(1, -8, 0.42, 0), UDim2.fromOffset(4, 3), Theme.ShadeTop)
+	gloss.BackgroundTransparency = 0.72
+	gloss.ZIndex = zIndex
+	Widgets.corner(gloss, radius)
+	local fade = Instance.new("UIGradient")
+	fade.Rotation = 90
+	fade.Transparency = NumberSequence.new(0, 0.6)
+	fade.Parent = gloss
+	return gloss
+end
+
 function Widgets.padding(parent: Instance, px: number)
 	local p = Instance.new("UIPadding")
 	local u = UDim.new(0, px)
@@ -97,8 +119,33 @@ function Widgets.panel(parent: Instance?, name: string, size: UDim2, position: U
 	local f = Widgets.frame(parent, name, size, position, Theme.Panel)
 	f.BackgroundTransparency = Theme.PanelTransparency
 	Widgets.corner(f, 0.12)
-	Widgets.stroke(f, 3)
+	Widgets.stroke(f, 4)
+	Widgets.shade(f)
 	return f
+end
+
+-- Window look for a big panel (menus, the Bag): a fixed pixel corner, a header banner in
+-- Theme.Header with an Ink line under it, and a faint inner light edge (the "double outline" of
+-- popular Roblox windows). Header and bevel sit at ZIndex 1/3: put header content at ZIndex 2+.
+function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number): Frame
+	local panelCorner = panel:FindFirstChildOfClass("UICorner")
+	if panelCorner then
+		panelCorner.CornerRadius = UDim.new(0, cornerPx)
+	end
+	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, Theme.Header)
+	Widgets.corner(header, 0).CornerRadius = UDim.new(0, cornerPx)
+	Widgets.shade(header)
+	-- Squares off the banner's bottom corners where it meets the body.
+	local fill =
+		Widgets.frame(header, "Fill", UDim2.new(1, 0, 0, cornerPx), UDim2.new(0, 0, 1, -cornerPx), Theme.Header)
+	Widgets.shade(fill, Theme.ShadeBottom)
+	local line = Widgets.frame(panel, "HeaderLine", UDim2.new(1, 0, 0, 3), UDim2.fromOffset(0, headerPx), Theme.Ink)
+	line.ZIndex = 2
+	local bevel = Widgets.frame(panel, "Bevel", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3))
+	Widgets.corner(bevel, 0).CornerRadius = UDim.new(0, cornerPx - 3)
+	Widgets.stroke(bevel, 2, Theme.ShadeTop, 0.82)
+	bevel.ZIndex = 3
+	return header
 end
 
 -- Text with an Ink outline so it reads on any background. `title` picks FredokaOne.
@@ -124,8 +171,11 @@ function Widgets.label(
 	l.TextWrapped = true
 	l.RichText = false
 	local s = Instance.new("UIStroke")
-	s.Thickness = 2
+	-- Thicker outline on big text (the bold, outlined lettering of popular Roblox games), thin on
+	-- small text so it never turns into a blob.
+	s.Thickness = math.clamp(textPx / 10, 1.5, 3.5)
 	s.Color = Theme.Ink
+	s.LineJoinMode = Enum.LineJoinMode.Round
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 	s.Parent = l
 	l.Parent = parent
@@ -139,7 +189,9 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = displayOrder
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	-- CoreUISafeInsets keeps the HUD clear of Roblox's own top-bar buttons (menu, chat) as well as
+	-- notches; with DeviceSafeInsets they covered the Health bar (playtest 2026-12-01).
+	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 	local canvas = Widgets.frame(gui, "Canvas", UDim2.fromScale(1, 1))
 	local stopScale = Scale.attach(canvas)
 	local player = Players.LocalPlayer
@@ -180,6 +232,8 @@ function Widgets.toyButton(
 	face.ZIndex = 2
 	Widgets.corner(face, radius)
 	local stroke = Widgets.stroke(face)
+	Widgets.shade(face)
+	Widgets.gloss(face, radius, 2)
 	local bounce = Instance.new("UIScale")
 	bounce.Parent = face
 
@@ -211,8 +265,15 @@ function Widgets.toyButton(
 	button.MouseButton1Up:Connect(function()
 		setPressed(false)
 	end)
+	-- PC hover: the button grows a little, so it feels alive under the mouse.
+	button.MouseEnter:Connect(function()
+		if not pressed and not reducedMotion then
+			TweenService:Create(bounce, QUICK, { Scale = 1.06 }):Play()
+		end
+	end)
 	button.MouseLeave:Connect(function()
 		setPressed(false)
+		TweenService:Create(bounce, QUICK, { Scale = 1 }):Play()
 	end)
 	button.SelectionGained:Connect(function()
 		stroke.Color = Theme.Cyan

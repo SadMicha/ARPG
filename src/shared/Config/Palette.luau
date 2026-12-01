@@ -35,6 +35,10 @@ local Palette = {
 	Text = "#FFFFFF",
 	TextOnParchment = "#1B1F3B",
 	Disabled = "#8A8FB0",
+	-- Menu header banner and the HUD currency pill (UI polish, 2026-12-01): a brighter royal blue on
+	-- the night panel so every menu reads as "a window" at a glance, like top Roblox games.
+	MenuHeader = "#4A5BE0",
+	Pill = "#1B1F3B", -- currency pill body (Ink), with the coin overlapping its left edge
 
 	-- 7.1 Hero accents
 	HeroAccent = {

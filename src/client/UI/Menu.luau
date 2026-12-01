@@ -21,6 +21,10 @@ local Scale = require(script.Parent.Scale)
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local PAD = 14
 local HEADER = 60
+local CORNER_PX = 22
+local BODY_GAP = 10
+local CLOSE_OVERHANG = 14 -- px the round X sticks out past the panel's corner
+local MENU_ATTR = "ShardfallMenu"
 local PHONE_MARGIN = 8 -- full-screen panels keep this much of the world visible
 local ENEMY_CHECK = 0.25
 
@@ -67,6 +71,8 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	local panel = Widgets.panel(canvas, "Panel", UDim2.fromOffset(opts.width, opts.height))
 	local panelStroke = panel:FindFirstChildOfClass("UIStroke") :: UIStroke
 	panel.Active = true
+	gui:SetAttribute(MENU_ATTR, true) -- HUD toasts move out of the way while any menu is open
+	Widgets.windowChrome(panel, HEADER, CORNER_PX)
 
 	local title = Widgets.label(
 		panel,
@@ -80,19 +86,28 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextTruncate = Enum.TextTruncate.AtEnd
 	title.TextWrapped = false
+	title.ZIndex = 4
 
+	-- Round red X that sits over the panel's top-right corner (the Roblox convention for "close").
 	local closeToy = Widgets.toyButton(
 		panel,
 		"Close",
-		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton - 4),
-		UDim2.new(1, -PAD - UI.MenuCloseButton, 0, 4),
+		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton + 4),
+		UDim2.new(1, -UI.MenuCloseButton + CLOSE_OVERHANG, 0, -CLOSE_OVERHANG),
 		Theme.Danger,
 		"X",
-		28
+		30,
+		true
 	)
 	closeToy.button.ZIndex = 5
 
-	local body = Widgets.frame(panel, "Body", UDim2.new(1, -PAD * 2, 1, -HEADER - PAD), UDim2.fromOffset(PAD, HEADER))
+	-- BODY_GAP keeps content off the line under the header banner.
+	local body = Widgets.frame(
+		panel,
+		"Body",
+		UDim2.new(1, -PAD * 2, 1, -HEADER - PAD - BODY_GAP),
+		UDim2.fromOffset(PAD, HEADER + BODY_GAP)
+	)
 
 	local openTrove = trove:Extend()
 	local isOpenFlag = false
@@ -127,6 +142,9 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 			panel.Size = UDim2.fromOffset(opts.width, opts.height)
 			panel.Position = UDim2.new(0.5, -opts.width / 2, 0.5, -opts.height / 2)
 		end
+		-- Full-screen panels have no room above them: the X tucks inside the corner instead.
+		local overhang = if compact then -6 else CLOSE_OVERHANG
+		closeToy.button.Position = UDim2.new(1, -UI.MenuCloseButton + overhang, 0, -overhang)
 		for _, fn in table.clone(layoutListeners) do
 			fn(compact)
 		end
@@ -217,7 +235,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 			end))
 		end
 		playSound("UIClick")
-		Widgets.pop(panel, 0.08)
+		Widgets.pop(panel, -0.12) -- pops in from 88% with a little overshoot
 		return true
 	end
 
