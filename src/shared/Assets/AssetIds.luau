@@ -140,6 +140,11 @@ local AssetIds = {
 	Models = {
 		acornBeetle = 119883556210716, -- ENM_Swarmer_Glimmerwood (Swarmer rig, 11 bones)
 	},
+	-- Biome prop kits (scripts/models/<biome>_kit.py -> export_kit.py): one Model of PRP_* meshes
+	-- sharing one palette texture. ModelService loads them into ServerStorage.WorldKits.
+	Kits = {
+		Glimmerwood = 96136793520841, -- KIT_Glimmerwood (16 props)
+	},
 	Images = {
 		LoadingScreen = 0,
 		ParticleDot = 0,
