@@ -123,6 +123,10 @@ end
 
 -- Roblox experience configs (engine ConfigService). Returns nil when unavailable or when none of
 -- our keys is set there (then the DataStore key is the source).
+-- Keys the published config does not have. The engine warns on every GetValue of a missing key, so
+-- they are skipped until the next publish (UpdateAvailable) instead of being asked for every refresh.
+local missingKeys: { [string]: boolean } = {}
+
 local function fetchExperienceConfigs(): Cfg?
 	if not LiveConfig.UseExperienceConfigs then
 		return nil
@@ -138,6 +142,7 @@ local function fetchExperienceConfigs(): Cfg?
 			pcall(function()
 				-- A published edit: apply it and refetch (the snapshot keeps the old values until Refresh).
 				trove:Connect(snapshot.UpdateAvailable, function()
+					table.clear(missingKeys)
 					task.spawn(LiveConfigService.refresh)
 				end)
 			end)
@@ -154,12 +159,17 @@ local function fetchExperienceConfigs(): Cfg?
 	local out: Cfg = {}
 	local found = false
 	for key in LiveConfig.Defaults :: Cfg do
+		if missingKeys[key] then
+			continue
+		end
 		local ok, value = pcall(function()
 			return configSnapshot:GetValue(key)
 		end)
 		if ok and value ~= nil then
 			out[key] = decodeMaybeJson(value)
 			found = true
+		elseif ok then
+			missingKeys[key] = true
 		end
 	end
 	return if found then out else nil

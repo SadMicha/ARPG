@@ -68,46 +68,46 @@ local LootRoll = require(Shared.Logic.LootRoll)
 local PlaceKind = require(Shared.Util.PlaceKind)
 local Trove = require(Shared.Util.Trove)
 
-local Flow = Zones.Prologue.Flow
-local GRAB_FAILSAFE_SECONDS = Items.GroundLootLifetime + Flow.grabFailsafeExtraSeconds
-
 local Beat = Protocol.TutorialBeat
 local SE = Protocol.StateEvent
 local Prologue = Zones.Prologue
-local Rooms = Prologue.Rooms
-local GwRun = Glimmerwood.Run
 
--- Run biomes: Config module -> the builder that builds it (Prism Climb floors use ClimbBuilder).
-local BIOMES: { [string]: { cfg: any, builder: string } } = {
-	Glimmerwood = { cfg = Glimmerwood, builder = "GlimmerwoodBuilder" },
-	Coralcrest = { cfg = Coralcrest, builder = "CoralcrestBuilder" },
+-- Module constants, grouped in one table to keep the chunk under Luau's 200-local register limit.
+local K = {
+	GRAB_FAILSAFE_SECONDS = Items.GroundLootLifetime + Prologue.Flow.grabFailsafeExtraSeconds,
+
+	-- Run biomes: Config module -> the builder that builds it (Prism Climb floors use ClimbBuilder).
+	BIOMES = {
+		Glimmerwood = { cfg = Glimmerwood, builder = "GlimmerwoodBuilder" },
+		Coralcrest = { cfg = Coralcrest, builder = "CoralcrestBuilder" },
+	} :: { [string]: { cfg: any, builder: string } },
+	CLIMB_BUILDER = "ClimbBuilder",
+	CLIMB_LIGHTING = "PrismClimb", -- Config/Lighting.Presets key
+
+	-- Run tuning Config does not hold yet (reported as contract gaps).
+	FIRST_WAVE_DELAY = 2.5, -- seconds after the party lands before room 1's first wave
+	RUN_PLACE_TIMEOUT = 12, -- seconds startRun waits for every hero to be placed
+	PARTY_SPREAD = 3, -- studs between heroes landing together
+	TREASURE_OPEN_RADIUS = 6, -- a living hero this close opens the Treasure chest
+	CRYSTAL_HIT_REACH = 10, -- a skill cast this close to a smash crystal hits it
+	CRYSTAL_MIN_COEF = 0.6, -- summon-only skills (coef 0) still chip a crystal when cast next to it
+	BONUS_PUSH_SECONDS = 1, -- BonusRoom progress updates at most this often
+	RETURNING_GRACE = 3, -- Dev place: seconds a returning player waits for TravelService before we route them
+	PORTAL_RETRY_SECONDS = 5, -- a failed portal trip re-arms the portals after this long
+	GEOMETRY_LINGER = 6, -- an emptied run's rooms stay this long, so nobody falls during the travel screen
+	SPAWN_EDGE_MARGIN = 3, -- enemies never spawn closer than this to a room wall
+	ENTRANCE_INSET = 2, -- respawn/entrance point this far inside a run room's entrance
+	TWIST_BANNER_SECONDS = 2.5, -- [v3] extra calm before room 1 while the Twist banner shows
+
+	MODE_NONE = "none", -- just joined, or travelling between areas
+	MODE_PROLOGUE = "prologue",
+	MODE_HUB = "hub",
+	MODE_RUN = "run",
+
+	-- The door a prologue room locks behind the hero while it fights. The arena has none on purpose:
+	-- its entrance is the respawn point and "the arena door stays open" (Config/Zones).
+	ENTRY_DOOR = { room1 = "doorStart", room2 = "door1" } :: { [string]: string },
 }
-local CLIMB_BUILDER = "ClimbBuilder"
-local CLIMB_LIGHTING = "PrismClimb" -- Config/Lighting.Presets key
-
--- Run tuning Config does not hold yet (reported as contract gaps).
-local FIRST_WAVE_DELAY = 2.5 -- seconds after the party lands before room 1's first wave
-local RUN_PLACE_TIMEOUT = 12 -- seconds startRun waits for every hero to be placed
-local PARTY_SPREAD = 3 -- studs between heroes landing together
-local TREASURE_OPEN_RADIUS = 6 -- a living hero this close opens the Treasure chest
-local CRYSTAL_HIT_REACH = 10 -- a skill cast this close to a smash crystal hits it
-local CRYSTAL_MIN_COEF = 0.6 -- summon-only skills (coef 0) still chip a crystal when cast next to it
-local BONUS_PUSH_SECONDS = 1 -- BonusRoom progress updates at most this often
-local RETURNING_GRACE = 3 -- Dev place: seconds a returning player waits for TravelService before we route them
-local PORTAL_RETRY_SECONDS = 5 -- a failed portal trip re-arms the portals after this long
-local GEOMETRY_LINGER = 6 -- an emptied run's rooms stay this long, so nobody falls during the travel screen
-local SPAWN_EDGE_MARGIN = 3 -- enemies never spawn closer than this to a room wall
-local ENTRANCE_INSET = 2 -- respawn/entrance point this far inside a run room's entrance
-local TWIST_BANNER_SECONDS = 2.5 -- [v3] extra calm before room 1 while the Twist banner shows
-
-local MODE_NONE = "none" -- just joined, or travelling between areas
-local MODE_PROLOGUE = "prologue"
-local MODE_HUB = "hub"
-local MODE_RUN = "run"
-
--- The door a prologue room locks behind the hero while it fights. The arena has none on purpose:
--- its entrance is the respawn point and "the arena door stays open" (Config/Zones).
-local ENTRY_DOOR: { [string]: string } = { room1 = "doorStart", room2 = "door1" }
 
 type Record = Types.EnemyRecord
 
@@ -218,22 +218,25 @@ type ZoneState = {
 
 local ZoneService = {}
 
-local registry: Types.Registry
-local states: { [Player]: ZoneState } = {}
-local runsBySlot: { [number]: Run } = {}
-local runByLive: { [string]: Run } = {}
+-- Mutable module state (one table: see K above).
+local State = {
+	registry = (nil :: any) :: Types.Registry,
+	states = {} :: { [Player]: ZoneState },
+	runsBySlot = {} :: { [number]: Run },
+	runByLive = {} :: { [string]: Run },
 
-local roomListeners: { (Player, string) -> () } = {}
-local roomClearedListeners: { ({ Player }, string, string) -> () } = {}
-local zoneClearedListeners: { ({ Player }, string) -> () } = {}
-local runStartedListeners: { ({ Player }, string) -> () } = {}
+	roomListeners = {} :: { (Player, string) -> () },
+	roomClearedListeners = {} :: { ({ Player }, string, string) -> () },
+	zoneClearedListeners = {} :: { ({ Player }, string) -> () },
+	runStartedListeners = {} :: { ({ Player }, string) -> () },
+}
 
 ---------------------------------------------------------------------------------------------
 -- Peers (typed any by contract; every call tolerates a missing service or a missing v2 function
 -- so Studio keeps booting while services land)
 
 local function svc(name: string): any
-	return registry.Services[name]
+	return State.registry.Services[name]
 end
 
 -- Calls Service.fn(...) if both exist; returns its results (or nil).
@@ -329,7 +332,9 @@ local function climbSave(profile: Types.Profile): Types.ClimbSave
 	return c :: Types.ClimbSave
 end
 
-local function lanternWipes(profile: Types.Profile): { [string]: number }
+local LanternRun = {}
+
+function LanternRun.wipes(profile: Types.Profile): { [string]: number }
 	local w = profile.world.lanternWipes
 	if w == nil then
 		w = {}
@@ -393,7 +398,7 @@ local function subscribe<F>(list: { F }, fn: F): () -> ()
 end
 
 local function fireRoomChanged(player: Player, roomId: string)
-	fire(roomListeners, "onRoomChanged", player, roomId)
+	fire(State.roomListeners, "onRoomChanged", player, roomId)
 end
 
 local function getRoomRun(st: ZoneState, roomId: string): RoomRun
@@ -406,7 +411,7 @@ local function getRoomRun(st: ZoneState, roomId: string): RoomRun
 end
 
 local function liveId(slot: number, planId: string): string
-	return string.format(GwRun.liveRoomIdFormat, slot, planId)
+	return string.format(Glimmerwood.Run.liveRoomIdFormat, slot, planId)
 end
 
 local function isLivingHero(player: Player): boolean
@@ -420,8 +425,8 @@ end
 
 local function prologueCount(): number
 	local n = 0
-	for _, st in states do
-		if st.mode == MODE_PROLOGUE then
+	for _, st in State.states do
+		if st.mode == K.MODE_PROLOGUE then
 			n += 1
 		end
 	end
@@ -478,7 +483,7 @@ end
 
 local function waitForRoot(player: Player): BasePart?
 	local started = os.clock()
-	while player.Parent == Players and os.clock() - started < Flow.characterWaitSeconds do
+	while player.Parent == Players and os.clock() - started < Prologue.Flow.characterWaitSeconds do
 		local root = rootOf(player)
 		if root then
 			return root
@@ -514,8 +519,8 @@ end
 -- current root stands at the target.
 local function moveHero(player: Player, cf: CFrame)
 	local target = cf.Position
-	local tolerance = Flow.placeTolerance * Flow.placeTolerance
-	for _ = 1, Flow.placeRetries do
+	local tolerance = Prologue.Flow.placeTolerance * Prologue.Flow.placeTolerance
+	for _ = 1, Prologue.Flow.placeRetries do
 		moveHeroOnce(player, cf)
 		if player.Parent ~= Players then
 			return
@@ -533,7 +538,9 @@ local function spawnCFrame(roomId: string): CFrame
 	if World then
 		return World.getSpawnCFrame(roomId)
 	end
-	local p = if roomId == HubConfig.id then HubConfig.spawn else ((Rooms :: any)[roomId] or Rooms.start).entrance
+	local p = if roomId == HubConfig.id
+		then HubConfig.spawn
+		else ((Prologue.Rooms :: any)[roomId] or Prologue.Rooms.start).entrance
 	return CFrame.new(p[1], 3.5, p[2])
 end
 
@@ -555,9 +562,20 @@ local function sendPrologueRoom(st: ZoneState, roomId: string)
 	StateEvents.send(st.player, SE.Room, { roomId = roomId, state = state })
 end
 
-local onEnterPrologueRoom: (ZoneState, string) -> ()
-local onEnterRunRoom: (ZoneState, Run, number) -> ()
-local flushPendingMove: (ZoneState) -> ()
+-- Functions defined further down, called before their definition.
+local Fwd = {} :: {
+	onEnterPrologueRoom: (ZoneState, string) -> (),
+	onEnterRunRoom: (ZoneState, Run, number) -> (),
+	flushPendingMove: (ZoneState) -> (),
+	startWave: (ZoneState, string, number) -> (),
+	prologueRoomCleared: (ZoneState, string) -> (),
+	startEquipFlow: (ZoneState) -> (),
+	startBossFight: (ZoneState, any) -> (),
+	runRoomCleared: (Run, number) -> (),
+	enterRun: (ZoneState, Run) -> (),
+	createPrologueHero: (Player, Types.Profile, string) -> boolean,
+	onPlayerAdded: (Player) -> (),
+}
 
 local function changeRoom(st: ZoneState, newRoom: string)
 	local old = st.room
@@ -571,7 +589,7 @@ local function changeRoom(st: ZoneState, newRoom: string)
 		call("LootService", "leaveRoom", player, old)
 	end
 
-	if st.mode == MODE_PROLOGUE and (Rooms :: any)[newRoom] then
+	if st.mode == K.MODE_PROLOGUE and (Prologue.Rooms :: any)[newRoom] then
 		-- Save at each room so a rejoin resumes here without re-rolling scripted drops (05 §2.3).
 		local profile = profileOf(player)
 		if profile then
@@ -583,10 +601,10 @@ local function changeRoom(st: ZoneState, newRoom: string)
 	end
 
 	fireRoomChanged(player, newRoom)
-	if st.mode == MODE_PROLOGUE then
+	if st.mode == K.MODE_PROLOGUE then
 		sendPrologueRoom(st, newRoom)
-		onEnterPrologueRoom(st, newRoom)
-	elseif st.mode == MODE_RUN and st.run then
+		Fwd.onEnterPrologueRoom(st, newRoom)
+	elseif st.mode == K.MODE_RUN and st.run then
 		local run = st.run :: Run
 		local index = run.byLive[newRoom]
 		if index then
@@ -595,7 +613,7 @@ local function changeRoom(st: ZoneState, newRoom: string)
 				roomId = newRoom,
 				state = if room.state == "idle" then "locked" else room.state,
 			})
-			onEnterRunRoom(st, run, index)
+			Fwd.onEnterRunRoom(st, run, index)
 		end
 	else
 		-- The hub: combat off. HubService sends its own arrival events too; this keeps the client's
@@ -606,12 +624,12 @@ end
 
 -- Sticky detection: keep the current room while inside its bounds (bounds overlap at doorways).
 local function detectPrologueRoom(st: ZoneState, x: number, z: number): string
-	local current = (Rooms :: any)[st.room]
+	local current = (Prologue.Rooms :: any)[st.room]
 	if current and inBox(current.bounds, x, z) then
 		return st.room
 	end
 	for _, roomId in Prologue.RoomOrder do
-		if inBox((Rooms :: any)[roomId].bounds, x, z) then
+		if inBox((Prologue.Rooms :: any)[roomId].bounds, x, z) then
 			return roomId
 		end
 	end
@@ -620,11 +638,6 @@ end
 
 ---------------------------------------------------------------------------------------------
 -- Prologue: waves
-
-local startWave: (ZoneState, string, number) -> ()
-local prologueRoomCleared: (ZoneState, string) -> ()
-local startEquipFlow: (ZoneState) -> ()
-local startBossFight: (ZoneState, any) -> ()
 
 -- Calls fn with the record now, or as soon as a queued spawn (over budget) materializes.
 local function spawnThen(
@@ -709,11 +722,11 @@ local function runDodgeLesson(st: ZoneState, record: Record)
 	end)
 end
 
-function startWave(st: ZoneState, roomId: string, index: number)
+function Fwd.startWave(st: ZoneState, roomId: string, index: number)
 	local waves = (Prologue.Waves :: any)[roomId]
 	local wave = if waves then waves[index] else nil
 	if wave == nil then
-		prologueRoomCleared(st, roomId)
+		Fwd.prologueRoomCleared(st, roomId)
 		return
 	end
 	local run = getRoomRun(st, roomId)
@@ -724,7 +737,7 @@ function startWave(st: ZoneState, roomId: string, index: number)
 	-- The boss wave has its own script (name card, phases, portal).
 	local first = wave.spawns[1]
 	if first and (Enemies :: any)[first.enemy] and (Enemies :: any)[first.enemy].boss then
-		startBossFight(st, wave)
+		Fwd.startBossFight(st, wave)
 		return
 	end
 
@@ -770,10 +783,10 @@ end
 local function scheduleNextWave(st: ZoneState, roomId: string, index: number)
 	local token = st.flowToken
 	task.spawn(function()
-		task.wait(Flow.waveGapSeconds)
+		task.wait(Prologue.Flow.waveGapSeconds)
 		-- "New skill unlocked!" gets a quiet moment before the next fight (05 §2 3:15).
 		local started = os.clock()
-		while st.alive and st.beat == Beat.SecondSkill and os.clock() - started < Flow.skillBeatGateSeconds do
+		while st.alive and st.beat == Beat.SecondSkill and os.clock() - started < Prologue.Flow.skillBeatGateSeconds do
 			task.wait(0.25)
 		end
 		if not st.alive or st.flowToken ~= token then
@@ -784,7 +797,7 @@ local function scheduleNextWave(st: ZoneState, roomId: string, index: number)
 			if st.beat == Beat.SecondSkill then
 				completeBeat(st, Beat.SecondSkill)
 			end
-			startWave(st, roomId, index)
+			Fwd.startWave(st, roomId, index)
 		end
 	end)
 end
@@ -807,13 +820,13 @@ local function onWaveCleared(st: ZoneState, roomId: string, index: number)
 		ensureLevel(player, wave.levelOnClear, "wave:" .. wave.id)
 	end
 	if roomId == "room1" and index >= #waves then
-		startEquipFlow(st)
+		Fwd.startEquipFlow(st)
 		return
 	end
 	if index < #waves then
 		scheduleNextWave(st, roomId, index + 1)
 	else
-		prologueRoomCleared(st, roomId)
+		Fwd.prologueRoomCleared(st, roomId)
 	end
 end
 
@@ -840,10 +853,10 @@ local function startPrologueFight(st: ZoneState, roomId: string)
 	end
 	run.state = "fighting"
 	sendPrologueRoom(st, roomId)
-	startWave(st, roomId, firstWaveIndex(st, roomId))
+	Fwd.startWave(st, roomId, firstWaveIndex(st, roomId))
 end
 
-function prologueRoomCleared(st: ZoneState, roomId: string)
+function Fwd.prologueRoomCleared(st: ZoneState, roomId: string)
 	local run = getRoomRun(st, roomId)
 	if run.state == "cleared" then
 		return
@@ -851,7 +864,7 @@ function prologueRoomCleared(st: ZoneState, roomId: string)
 	run.state = "cleared"
 	run.waveActive = false
 	sendPrologueRoom(st, roomId)
-	if st.lockedDoor and ENTRY_DOOR[roomId] == st.lockedDoor then
+	if st.lockedDoor and K.ENTRY_DOOR[roomId] == st.lockedDoor then
 		setDoor(st.lockedDoor, true)
 		st.lockedDoor = nil
 	end
@@ -861,7 +874,7 @@ function prologueRoomCleared(st: ZoneState, roomId: string)
 		end
 	end
 	if roomId == "room2" then
-		local f = Rooms.room2.fountain
+		local f = Prologue.Rooms.room2.fountain
 		setBeat(st, Beat.Fountain, f[1], f[2])
 	end
 	markDirty(st.player, "roomCleared")
@@ -880,10 +893,10 @@ local function finishEquipFlow(st: ZoneState)
 		completeBeat(st, st.beat)
 	end
 	ensureLevel(st.player, Prologue.LevelOnEquip, "firstEquip")
-	prologueRoomCleared(st, "room1")
+	Fwd.prologueRoomCleared(st, "room1")
 end
 
-function startEquipFlow(st: ZoneState)
+function Fwd.startEquipFlow(st: ZoneState)
 	local profile = profileOf(st.player)
 	st.equipFlow = true
 	st.flowToken += 1
@@ -897,7 +910,7 @@ function startEquipFlow(st: ZoneState)
 		setBeat(st, Beat.Grab, st.lastDeathX, st.lastDeathZ)
 	end
 	local token = st.flowToken
-	task.delay(GRAB_FAILSAFE_SECONDS, function()
+	task.delay(K.GRAB_FAILSAFE_SECONDS, function()
 		if not st.alive or st.flowToken ~= token or st.beat ~= Beat.Grab then
 			return
 		end
@@ -909,7 +922,7 @@ function startEquipFlow(st: ZoneState)
 			finishEquipFlow(st)
 		end
 	end)
-	task.delay(Flow.equipFlowFailsafeSeconds, function()
+	task.delay(Prologue.Flow.equipFlowFailsafeSeconds, function()
 		if st.alive and st.flowToken == token and st.equipFlow then
 			finishEquipFlow(st)
 		end
@@ -919,24 +932,26 @@ end
 ---------------------------------------------------------------------------------------------
 -- Prologue boss, portal and the trip to the hub
 
-local function openPortal(st: ZoneState)
+local Portal = {}
+
+function Portal.open(st: ZoneState)
 	call("WorldBuilder", "setPortalOpen", true)
 	st.portalOpen = true
-	local p = Rooms.arena.portal
+	local p = Prologue.Rooms.arena.portal
 	StateEvents.send(st.player, SE.Portal, { open = true, x = p[1], z = p[2] })
 end
 
-local function closePortal(st: ZoneState)
+function Portal.close(st: ZoneState)
 	if st.portalOpen then
 		st.portalOpen = false
-		local p = Rooms.arena.portal
+		local p = Prologue.Rooms.arena.portal
 		StateEvents.send(st.player, SE.Portal, { open = false, x = p[1], z = p[2] })
 	end
 end
 
-local function promptPortal(st: ZoneState)
-	if st.alive and st.mode == MODE_PROLOGUE and st.portalOpen and not st.busy then
-		local p = Rooms.arena.portal
+function Portal.prompt(st: ZoneState)
+	if st.alive and st.mode == K.MODE_PROLOGUE and st.portalOpen and not st.busy then
+		local p = Prologue.Rooms.arena.portal
 		setBeat(st, Beat.Portal, p[1], p[2])
 	end
 end
@@ -948,11 +963,11 @@ local function resumeAfterBoss(st: ZoneState)
 	run.waveActive = false
 	sendPrologueRoom(st, "arena")
 	ensureLevel(st.player, Prologue.maxLevel, "resumeAfterBoss")
-	openPortal(st)
-	promptPortal(st)
+	Portal.open(st)
+	Portal.prompt(st)
 end
 
-function startBossFight(st: ZoneState, wave: any)
+function Fwd.startBossFight(st: ZoneState, wave: any)
 	local spawn = wave.spawns[1]
 	st.arenaDeaths = 0
 	spawnThen(st.trove, spawn.enemy, spawn.at[1], spawn.at[2], {
@@ -990,13 +1005,13 @@ local function onPrologueBossDefeated(st: ZoneState, record: Record)
 
 	local waves = (Prologue.Waves :: any).arena
 	local wave = waves and waves[#waves]
-	openPortal(st)
-	prologueRoomCleared(st, "arena")
+	Portal.open(st)
+	Fwd.prologueRoomCleared(st, "arena")
 	-- L6 unlocks the Super; onLevelUp turns that into the "Your Super is ready!" beat and queues
 	-- the portal prompt after it. Without a level-up (already L6) prompt the portal right away.
 	ensureLevel(player, if wave and wave.levelOnClear then wave.levelOnClear else Prologue.maxLevel, "bossKill")
 	if st.beat ~= Beat.Super then
-		promptPortal(st)
+		Portal.prompt(st)
 	end
 end
 
@@ -1023,8 +1038,8 @@ end
 local function exitPrologue(st: ZoneState)
 	st.flowToken += 1
 	completeAnyBeat(st)
-	closePortal(st)
-	st.mode = MODE_NONE
+	Portal.close(st)
+	st.mode = K.MODE_NONE
 	st.room = ""
 	st.boss = nil
 	st.runs = {}
@@ -1070,14 +1085,14 @@ local function prologueToHub(st: ZoneState)
 	local player = st.player
 	completeAnyBeat(st)
 	StateEvents.send(player, SE.Teleport, { target = "hub", text = Zones.TeleportText })
-	task.wait(Flow.teleportScreenSeconds)
+	task.wait(Prologue.Flow.teleportScreenSeconds)
 	if not st.alive then
 		return
 	end
 	travelToHub({ player })
 	if st.alive then
 		st.busy = false
-		flushPendingMove(st)
+		Fwd.flushPendingMove(st)
 	end
 end
 
@@ -1116,7 +1131,7 @@ end
 ---------------------------------------------------------------------------------------------
 -- Prologue: entering rooms and the 4 Hz tick
 
-function onEnterPrologueRoom(st: ZoneState, roomId: string)
+function Fwd.onEnterPrologueRoom(st: ZoneState, roomId: string)
 	if roomId == "arena" and st.beat == Beat.Fountain then
 		completeBeat(st, Beat.Fountain)
 	end
@@ -1144,19 +1159,19 @@ local function tickPrologue(st: ZoneState, x: number, z: number)
 	-- Move: reaching the golden trail's end (or walking past it) starts the first crabs.
 	if room == "room1" then
 		local run = getRoomRun(st, "room1")
-		local target = Rooms.room1.moveTarget
-		if run.state == "idle" and (near(x, z, target, Flow.moveTargetRadius) or z <= target[2]) then
+		local target = Prologue.Rooms.room1.moveTarget
+		if run.state == "idle" and (near(x, z, target, Prologue.Flow.moveTargetRadius) or z <= target[2]) then
 			completeBeat(st, Beat.Move)
 			startPrologueFight(st, "room1")
 		end
 	end
 
 	-- Lock the door behind a fighting room, once the hero is well clear of the doorway.
-	local entry = ENTRY_DOOR[room]
+	local entry = K.ENTRY_DOOR[room]
 	if entry and st.lockedDoor == nil then
 		local run = st.runs[room]
 		local door = (Prologue.Doors :: any)[entry]
-		if run and run.state == "fighting" and z < door.pos[2] - Flow.doorLockMargin then
+		if run and run.state == "fighting" and z < door.pos[2] - Prologue.Flow.doorLockMargin then
 			local World = svc("WorldBuilder")
 			if World == nil or World.isDoorOpen == nil or World.isDoorOpen(entry) then
 				setDoor(entry, false)
@@ -1167,12 +1182,12 @@ local function tickPrologue(st: ZoneState, x: number, z: number)
 
 	-- Boss door: opens when the hero walks up, once room 2 is clear (05 §2 4:15).
 	local room2 = st.runs.room2
-	if room2 and room2.state == "cleared" and near(x, z, Prologue.Doors.doorBoss.pos, Flow.doorNearRadius) then
+	if room2 and room2.state == "cleared" and near(x, z, Prologue.Doors.doorBoss.pos, Prologue.Flow.doorNearRadius) then
 		setDoor("doorBoss", true)
 	end
 
 	-- Healing Fountain: walk in to heal fully.
-	if room == "room2" and near(x, z, Rooms.room2.fountain, CombatConfig.Fountain.radius) then
+	if room == "room2" and near(x, z, Prologue.Rooms.room2.fountain, CombatConfig.Fountain.radius) then
 		local ps = playerState(player)
 		if ps and ps.alive and ps.hp < ps.maxHp then
 			call("CombatService", "healFull", player)
@@ -1180,7 +1195,7 @@ local function tickPrologue(st: ZoneState, x: number, z: number)
 		completeBeat(st, Beat.Fountain)
 	end
 
-	if room == "arena" and st.portalOpen and near(x, z, Rooms.arena.portal, Flow.portalRadius) then
+	if room == "arena" and st.portalOpen and near(x, z, Prologue.Rooms.arena.portal, Prologue.Flow.portalRadius) then
 		completePrologue(st)
 	end
 end
@@ -1197,13 +1212,13 @@ local function checkPrologueChange(st: ZoneState, newRoom: string, z: number): s
 	local World = svc("WorldBuilder")
 	for i = math.max(from, 1), to - 1 do
 		local roomId = Prologue.RoomOrder[i]
-		local exitDoor = (Rooms :: any)[roomId].exitDoor
+		local exitDoor = (Prologue.Rooms :: any)[roomId].exitDoor
 		local closed = World ~= nil and exitDoor ~= nil and World.isDoorOpen ~= nil and not World.isDoorOpen(exitDoor)
 		local unfinished = roomId ~= "start" and getRoomRun(st, roomId).state ~= "cleared"
 		if closed or unfinished then
 			local door = if exitDoor then (Prologue.Doors :: any)[exitDoor] else nil
 			-- Rooms run toward -Z, so "past the door" means a smaller z than its plane.
-			if door and z < door.pos[2] - Flow.doorPastMargin then
+			if door and z < door.pos[2] - Prologue.Flow.doorPastMargin then
 				return "reject"
 			end
 			return "hold"
@@ -1225,7 +1240,7 @@ end
 local function heroesInRoom(run: Run, liveRoomId: string): { Player }
 	local out = {}
 	for _, p in run.players do
-		local st = states[p]
+		local st = State.states[p]
 		if st and st.room == liveRoomId then
 			table.insert(out, p)
 		end
@@ -1238,7 +1253,7 @@ local function entrancePoint(run: Run, index: number): (number, number)
 		return run.startX, run.startZ
 	end
 	local room = run.rooms[index].plan
-	return room.entranceX, room.entranceZ - ENTRANCE_INSET
+	return room.entranceX, room.entranceZ - K.ENTRANCE_INSET
 end
 
 local function lootLevelFor(run: Run, player: Player): number
@@ -1289,7 +1304,9 @@ local function roomOutline(room: RunRoom): { [string]: any }
 	}
 end
 
-local function sendBonus(run: Run, index: number, state: string)
+local Bonus = {}
+
+function Bonus.send(run: Run, index: number, state: string)
 	local room = run.rooms[index]
 	local b = room.bonus
 	if b == nil then
@@ -1370,8 +1387,8 @@ local function queuePack(
 	modifier: number?
 )
 	local p = room.plan
-	local minX, maxX = p.cx - p.sizeX / 2 + SPAWN_EDGE_MARGIN, p.cx + p.sizeX / 2 - SPAWN_EDGE_MARGIN
-	local minZ, maxZ = p.cz - p.sizeZ / 2 + SPAWN_EDGE_MARGIN, p.cz + p.sizeZ / 2 - SPAWN_EDGE_MARGIN
+	local minX, maxX = p.cx - p.sizeX / 2 + K.SPAWN_EDGE_MARGIN, p.cx + p.sizeX / 2 - K.SPAWN_EDGE_MARGIN
+	local minZ, maxZ = p.cz - p.sizeZ / 2 + K.SPAWN_EDGE_MARGIN, p.cz + p.sizeZ / 2 - K.SPAWN_EDGE_MARGIN
 	for i = 1, count do
 		local r = if count > 1 then spread * math.sqrt(i / count) else 0
 		local a = i * 2.39996
@@ -1384,8 +1401,6 @@ local function queuePack(
 		})
 	end
 end
-
-local runRoomCleared: (Run, number) -> ()
 
 local function startRunWave(run: Run, index: number, wave: number)
 	local room = run.rooms[index]
@@ -1415,34 +1430,34 @@ local function checkRunWaveClear(run: Run, index: number)
 	room.waveActive = false
 	if room.wave < room.plan.waves then
 		local nextWave = room.wave + 1
-		task.delay(Flow.waveGapSeconds, function()
+		task.delay(Prologue.Flow.waveGapSeconds, function()
 			if run.alive and room.state == "fighting" and not room.waveActive then
 				startRunWave(run, index, nextWave)
 			end
 		end)
 	else
-		runRoomCleared(run, index)
+		Fwd.runRoomCleared(run, index)
 	end
 end
 
 ---------------------------------------------------------------------------------------------
 -- Runs: bonus rooms (04 §3.5)
 
-local function finishBonus(run: Run, index: number, success: boolean)
+function Bonus.finish(run: Run, index: number, success: boolean)
 	local room = run.rooms[index]
 	local b = room.bonus
 	if b == nil or b.finished then
 		return
 	end
 	b.finished = true
-	sendBonus(run, index, if success then "done" else "failed")
+	Bonus.send(run, index, if success then "done" else "failed")
 	for _, p in run.players do
 		dailyReport(p, Protocol.DailyKey.BonusCleared, 1)
 	end
-	runRoomCleared(run, index)
+	Fwd.runRoomCleared(run, index)
 end
 
-local function startBonus(run: Run, index: number)
+function Bonus.start(run: Run, index: number)
 	local room = run.rooms[index]
 	local kind = room.plan.bonusKind or Protocol.BonusKind.Treasure
 	local p = room.plan
@@ -1489,10 +1504,10 @@ local function startBonus(run: Run, index: number)
 		b.nextWaveAt = 0 -- the first beetles come at once
 	end
 	room.bonus = b
-	sendBonus(run, index, "start")
+	Bonus.send(run, index, "start")
 end
 
-local function breakCrystal(run: Run, index: number, crystal: Crystal)
+function Bonus.breakCrystal(run: Run, index: number, crystal: Crystal)
 	local room = run.rooms[index]
 	local b = room.bonus :: BonusState
 	crystal.broken = true
@@ -1517,19 +1532,19 @@ local function breakCrystal(run: Run, index: number, crystal: Crystal)
 				Inventory.addGold(p, goldFor(run, cfg.goldAllBonus), "crystalSmashAll", crystal.x, crystal.z)
 			end
 		end
-		finishBonus(run, index, true)
+		Bonus.finish(run, index, true)
 	else
-		sendBonus(run, index, "progress")
+		Bonus.send(run, index, "progress")
 	end
 end
 
 -- Crystal Smash hits: any skill cast within reach of a crystal chips it with that cast's damage
 -- (hero base + item Damage) × skill coefficient × level multiplier. Crystals are not enemy records,
 -- so skills cannot target them directly; casting next to one is the readable rule for kids.
-local function hitCrystals(player: Player, slotKey: string)
-	local st = states[player]
+function Bonus.hitCrystals(player: Player, slotKey: string)
+	local st = State.states[player]
 	local run = if st then st.run else nil
-	if st == nil or run == nil or st.mode ~= MODE_RUN then
+	if st == nil or run == nil or st.mode ~= K.MODE_RUN then
 		return
 	end
 	local index = run.byLive[st.room]
@@ -1547,7 +1562,7 @@ local function hitCrystals(player: Player, slotKey: string)
 	local hero = (Heroes :: any)[heroId] or Heroes.brann
 	local skillId = hero.skills and hero.skills[slotKey]
 	local skill = if skillId then (Skills :: any)[skillId] else nil
-	local coef = math.max(if skill and type(skill.coef) == "number" then skill.coef else 1, CRYSTAL_MIN_COEF)
+	local coef = math.max(if skill and type(skill.coef) == "number" then skill.coef else 1, K.CRYSTAL_MIN_COEF)
 	local itemDamage = 0
 	local Inventory = svc("InventoryService")
 	if Inventory and Inventory.getStatTotals then
@@ -1561,11 +1576,11 @@ local function hitCrystals(player: Player, slotKey: string)
 	for _, crystal in b.crystals do
 		if
 			not crystal.broken
-			and Shapes2D.distSq(ps.x, ps.z, crystal.x, crystal.z) <= CRYSTAL_HIT_REACH * CRYSTAL_HIT_REACH
+			and Shapes2D.distSq(ps.x, ps.z, crystal.x, crystal.z) <= K.CRYSTAL_HIT_REACH * K.CRYSTAL_HIT_REACH
 		then
 			crystal.hp -= amount
 			if crystal.hp <= 0 then
-				breakCrystal(run, index, crystal)
+				Bonus.breakCrystal(run, index, crystal)
 				if b.finished then
 					return
 				end
@@ -1574,7 +1589,7 @@ local function hitCrystals(player: Player, slotKey: string)
 	end
 end
 
-local function tickBonus(run: Run, index: number, dt: number)
+function Bonus.tick(run: Run, index: number, dt: number)
 	local room = run.rooms[index]
 	local b = room.bonus
 	if b == nil or b.finished then
@@ -1592,7 +1607,7 @@ local function tickBonus(run: Run, index: number, dt: number)
 			if
 				ps
 				and isLivingHero(p)
-				and Shapes2D.distSq(ps.x, ps.z, cx, cz) <= TREASURE_OPEN_RADIUS * TREASURE_OPEN_RADIUS
+				and Shapes2D.distSq(ps.x, ps.z, cx, cz) <= K.TREASURE_OPEN_RADIUS * K.TREASURE_OPEN_RADIUS
 			then
 				for _, member in run.players do
 					chestFor(member, run.cfg.Bonus.treasure.drop, lootLevelFor(run, member), cx, cz)
@@ -1602,17 +1617,17 @@ local function tickBonus(run: Run, index: number, dt: number)
 					b.chest = nil
 				end
 				b.progress = 1
-				finishBonus(run, index, true)
+				Bonus.finish(run, index, true)
 				return
 			end
 		end
 	elseif b.kind == Protocol.BonusKind.CrystalSmash then
 		if b.endsAt and now >= (b.endsAt :: number) then
-			finishBonus(run, index, false)
+			Bonus.finish(run, index, false)
 			return
 		end
-		if now - b.lastPushAt >= BONUS_PUSH_SECONDS then
-			sendBonus(run, index, "progress")
+		if now - b.lastPushAt >= K.BONUS_PUSH_SECONDS then
+			Bonus.send(run, index, "progress")
 		end
 	elseif b.kind == Protocol.BonusKind.LanternGuard then
 		local cfg = run.cfg.Bonus.lanternGuard
@@ -1648,12 +1663,12 @@ local function tickBonus(run: Run, index: number, dt: number)
 			for _, member in run.players do
 				chestFor(member, cfg.drop, lootLevelFor(run, member), b.circleX, b.circleZ)
 			end
-			finishBonus(run, index, true)
+			Bonus.finish(run, index, true)
 			return
 		end
 		drainQueue(run, room)
-		if now - b.lastPushAt >= BONUS_PUSH_SECONDS then
-			sendBonus(run, index, "progress")
+		if now - b.lastPushAt >= K.BONUS_PUSH_SECONDS then
+			Bonus.send(run, index, "progress")
 		end
 	end
 end
@@ -1664,7 +1679,7 @@ end
 -- climb, never on a Crack Keeper, never while the "lantern" kill switch is on.
 
 -- The boss key this run counts wipes for, or nil (no story boss here, or a climb).
-local function lanternBossKey(run: Run): string?
+function LanternRun.bossKey(run: Run): string?
 	if run.climb ~= nil then
 		return nil
 	end
@@ -1675,60 +1690,60 @@ local function lanternBossKey(run: Run): string?
 	return key
 end
 
-local function setLantern(run: Run, player: Player, on: boolean)
+function LanternRun.set(run: Run, player: Player, on: boolean)
 	local h, d = Lantern.mults(on, LanternConfig.HealthMult, LanternConfig.DamageMult)
 	call("CombatService", "setLantern", player, h, d)
 	StateEvents.send(player, SE.Lantern, { bossKey = run.bossKey, on = on, healthMult = h, damageMult = d })
 end
 
-local function maybeLightLantern(run: Run)
-	local key = lanternBossKey(run)
+function LanternRun.maybeLight(run: Run)
+	local key = LanternRun.bossKey(run)
 	if key == nil or run.lanternOn or run.cleared or isKilled("lantern") then
 		return
 	end
 	local counts: { number } = {}
 	for _, p in run.players do
 		local profile = profileOf(p)
-		table.insert(counts, if profile then lanternWipes(profile)[key] or 0 else 0)
+		table.insert(counts, if profile then LanternRun.wipes(profile)[key] or 0 else 0)
 	end
 	if not Lantern.partyActive(counts, LanternConfig.WipesNeeded) then
 		return
 	end
 	run.lanternOn = true
 	for _, p in run.players do
-		setLantern(run, p, true)
+		LanternRun.set(run, p, true)
 		StateEvents.send(p, SE.LumiLine, { key = "lantern", text = LanternConfig.LumiLine })
 		analytics(p, "lantern:" .. key)
 	end
 end
 
-local function countLanternWipe(run: Run)
-	local key = lanternBossKey(run)
+function LanternRun.countWipe(run: Run)
+	local key = LanternRun.bossKey(run)
 	if key == nil then
 		return
 	end
 	for _, p in run.players do
 		local profile = profileOf(p)
 		if profile then
-			Lantern.onWipe(lanternWipes(profile), key)
+			Lantern.onWipe(LanternRun.wipes(profile), key)
 			markDirty(p, "lantern")
 		end
 	end
 end
 
-local function lanternWin(run: Run)
-	local key = lanternBossKey(run)
+function LanternRun.win(run: Run)
+	local key = LanternRun.bossKey(run)
 	if key == nil then
 		return
 	end
 	for _, p in run.players do
 		local profile = profileOf(p)
 		if profile then
-			Lantern.onWin(lanternWipes(profile), key)
+			Lantern.onWin(LanternRun.wipes(profile), key)
 			markDirty(p, "lantern")
 		end
 		if run.lanternOn then
-			setLantern(run, p, false)
+			LanternRun.set(run, p, false)
 		end
 	end
 	run.lanternOn = false
@@ -1741,12 +1756,12 @@ local function startArena(run: Run, index: number)
 	local room = run.rooms[index]
 	local pack = room.plan.packs[1]
 	if pack == nil then
-		runRoomCleared(run, index)
+		Fwd.runRoomCleared(run, index)
 		return
 	end
 	room.wave = 1
 	room.waveActive = true
-	maybeLightLantern(run)
+	LanternRun.maybeLight(run)
 	local opts: Types.SpawnOpts = {
 		roomId = room.liveId,
 		level = run.plan.level,
@@ -1906,7 +1921,7 @@ local function playEnding(run: Run)
 	run.ending = true
 	local cfg = Coralcrest.Ending
 	local function watching(p: Player): boolean
-		local st = states[p]
+		local st = State.states[p]
 		return st ~= nil and st.run == run
 	end
 	for _, p in viewers do
@@ -2036,7 +2051,7 @@ local function onRunBossDefeated(run: Run, record: Record)
 	if run.cleared then
 		return
 	end
-	lanternWin(run) -- before `cleared`: it still knows the attempt was lit
+	LanternRun.win(run) -- before `cleared`: it still knows the attempt was lit
 	run.cleared = true
 	run.boss = nil
 	local index = #run.rooms
@@ -2052,14 +2067,14 @@ local function onRunBossDefeated(run: Run, record: Record)
 		zoneBossCleared(run, record, players, lootX, lootZ)
 	end
 
-	runRoomCleared(run, index)
+	Fwd.runRoomCleared(run, index)
 	sendTrail(run, arena.liveId, {})
 	if run.climb == nil and isStoryEnd(record.key) then
 		playEnding(run)
 	else
 		openPortals(run)
 	end
-	fire(zoneClearedListeners, "onZoneCleared", players, run.zoneId)
+	fire(State.zoneClearedListeners, "onZoneCleared", players, run.zoneId)
 end
 
 local function travelNext(run: Run)
@@ -2069,7 +2084,7 @@ local function travelNext(run: Run)
 	local climb = run.climb
 	run.leaving = true
 	local function rearm()
-		task.delay(PORTAL_RETRY_SECONDS, function()
+		task.delay(K.PORTAL_RETRY_SECONDS, function()
 			run.leaving = false
 		end)
 	end
@@ -2125,7 +2140,7 @@ local function travelHub(run: Run)
 	local players = table.clone(run.players)
 	task.spawn(function()
 		travelToHub(players)
-		task.delay(PORTAL_RETRY_SECONDS, function()
+		task.delay(K.PORTAL_RETRY_SECONDS, function()
 			run.leaving = false
 		end)
 	end)
@@ -2134,7 +2149,7 @@ end
 ---------------------------------------------------------------------------------------------
 -- Runs: room flow
 
-function runRoomCleared(run: Run, index: number)
+function Fwd.runRoomCleared(run: Run, index: number)
 	local room = run.rooms[index]
 	if room.state == "cleared" then
 		return
@@ -2174,7 +2189,7 @@ function runRoomCleared(run: Run, index: number)
 			call("LootService", "sweepRoom", hero, liveRoomId)
 		end
 	end)
-	fire(roomClearedListeners, "onRoomCleared", table.clone(run.players), room.liveId, p.kind)
+	fire(State.roomClearedListeners, "onRoomCleared", table.clone(run.players), room.liveId, p.kind)
 end
 
 local function activateRunRoom(run: Run, index: number)
@@ -2194,7 +2209,7 @@ local function activateRunRoom(run: Run, index: number)
 	if kind == "fight" or kind == "elite" then
 		startRunWave(run, index, 1)
 	elseif kind == "bonus" then
-		startBonus(run, index)
+		Bonus.start(run, index)
 	elseif kind == "arena" then
 		startArena(run, index)
 	end
@@ -2210,7 +2225,7 @@ local function roomReachable(run: Run, index: number): boolean
 	return true
 end
 
-function onEnterRunRoom(_st: ZoneState, run: Run, index: number)
+function Fwd.onEnterRunRoom(_st: ZoneState, run: Run, index: number)
 	if index > 1 and roomReachable(run, index) then
 		activateRunRoom(run, index)
 	end
@@ -2255,7 +2270,7 @@ local function checkRunChange(st: ZoneState, run: Run, newRoom: string, z: numbe
 	for i = from, to - 1 do
 		local room = run.rooms[i]
 		if room.state ~= "cleared" then
-			if z < room.plan.exitZ - Flow.doorPastMargin then
+			if z < room.plan.exitZ - Prologue.Flow.doorPastMargin then
 				return "reject"
 			end
 			return "hold"
@@ -2277,7 +2292,7 @@ local function tickRun(run: Run, dt: number)
 			drainQueue(run, room)
 			checkRunWaveClear(run, index)
 		elseif kind == "bonus" then
-			tickBonus(run, index, dt)
+			Bonus.tick(run, index, dt)
 		elseif kind == "arena" then
 			drainQueue(run, room)
 		end
@@ -2286,7 +2301,7 @@ local function tickRun(run: Run, dt: number)
 	-- Healing Fountains: walk in to heal fully (4 Hz, Combat.Fountain.radius, own room only).
 	local radiusSq = CombatConfig.Fountain.radius * CombatConfig.Fountain.radius
 	for _, p in run.players do
-		local st = states[p]
+		local st = State.states[p]
 		local ps = playerState(p)
 		if st == nil or ps == nil or not ps.alive or ps.hp >= ps.maxHp then
 			continue
@@ -2330,7 +2345,7 @@ local function freeSlot(): number?
 		return 1 -- Run place: one run per server
 	end
 	for slot = 1, Places.Dev.RunSlots do
-		if runsBySlot[slot] == nil then
+		if State.runsBySlot[slot] == nil then
 			return slot
 		end
 	end
@@ -2356,20 +2371,20 @@ local function endRun(run: Run)
 		if Entity then
 			Entity.despawnRoom(room.liveId)
 		end
-		runByLive[room.liveId] = nil
+		State.runByLive[room.liveId] = nil
 		if #run.pools > 0 then
 			call("CombatService", "setTidePools", room.liveId, nil)
 		end
 	end
-	if runsBySlot[run.slot] == run then
-		runsBySlot[run.slot] = nil
+	if State.runsBySlot[run.slot] == run then
+		State.runsBySlot[run.slot] = nil
 	end
 	-- Heroes may still stand on it behind the travel screen; a new run in this slot rebuilds it
 	-- at once anyway (GlimmerwoodBuilder.build destroys the old copy first).
 	local slot = run.slot
 	local builder = run.builder
-	task.delay(GEOMETRY_LINGER, function()
-		if runsBySlot[slot] == nil then
+	task.delay(K.GEOMETRY_LINGER, function()
+		if State.runsBySlot[slot] == nil then
 			call(builder, "destroy", slot)
 		end
 	end)
@@ -2378,7 +2393,7 @@ end
 -- Takes a hero out of their run (or the prologue) without moving them; the caller moves them.
 local function detach(st: ZoneState)
 	local player = st.player
-	if st.mode == MODE_PROLOGUE then
+	if st.mode == K.MODE_PROLOGUE then
 		exitPrologue(st)
 		return
 	end
@@ -2387,7 +2402,7 @@ local function detach(st: ZoneState)
 		return
 	end
 	st.run = nil
-	st.mode = MODE_NONE
+	st.mode = K.MODE_NONE
 	st.room = ""
 	local i = table.find(run.players, player)
 	if i then
@@ -2397,7 +2412,7 @@ local function detach(st: ZoneState)
 	call("EntityService", "despawnSummons", player)
 	-- [v3] Run-only buffs end with the run: the Lantern, Zoomies, and a half-watched ending.
 	if run.lanternOn then
-		setLantern(run, player, false)
+		LanternRun.set(run, player, false)
 	end
 	if run.climb then
 		call("CombatService", "setSpeedMult", player, 1)
@@ -2415,7 +2430,7 @@ end
 -- Yields: places one hero at the start clearing.
 local function placeAtStart(st: ZoneState, run: Run, k: number)
 	local player = st.player
-	local offsets = { { 0, 0 }, { PARTY_SPREAD, 0 }, { -PARTY_SPREAD, 0 }, { 0, PARTY_SPREAD } }
+	local offsets = { { 0, 0 }, { K.PARTY_SPREAD, 0 }, { -K.PARTY_SPREAD, 0 }, { 0, K.PARTY_SPREAD } }
 	local o = offsets[(k - 1) % #offsets + 1]
 	moveHero(player, runCFrame(run.startX + o[1], run.startZ + o[2]))
 end
@@ -2452,7 +2467,7 @@ local function beginRun(run: Run)
 	-- A climb has its own per-floor bark; the zone's unlock line is for the story zones.
 	local lumiText = if climb then Lumi.ClimbFloor else (Lumi.Zones :: any)[run.zoneId]
 	for _, p in run.players do
-		local st = states[p]
+		local st = State.states[p]
 		if st then
 			changeRoom(st, first.liveId)
 		end
@@ -2472,8 +2487,8 @@ local function beginRun(run: Run)
 		end
 	end
 	sendTrail(run, first.liveId, first.plan.trail)
-	fire(runStartedListeners, "onRunStarted", table.clone(run.players), run.zoneId)
-	local delay = FIRST_WAVE_DELAY + (if climb and climb.twistId then TWIST_BANNER_SECONDS else 0)
+	fire(State.runStartedListeners, "onRunStarted", table.clone(run.players), run.zoneId)
+	local delay = K.FIRST_WAVE_DELAY + (if climb and climb.twistId then K.TWIST_BANNER_SECONDS else 0)
 	task.delay(delay, function()
 		activateRunRoom(run, 1)
 	end)
@@ -2481,8 +2496,6 @@ end
 
 ---------------------------------------------------------------------------------------------
 -- Poll (4 Hz)
-
-local enterRun: (ZoneState, Run) -> ()
 
 local function rejectMove(st: ZoneState, reason: string, cf: CFrame)
 	local AntiCheat = svc("AntiCheatService")
@@ -2505,18 +2518,18 @@ local function pollPlayer(st: ZoneState)
 	local pos = root.Position
 	local x, z = pos.X, pos.Z
 
-	if st.mode ~= MODE_HUB and PlaceKind.hosts("hub") and inBox(HubConfig.bounds, x, z) then
+	if st.mode ~= K.MODE_HUB and PlaceKind.hosts("hub") and inBox(HubConfig.bounds, x, z) then
 		-- Arrived in Lumen Square (HubService placed them). Whatever they were doing is over; a
 		-- travel path that skipped leaveRun (e.g. the prologue portal) must not leave stale state.
 		ZoneService.leaveRun(player)
-		st.mode = MODE_HUB
+		st.mode = K.MODE_HUB
 		call("HeroRigService", "setJumpEnabled", player, true)
 		setCeiling(player, Progression.MaxLevel)
 		changeRoom(st, HubConfig.id)
 		return
 	end
 
-	if st.mode == MODE_PROLOGUE then
+	if st.mode == K.MODE_PROLOGUE then
 		local newRoom = detectPrologueRoom(st, x, z)
 		if newRoom ~= st.room then
 			local verdict = checkPrologueChange(st, newRoom, z)
@@ -2528,7 +2541,7 @@ local function pollPlayer(st: ZoneState)
 			end
 		end
 		tickPrologue(st, x, z)
-	elseif st.mode == MODE_RUN and st.run then
+	elseif st.mode == K.MODE_RUN and st.run then
 		local run = st.run :: Run
 		local newRoom = detectRunRoom(st, run, x, z)
 		if newRoom ~= st.room then
@@ -2545,10 +2558,10 @@ local function pollPlayer(st: ZoneState)
 end
 
 local function pollZones(dt: number)
-	for _, run in runsBySlot do
+	for _, run in State.runsBySlot do
 		tickRun(run, dt)
 	end
-	for _, st in states do
+	for _, st in State.states do
 		if st.loaded and not st.busy then
 			pollPlayer(st)
 		end
@@ -2558,9 +2571,12 @@ end
 ---------------------------------------------------------------------------------------------
 -- Event handlers
 
-local function onEnemyDied(record: Record, killer: Player?)
+-- Event and intent handlers, wired up in ZoneService.Start.
+local Handlers = {}
+
+function Handlers.onEnemyDied(record: Record, killer: Player?)
 	-- Runs: the boss/mini-boss ends the zone; waves are checked by the 4 Hz tick.
-	local run = runByLive[record.roomId]
+	local run = State.runByLive[record.roomId]
 	if run then
 		if
 			run.alive
@@ -2571,8 +2587,8 @@ local function onEnemyDied(record: Record, killer: Player?)
 		end
 		return
 	end
-	for player, st in states do
-		if not st.loaded or st.mode ~= MODE_PROLOGUE or st.runs[record.roomId] == nil then
+	for player, st in State.states do
+		if not st.loaded or st.mode ~= K.MODE_PROLOGUE or st.runs[record.roomId] == nil then
 			continue
 		end
 		st.lastDeathX, st.lastDeathZ = record.x, record.z
@@ -2594,39 +2610,39 @@ local function onEnemyDied(record: Record, killer: Player?)
 	end
 end
 
-local function onBossPhase(record: Record, phase: number)
+function Handlers.onBossPhase(record: Record, phase: number)
 	if phase ~= 2 then
 		return
 	end
-	for _, st in states do
-		if st.boss == record and st.mode == MODE_PROLOGUE then
+	for _, st in State.states do
+		if st.boss == record and st.mode == K.MODE_PROLOGUE then
 			setBeat(st, Beat.BossPhase2)
 		end
 	end
 end
 
-local function onLevelUp(player: Player, _level: number, unlocks: { string })
-	local st = states[player]
-	if st == nil or st.mode ~= MODE_PROLOGUE then
+function Handlers.onLevelUp(player: Player, _level: number, unlocks: { string })
+	local st = State.states[player]
+	if st == nil or st.mode ~= K.MODE_PROLOGUE then
 		return
 	end
 	if table.find(unlocks, "super") then
 		setBeat(st, Beat.Super)
-		afterBeat(st, Beat.Super, Flow.superBeatGateSeconds, function()
-			promptPortal(st)
+		afterBeat(st, Beat.Super, Prologue.Flow.superBeatGateSeconds, function()
+			Portal.prompt(st)
 		end)
 	elseif table.find(unlocks, "skill2") then
 		setBeat(st, Beat.SecondSkill)
 	end
 end
 
-local function onSkillUsed(player: Player, slotKey: string)
-	local st = states[player]
+function Handlers.onSkillUsed(player: Player, slotKey: string)
+	local st = State.states[player]
 	if st == nil then
 		return
 	end
-	if st.mode == MODE_RUN then
-		hitCrystals(player, slotKey)
+	if st.mode == K.MODE_RUN then
+		Bonus.hitCrystals(player, slotKey)
 		return
 	end
 	if slotKey == "skill1" then
@@ -2638,9 +2654,9 @@ local function onSkillUsed(player: Player, slotKey: string)
 	end
 end
 
-local function onPlayerDied(player: Player)
-	local st = states[player]
-	if st == nil or st.mode ~= MODE_PROLOGUE or st.room ~= "arena" then
+function Handlers.onPlayerDied(player: Player)
+	local st = State.states[player]
+	if st == nil or st.mode ~= K.MODE_PROLOGUE or st.room ~= "arena" then
 		return
 	end
 	-- Invisible prologue assist: after N deaths the boss takes more damage (05 §2.3).
@@ -2654,8 +2670,8 @@ end
 
 -- Whole party down (01 §9): everyone respawns at the room entrance; a boss goes back to the start
 -- of its current phase.
-local function onPartyWiped(roomId: string)
-	local run = runByLive[roomId]
+function Handlers.onPartyWiped(roomId: string)
+	local run = State.runByLive[roomId]
 	if run == nil or not run.alive then
 		return
 	end
@@ -2667,7 +2683,7 @@ local function onPartyWiped(roomId: string)
 		call("AIService", "resetBossPhase", run.boss)
 	end
 	if inBossFight then
-		countLanternWipe(run) -- [v3] Lumi's Lantern counts wipes in a row on this story boss
+		LanternRun.countWipe(run) -- [v3] Lumi's Lantern counts wipes in a row on this story boss
 	end
 	task.delay(CombatConfig.Respawn.wipeRespawnDelay, function()
 		if not run.alive then
@@ -2679,30 +2695,28 @@ local function onPartyWiped(roomId: string)
 			call("CombatService", "respawnAt", p, x + o, z)
 		end
 		if inBossFight then
-			maybeLightLantern(run) -- the next attempt starts now: light it if the party earned it
+			LanternRun.maybeLight(run) -- the next attempt starts now: light it if the party earned it
 		end
 	end)
 end
 
-local function onPickedUp(player: Player, item: Types.Item)
-	local st = states[player]
+function Handlers.onPickedUp(player: Player, item: Types.Item)
+	local st = State.states[player]
 	if st and st.equipFlow and st.beat == Beat.Grab and isWeapon(item) then
 		setBeat(st, Beat.OpenBag)
 	end
 end
 
-local function onEquipped(player: Player, _slot: string, _item: Types.Item)
-	local st = states[player]
+function Handlers.onEquipped(player: Player, _slot: string, _item: Types.Item)
+	local st = State.states[player]
 	if st and st.equipFlow then
 		finishEquipFlow(st)
 	end
 end
 
-local createPrologueHero: (Player, Types.Profile, string) -> boolean
-
-local function onPickHero(player: Player, arg: any)
-	local st = states[player]
-	if st == nil or not st.loaded or st.mode ~= MODE_PROLOGUE or type(arg) ~= "string" then
+function Handlers.onPickHero(player: Player, arg: any)
+	local st = State.states[player]
+	if st == nil or not st.loaded or st.mode ~= K.MODE_PROLOGUE or type(arg) ~= "string" then
 		return
 	end
 	local profile = profileOf(player)
@@ -2711,17 +2725,17 @@ local function onPickHero(player: Player, arg: any)
 	end
 	local heroId = string.lower(arg)
 	local def = (Heroes :: any)[heroId]
-	local statuePos = (Rooms.start.statues :: any)[heroId]
+	local statuePos = (Prologue.Rooms.start.statues :: any)[heroId]
 	if type(def) ~= "table" or def.playable ~= true or not table.find(Heroes.Playable, heroId) or statuePos == nil then
 		return -- "Coming soon!" heroes are shown client-side only
 	end
 	local root = rootOf(player)
-	if root == nil or not near(root.Position.X, root.Position.Z, statuePos, Flow.pickRange) then
+	if root == nil or not near(root.Position.X, root.Position.Z, statuePos, Prologue.Flow.pickRange) then
 		return
 	end
 	local switched = profile.activeHero ~= heroId
 	local heroesChanged = profile.heroes[heroId] == nil
-	if heroesChanged and not createPrologueHero(player, profile, heroId) then
+	if heroesChanged and not Fwd.createPrologueHero(player, profile, heroId) then
 		return
 	end
 	profile.activeHero = heroId
@@ -2743,14 +2757,14 @@ local function onPickHero(player: Player, arg: any)
 	setDoor("doorStart", true)
 	funnel(player, Protocol.Funnel.HeroPicked)
 	completeBeat(st, Beat.PickHero)
-	local target = Rooms.room1.moveTarget
+	local target = Prologue.Rooms.room1.moveTarget
 	setBeat(st, Beat.Move, target[1], target[2])
 end
 
 -- Picking a hero other than the default at the statue: that hero is THE first hero (level 1, its
 -- starter weapon). The untouched default save made with the new profile is dropped, so the other
 -- hero later starts at Heroes.SecondHeroStartLevel in the hub like any second hero (02 §1.2).
-function createPrologueHero(player: Player, profile: Types.Profile, heroId: string): boolean
+function Fwd.createPrologueHero(player: Player, profile: Types.Profile, heroId: string): boolean
 	local Data = svc("DataService")
 	if Data == nil then
 		return false
@@ -2786,8 +2800,8 @@ local function isFirstOpenId(id: string): boolean
 	return false
 end
 
-local function onTutorialAck(player: Player, arg: any)
-	local st = states[player]
+function Handlers.onTutorialAck(player: Player, arg: any)
+	local st = State.states[player]
 	if st == nil or type(arg) ~= "string" then
 		return
 	end
@@ -2860,23 +2874,21 @@ local function restoreProgress(st: ZoneState, profile: Types.Profile, room: stri
 	end
 end
 
-local onPlayerAdded: (Player) -> ()
-
 -- Where this hero belongs right now, or nil while travelling.
 local function homeCFrame(st: ZoneState): CFrame?
-	if st.mode == MODE_PROLOGUE then
+	if st.mode == K.MODE_PROLOGUE then
 		return spawnCFrame(if st.room ~= "" then st.room else "start")
-	elseif st.mode == MODE_RUN and st.run then
+	elseif st.mode == K.MODE_RUN and st.run then
 		local run = st.run :: Run
 		return runCFrame(entrancePoint(run, run.byLive[st.room] or 1))
-	elseif st.mode == MODE_HUB then
+	elseif st.mode == K.MODE_HUB then
 		return spawnCFrame(HubConfig.id)
 	end
 	return nil
 end
 
 -- After a placement: if the character was replaced meanwhile, put the new one where it belongs.
-function flushPendingMove(st: ZoneState)
+function Fwd.flushPendingMove(st: ZoneState)
 	if not st.pendingMove or not st.alive then
 		return
 	end
@@ -2892,7 +2904,7 @@ end
 local function startPrologue(st: ZoneState, profile: Types.Profile)
 	local player = st.player
 	local t = profile.tutorial
-	st.mode = MODE_PROLOGUE
+	st.mode = K.MODE_PROLOGUE
 	local room = "start"
 	if t.heroPicked and roomIndex(t.lastRoom) > 0 then
 		room = t.lastRoom
@@ -2911,13 +2923,13 @@ local function startPrologue(st: ZoneState, profile: Types.Profile)
 	st.loaded = true
 	changeRoom(st, room)
 	st.busy = false
-	flushPendingMove(st)
+	Fwd.flushPendingMove(st)
 
 	if not t.heroPicked then
-		local statue = Rooms.start.statues.brann
+		local statue = Prologue.Rooms.start.statues.brann
 		setBeat(st, Beat.PickHero, statue[1], statue[2])
 	elseif room == "start" or (room == "room1" and getRoomRun(st, "room1").state == "idle") then
-		local target = Rooms.room1.moveTarget
+		local target = Prologue.Rooms.room1.moveTarget
 		setBeat(st, Beat.Move, target[1], target[2])
 	end
 end
@@ -2925,8 +2937,8 @@ end
 -- A returning hero in the Dev place (it starts at the prologue's SpawnLocation): TravelService
 -- normally sends them to the hub on arrival; if nobody did within a moment, we ask it ourselves.
 local function routeReturning(st: ZoneState)
-	task.delay(RETURNING_GRACE, function()
-		if not st.alive or st.mode ~= MODE_NONE or st.busy then
+	task.delay(K.RETURNING_GRACE, function()
+		if not st.alive or st.mode ~= K.MODE_NONE or st.busy then
 			return
 		end
 		travelToHub({ st.player })
@@ -2934,17 +2946,17 @@ local function routeReturning(st: ZoneState)
 end
 
 local function onProfileLoaded(player: Player, profile: Types.Profile)
-	if states[player] == nil and player.Parent == Players then
+	if State.states[player] == nil and player.Parent == Players then
 		-- The save can load before our PlayerAdded handler ran (memory mode in Studio).
-		onPlayerAdded(player)
+		Fwd.onPlayerAdded(player)
 	end
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil or st.loaded then
 		return
 	end
 	st.runs = {}
 	st.beat = 0
-	if st.mode ~= MODE_RUN then
+	if st.mode ~= K.MODE_RUN then
 		st.room = ""
 	end
 
@@ -2954,7 +2966,7 @@ local function onProfileLoaded(player: Player, profile: Types.Profile)
 		return
 	end
 	st.loaded = true
-	if st.mode == MODE_NONE and PlaceKind.isDev() then
+	if st.mode == K.MODE_NONE and PlaceKind.isDev() then
 		-- The Prologue place leaves this to TravelService's arrival (a second teleport call would race).
 		routeReturning(st)
 	end
@@ -2983,11 +2995,11 @@ local function onCharacterAdded(st: ZoneState, character: Model)
 			-- Still inside the room it belongs to: nothing to fix.
 			local x, z = root.Position.X, root.Position.Z
 			local inside = false
-			if st.mode == MODE_PROLOGUE then
+			if st.mode == K.MODE_PROLOGUE then
 				inside = detectPrologueRoom(st, x, z) == st.room
-			elseif st.mode == MODE_RUN and st.run then
+			elseif st.mode == K.MODE_RUN and st.run then
 				inside = detectRunRoom(st, st.run :: Run, x, z) == st.room
-			elseif st.mode == MODE_HUB then
+			elseif st.mode == K.MODE_HUB then
 				inside = inBox(HubConfig.bounds, x, z)
 			end
 			if inside then
@@ -2999,16 +3011,16 @@ local function onCharacterAdded(st: ZoneState, character: Model)
 			moveHero(st.player, cf)
 		end
 		if Rig then
-			Rig.setJumpEnabled(st.player, st.mode == MODE_HUB)
+			Rig.setJumpEnabled(st.player, st.mode == K.MODE_HUB)
 		end
-		if st.mode == MODE_HUB then
+		if st.mode == K.MODE_HUB then
 			call("CombatService", "setHubMode", st.player, true)
 		end
 	end)
 end
 
-function onPlayerAdded(player: Player)
-	if states[player] then
+function Fwd.onPlayerAdded(player: Player)
+	if State.states[player] then
 		return
 	end
 	local st: ZoneState = {
@@ -3017,7 +3029,7 @@ function onPlayerAdded(player: Player)
 		alive = true,
 		loaded = false,
 		busy = false,
-		mode = MODE_NONE,
+		mode = K.MODE_NONE,
 		room = "",
 		beat = 0,
 		runs = {},
@@ -3033,14 +3045,14 @@ function onPlayerAdded(player: Player)
 		pendingMove = false,
 		run = nil,
 	}
-	states[player] = st
+	State.states[player] = st
 	st.trove:Connect(player.CharacterAdded, function(character: Model)
 		onCharacterAdded(st, character)
 	end)
 end
 
 local function onPlayerRemoving(player: Player)
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil then
 		return
 	end
@@ -3048,7 +3060,7 @@ local function onPlayerRemoving(player: Player)
 	st.flowToken += 1
 	detach(st)
 	st.trove:Clean()
-	states[player] = nil
+	State.states[player] = nil
 	if prologueCount() == 0 then
 		resetPrologueWorld()
 	end
@@ -3058,7 +3070,7 @@ end
 -- Lifecycle
 
 function ZoneService.Init(reg: Types.Registry)
-	registry = reg
+	State.registry = reg
 end
 
 function ZoneService.Start()
@@ -3072,10 +3084,10 @@ function ZoneService.Start()
 			)
 		)
 	end
-	Players.PlayerAdded:Connect(onPlayerAdded)
+	Players.PlayerAdded:Connect(Fwd.onPlayerAdded)
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
 	for _, player in Players:GetPlayers() do
-		onPlayerAdded(player)
+		Fwd.onPlayerAdded(player)
 	end
 
 	local Data = svc("DataService")
@@ -3090,39 +3102,39 @@ function ZoneService.Start()
 
 	local Entity = svc("EntityService")
 	if Entity then
-		Entity.onDied(onEnemyDied)
+		Entity.onDied(Handlers.onEnemyDied)
 	end
 	local AI = svc("AIService")
 	if AI then
-		AI.onBossPhase(onBossPhase)
+		AI.onBossPhase(Handlers.onBossPhase)
 	end
 	local Combat = svc("CombatService")
 	if Combat then
-		Combat.onPlayerDied(onPlayerDied)
-		Combat.onSkillUsed(onSkillUsed)
+		Combat.onPlayerDied(Handlers.onPlayerDied)
+		Combat.onSkillUsed(Handlers.onSkillUsed)
 		if Combat.onPartyWiped then
-			Combat.onPartyWiped(onPartyWiped)
+			Combat.onPartyWiped(Handlers.onPartyWiped)
 		end
 	end
 	local Progress = svc("ProgressionService")
 	if Progress then
-		Progress.onLevelUp(onLevelUp)
+		Progress.onLevelUp(Handlers.onLevelUp)
 	end
 	local Inventory = svc("InventoryService")
 	if Inventory then
-		Inventory.onEquipped(onEquipped)
+		Inventory.onEquipped(Handlers.onEquipped)
 	end
 	local LootSvc = svc("LootService")
 	if LootSvc then
-		LootSvc.onPickedUp(onPickedUp)
+		LootSvc.onPickedUp(Handlers.onPickedUp)
 	end
 
 	-- StartZone / ReturnToHub are PartyService's and TravelService's now (§3.3); the MVP Map stand
 	-- and its arena replay are retired.
 	local AntiCheat = svc("AntiCheatService")
 	if AntiCheat then
-		AntiCheat.onIntent(Protocol.IntentAction.PickHero, onPickHero)
-		AntiCheat.onIntent(Protocol.IntentAction.TutorialAck, onTutorialAck)
+		AntiCheat.onIntent(Protocol.IntentAction.PickHero, Handlers.onPickHero)
+		AntiCheat.onIntent(Protocol.IntentAction.TutorialAck, Handlers.onTutorialAck)
 	else
 		warn("[ZoneService] AntiCheatService missing: hero pick and tutorial acks are disabled")
 	end
@@ -3130,7 +3142,7 @@ function ZoneService.Start()
 	local acc = 0
 	RunService.Heartbeat:Connect(function(dt: number)
 		acc += dt
-		if acc < Flow.tickSeconds then
+		if acc < Prologue.Flow.tickSeconds then
 			return
 		end
 		local step = acc
@@ -3143,36 +3155,36 @@ end
 -- Public API
 
 function ZoneService.getPlayerRoom(player: Player): string
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil then
 		return if PlaceKind.hosts("prologue") then "start" else HubConfig.id
 	end
 	if st.room ~= "" then
 		return st.room
 	end
-	if st.mode == MODE_PROLOGUE or (st.mode == MODE_NONE and not PlaceKind.hosts("hub")) then
+	if st.mode == K.MODE_PROLOGUE or (st.mode == K.MODE_NONE and not PlaceKind.hosts("hub")) then
 		return if PlaceKind.hosts("prologue") then "start" else ""
 	end
 	return HubConfig.id -- travelling to the hub: check positions against where they are going
 end
 
 function ZoneService.isPrologue(player: Player): boolean
-	local st = states[player]
-	return st ~= nil and st.mode == MODE_PROLOGUE
+	local st = State.states[player]
+	return st ~= nil and st.mode == K.MODE_PROLOGUE
 end
 
 function ZoneService.isHub(player: Player): boolean
-	local st = states[player]
-	return st ~= nil and st.mode == MODE_HUB
+	local st = State.states[player]
+	return st ~= nil and st.mode == K.MODE_HUB
 end
 
 function ZoneService.getZoneLevel(player: Player): number
-	local st = states[player]
+	local st = State.states[player]
 	if st and st.run then
 		return (st.run :: Run).plan.level
 	end
 	local level = heroLevel(player)
-	if st and st.mode == MODE_PROLOGUE then
+	if st and st.mode == K.MODE_PROLOGUE then
 		return math.clamp(level, Prologue.minLevel, Prologue.maxLevel)
 	end
 	return math.clamp(level, 1, Progression.MaxLevel)
@@ -3180,7 +3192,7 @@ end
 
 -- Run loot and XP use the hero's own level, clamped to the zone (04 §3.4).
 function ZoneService.getLootLevel(player: Player): number
-	local st = states[player]
+	local st = State.states[player]
 	if st and st.run then
 		return lootLevelFor(st.run :: Run, player)
 	end
@@ -3190,33 +3202,33 @@ end
 -- Where this hero belongs right now (hub spawn, run room entrance, prologue room); nil while
 -- travelling. AntiCheatService moves a hero with no trusted anchor here.
 function ZoneService.getHomeCFrame(player: Player): CFrame?
-	local st = states[player]
+	local st = State.states[player]
 	return if st then homeCFrame(st) else nil
 end
 
 function ZoneService.getRespawnPoint(player: Player): (number, number)
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil then
-		return Rooms.start.entrance[1], Rooms.start.entrance[2]
+		return Prologue.Rooms.start.entrance[1], Prologue.Rooms.start.entrance[2]
 	end
 	if st.run then
 		local run = st.run :: Run
 		return entrancePoint(run, run.byLive[st.room] or 1)
 	end
-	if st.mode == MODE_HUB or (st.mode == MODE_NONE and PlaceKind.hosts("hub")) then
+	if st.mode == K.MODE_HUB or (st.mode == K.MODE_NONE and PlaceKind.hosts("hub")) then
 		return HubConfig.spawn[1], HubConfig.spawn[2]
 	end
-	local room = (Rooms :: any)[st.room] or Rooms.start
+	local room = (Prologue.Rooms :: any)[st.room] or Prologue.Rooms.start
 	-- "Respawn 2 m back with full Health" (05 §2.3): the entrance of the room you are in.
 	return room.entrance[1], room.entrance[2]
 end
 
 function ZoneService.teleportToHub(player: Player)
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil or not st.loaded then
 		return
 	end
-	if st.mode == MODE_PROLOGUE then
+	if st.mode == K.MODE_PROLOGUE then
 		completePrologue(st)
 	elseif not st.busy then
 		travelToHub({ player })
@@ -3224,10 +3236,10 @@ function ZoneService.teleportToHub(player: Player)
 end
 
 -- Puts one hero into `run` (state, combat mode, lighting); the caller places the character.
-function enterRun(st: ZoneState, run: Run)
+function Fwd.enterRun(st: ZoneState, run: Run)
 	local p = st.player
 	st.run = run
-	st.mode = MODE_RUN
+	st.mode = K.MODE_RUN
 	st.room = ""
 	st.busy = true
 	st.loaded = true
@@ -3239,7 +3251,7 @@ function enterRun(st: ZoneState, run: Run)
 	setCeiling(p, Progression.MaxLevel)
 	local climb = run.climb
 	if climb then
-		lighting(p, CLIMB_LIGHTING)
+		lighting(p, K.CLIMB_LIGHTING)
 		-- Zoomies speeds up heroes too (and tells AntiCheat); 1 = no Twist.
 		call("CombatService", "setSpeedMult", p, Twists.speedMult(climb.twist))
 		funnel(p, Protocol.Funnel.FirstClimb)
@@ -3253,10 +3265,9 @@ function enterRun(st: ZoneState, run: Run)
 		end
 	end
 	if run.lanternOn then
-		setLantern(run, p, true) -- a late joiner shares the party's Lantern
+		LanternRun.set(run, p, true) -- a late joiner shares the party's Lantern
 	end
 	analytics(p, "zoneStart:" .. run.zoneId)
-	analytics(p, "partySize", #run.players)
 	-- The first zone ever: the guided part of the game is over.
 	local profile = profileOf(p)
 	local key = tostring(Protocol.Funnel.FirstZoneStarted)
@@ -3282,10 +3293,10 @@ local function resolveSource(handoff: Types.PartyHandoff): RunSource?
 		-- The biome and Twist were picked from the seed when the climb was booked (TravelService);
 		-- a missing or unknown value is picked again the same way, so a floor always builds.
 		local biome = handoff.biome
-		if biome == nil or BIOMES[biome] == nil then
+		if biome == nil or K.BIOMES[biome] == nil then
 			biome = ClimbScaling.pickBiome(handoff.seed, Climb.Biomes)
 		end
-		local b = BIOMES[biome :: string]
+		local b = K.BIOMES[biome :: string]
 		local keeper = (Climb.Keepers :: any)[biome]
 		if b == nil or keeper == nil then
 			return nil
@@ -3301,7 +3312,7 @@ local function resolveSource(handoff: Types.PartyHandoff): RunSource?
 			biome = biome :: string,
 			cfg = source,
 			zone = source.Zones[Climb.ZoneId],
-			builder = CLIMB_BUILDER,
+			builder = K.CLIMB_BUILDER,
 			climb = {
 				floor = floor,
 				twistId = twistId,
@@ -3312,7 +3323,7 @@ local function resolveSource(handoff: Types.PartyHandoff): RunSource?
 			levelCap = Climb.BaseLevel,
 		}
 	end
-	for id, b in BIOMES do
+	for id, b in K.BIOMES do
 		local zone = (b.cfg.Zones :: any)[handoff.zoneId]
 		if zone then
 			return {
@@ -3377,7 +3388,7 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 	-- Only heroes still on this server and known to us.
 	local party: { Player } = {}
 	for _, p in players do
-		if p.Parent == Players and states[p] and not table.find(party, p) then
+		if p.Parent == Players and State.states[p] and not table.find(party, p) then
 			table.insert(party, p)
 		end
 	end
@@ -3396,13 +3407,13 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 	end
 	-- Anyone still in a run or the prologue leaves it first (Run place "Next Zone" restarts here).
 	for _, p in party do
-		detach(states[p])
+		detach(State.states[p])
 	end
 	local slot = freeSlot()
 	if slot == nil then
 		return false, "busy"
 	end
-	local stale = runsBySlot[slot]
+	local stale = State.runsBySlot[slot]
 	if stale then
 		endRun(stale)
 	end
@@ -3485,13 +3496,13 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 	if not buildRun(run) then
 		return false, "unavailable"
 	end
-	runsBySlot[slot] = run
+	State.runsBySlot[slot] = run
 	for id in byLive do
-		runByLive[id] = run
+		State.runByLive[id] = run
 	end
 
 	for _, p in party do
-		enterRun(states[p], run)
+		Fwd.enterRun(State.states[p], run)
 	end
 
 	-- Placement streams the start clearing in first (RequestStreamAroundAsync), so it yields:
@@ -3500,7 +3511,7 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 		local pending = #party
 		for k, p in party do
 			task.spawn(function()
-				local st = states[p]
+				local st = State.states[p]
 				if st then
 					placeAtStart(st, run, k)
 				end
@@ -3508,23 +3519,23 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 			end)
 		end
 		local started = os.clock()
-		while pending > 0 and os.clock() - started < RUN_PLACE_TIMEOUT do
+		while pending > 0 and os.clock() - started < K.RUN_PLACE_TIMEOUT do
 			task.wait(0.1)
 		end
 		if not run.alive then
 			return
 		end
 		for _, p in run.players do
-			local st = states[p]
+			local st = State.states[p]
 			if st then
 				st.busy = false
 			end
 		end
 		beginRun(run)
 		for _, p in run.players do
-			local st = states[p]
+			local st = State.states[p]
 			if st then
-				flushPendingMove(st)
+				Fwd.flushPendingMove(st)
 			end
 		end
 	end)
@@ -3535,12 +3546,12 @@ end
 -- after the run started): joins the live run with that hand-off at the first room not yet cleared.
 -- The run keeps the party scaling it started with.
 function ZoneService.joinRun(player: Player, handoff: Types.PartyHandoff): boolean
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil or player.Parent ~= Players then
 		return false
 	end
 	local run: Run? = nil
-	for _, r in runsBySlot do
+	for _, r in State.runsBySlot do
 		if r.alive and not r.cleared and not r.leaving and r.handoff.runId == handoff.runId then
 			run = r
 		end
@@ -3550,7 +3561,7 @@ function ZoneService.joinRun(player: Player, handoff: Types.PartyHandoff): boole
 	end
 	ZoneService.leaveRun(player)
 	table.insert(run.players, player)
-	enterRun(st, run)
+	Fwd.enterRun(st, run)
 	local index = 1
 	while index < #run.rooms and run.rooms[index].state == "cleared" do
 		index += 1
@@ -3569,7 +3580,7 @@ function ZoneService.joinRun(player: Player, handoff: Types.PartyHandoff): boole
 		StateEvents.send(player, SE.ZoneStart, zoneStartPayload(run, outlines))
 		changeRoom(st, target.liveId)
 		StateEvents.send(player, SE.GoldenTrail, { roomId = target.liveId, points = target.plan.trail })
-		flushPendingMove(st)
+		Fwd.flushPendingMove(st)
 	end)
 	return true
 end
@@ -3577,7 +3588,7 @@ end
 -- Leave the current run (or the prologue) keeping every item and all XP (04 §3.5 "Quitting").
 -- Does not move the hero: TravelService (or HubService.arrive) does that next.
 function ZoneService.leaveRun(player: Player)
-	local st = states[player]
+	local st = State.states[player]
 	if st == nil then
 		return
 	end
@@ -3585,7 +3596,7 @@ function ZoneService.leaveRun(player: Player)
 	if old ~= "" then
 		call("LootService", "leaveRoom", player, old)
 	end
-	if st.mode == MODE_RUN or st.mode == MODE_PROLOGUE then
+	if st.mode == K.MODE_RUN or st.mode == K.MODE_PROLOGUE then
 		detach(st)
 	end
 end
@@ -3593,7 +3604,7 @@ end
 function ZoneService.getRun(
 	player: Player
 ): { slot: number, plan: Types.ZoneRunPlan, roomIndex: number, players: { Player } }?
-	local st = states[player]
+	local st = State.states[player]
 	local run = if st then st.run else nil
 	if st == nil or run == nil then
 		return nil
@@ -3607,7 +3618,7 @@ function ZoneService.getRun(
 end
 
 function ZoneService.getRunPlayers(player: Player): { Player }
-	local st = states[player]
+	local st = State.states[player]
 	if st and st.run then
 		return table.clone((st.run :: Run).players)
 	end
@@ -3615,7 +3626,7 @@ function ZoneService.getRunPlayers(player: Player): { Player }
 end
 
 function ZoneService.getPartySize(player: Player): number
-	local st = states[player]
+	local st = State.states[player]
 	if st and st.run then
 		return math.max(1, #(st.run :: Run).players)
 	end
@@ -3624,7 +3635,7 @@ end
 
 -- (Luau cannot mark a whole tuple optional: "unknown" is four nils; callers check the first.)
 function ZoneService.getRoomFloor(roomId: string): (number?, number?, number?, number?)
-	local run = runByLive[roomId]
+	local run = State.runByLive[roomId]
 	if run then
 		local p = run.rooms[run.byLive[roomId]].plan
 		return p.cx, p.cz, p.sizeX, p.sizeZ
@@ -3633,7 +3644,7 @@ function ZoneService.getRoomFloor(roomId: string): (number?, number?, number?, n
 		local b = HubConfig.bounds
 		return b[1], b[2], b[3], b[4]
 	end
-	local room = (Rooms :: any)[roomId]
+	local room = (Prologue.Rooms :: any)[roomId]
 	if room then
 		local f = room.floor
 		return f[1], f[2], f[3], f[4]
@@ -3643,7 +3654,7 @@ end
 
 -- GetMapData "run" shape (Protocol comment), plus each room's outline for the map/minimap.
 function ZoneService.getRoomMap(player: Player): { [string]: any }?
-	local st = states[player]
+	local st = State.states[player]
 	local run = if st then st.run else nil
 	if st == nil or run == nil then
 		return nil
@@ -3670,7 +3681,7 @@ end
 
 -- Rocks live in the shared run kit, so the Glimmerwood builder answers for any biome's slot.
 function ZoneService.getCrystalRocks(roomId: string): { { number } }
-	local run = runByLive[roomId]
+	local run = State.runByLive[roomId]
 	if run == nil or run.rooms[run.byLive[roomId]].plan.kind ~= "arena" then
 		return {}
 	end
@@ -3680,7 +3691,7 @@ end
 
 -- [v3] The Queen's (or her Crack Keeper's) sandbars, world { x, z, r }; empty anywhere else.
 function ZoneService.getSandbars(roomId: string): { { number } }
-	local run = runByLive[roomId]
+	local run = State.runByLive[roomId]
 	if run == nil or run.rooms[run.byLive[roomId]].plan.kind ~= "arena" then
 		return {}
 	end
@@ -3689,7 +3700,7 @@ function ZoneService.getSandbars(roomId: string): { { number } }
 end
 
 local function runOf(player: Player): Run?
-	local st = states[player]
+	local st = State.states[player]
 	return if st then st.run else nil
 end
 
@@ -3717,19 +3728,19 @@ function ZoneService.getBiome(player: Player): string?
 end
 
 function ZoneService.onRoomChanged(fn: (Player, string) -> ()): () -> ()
-	return subscribe(roomListeners, fn)
+	return subscribe(State.roomListeners, fn)
 end
 
 function ZoneService.onRoomCleared(fn: ({ Player }, string, string) -> ()): () -> ()
-	return subscribe(roomClearedListeners, fn)
+	return subscribe(State.roomClearedListeners, fn)
 end
 
 function ZoneService.onZoneCleared(fn: ({ Player }, string) -> ()): () -> ()
-	return subscribe(zoneClearedListeners, fn)
+	return subscribe(State.zoneClearedListeners, fn)
 end
 
 function ZoneService.onRunStarted(fn: ({ Player }, string) -> ()): () -> ()
-	return subscribe(runStartedListeners, fn)
+	return subscribe(State.runStartedListeners, fn)
 end
 
 return ZoneService

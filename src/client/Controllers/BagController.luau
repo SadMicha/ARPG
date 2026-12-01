@@ -1,7 +1,7 @@
 --!strict
 -- The Bag (05 §5.1, 03 §6; ARCHITECTURE §6.9): 6 gear slots around a hero ViewportFrame, the
 -- 30-cell pooled grid (always sorted), and a compare card with ▲/▼. Simple Mode (until "sellJunk"
--- unlocks at L9) shows only Equip and ✕. Power numbers stay hidden until the first equip is
+-- unlocks at L9) shows only Equip and X. Power numbers stay hidden until the first equip is
 -- taught, so the very first card reads just "▲ +40". All actions are Intents; the server decides.
 --
 -- [v2] Full mode: Sell, Sell junk (one confirm with the Gold total, Intent SellJunk), Lock
@@ -394,7 +394,7 @@ end
 
 local function toggleLockOf(item: Item)
 	if simpleMode() then
-		return -- Simple Mode: Equip and ✕ only
+		return -- Simple Mode: Equip and X only
 	end
 	playSound("UIConfirm")
 	fireIntent(Protocol.IntentAction.Lock, item.id)
@@ -459,7 +459,7 @@ local function buildHeader()
 		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton - 8),
 		UDim2.new(1, -PAD - UI.MenuCloseButton, 0, 4),
 		Theme.Danger,
-		"✕",
+		"X",
 		28
 	)
 	trove:Connect(closeToy.button.Activated, function()
@@ -633,7 +633,7 @@ local function buildCard()
 
 	-- Phones show the card over the doll; this button brings the doll back.
 	cardBack =
-		Widgets.toyButton(card, "Back", UDim2.fromOffset(44, 40), UDim2.new(1, -52, 0, 6), Theme.Disabled, "✕", 20)
+		Widgets.toyButton(card, "Back", UDim2.fromOffset(44, 40), UDim2.new(1, -52, 0, 6), Theme.Disabled, "X", 20)
 	trove:Connect(cardBack.button.Activated, function()
 		playSound("UIClick")
 		selectItem(0, false)

@@ -1,6 +1,6 @@
 --!strict
 -- The one menu shell every station screen uses (05 §5 menu rule): full-screen on phones, a
--- centered panel elsewhere, a big ✕ (UI.MenuCloseButton), Esc / B to close, never pauses, and a
+-- centered panel elsewhere, a big X (UI.MenuCloseButton), Esc / B to close, never pauses, and a
 -- red pulsing edge while enemies are within UI.EnemyNearWarning studs. Controllers build their
 -- content into `body` and get open/close bookkeeping (an `openTrove` cleaned on every close).
 
@@ -87,7 +87,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton - 4),
 		UDim2.new(1, -PAD - UI.MenuCloseButton, 0, 4),
 		Theme.Danger,
-		"✕",
+		"X",
 		28
 	)
 	closeToy.button.ZIndex = 5

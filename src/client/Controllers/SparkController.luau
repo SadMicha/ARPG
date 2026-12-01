@@ -66,7 +66,7 @@ local ghostHand: TextLabel
 
 local currentSlot: string? = nil
 local roomState = "" -- last StateEvent Room state ("fighting" | "cleared" | "locked")
-local dismissed = false -- closed with ✕: wait for the next offer before opening by itself
+local dismissed = false -- closed with X: wait for the next offer before opening by itself
 local busyUntil = 0 -- a pick is on its way; ignore taps until SparksChanged (or the timeout)
 local guided = false -- the first-card-ever guided moment is on screen
 

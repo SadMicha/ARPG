@@ -32,6 +32,10 @@ jobs:
             rojo build "$project.project.json" --output "build/$project.rbxl"
           done
 
+      - name: Compile every file (Lune)
+        # Type checks miss compile-time limits such as "Out of local registers" (> 200 locals in one function).
+        run: lune run scripts/compile.luau src tests
+
       - name: Strict type check (luau-lsp)
         # --!strict is only verified across modules with a sourcemap and the Roblox definitions.
         # luau-lsp comes from aftman.toml; the definitions file must match its version.

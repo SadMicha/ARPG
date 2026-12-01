@@ -81,7 +81,7 @@ function HeroCard.build(canvas: Frame): View
 	noStroke(play.label)
 
 	local close =
-		Widgets.toyButton(frame, "Close", UDim2.fromOffset(56, 48), UDim2.new(1, -70, 0, 18), Theme.Danger, "✕", 26)
+		Widgets.toyButton(frame, "Close", UDim2.fromOffset(56, 48), UDim2.new(1, -70, 0, 18), Theme.Danger, "X", 26)
 
 	local currentId = ""
 	local open = false

@@ -736,12 +736,7 @@ function TravelService.toRun(players: { Player }, zoneId: string, partyId: strin
 		return false, "busy"
 	end
 	local handoff = newHandoff(group, zoneId, partyId)
-	local Analytics = svc("AnalyticsService")
-	if Analytics then
-		for _, p in group do
-			Analytics.event(p, "zoneStart:" .. zoneId)
-		end
-	end
+	-- zoneStart is logged by ZoneService when the run really starts (a failed trip must not count).
 	spawnTrip(group, function()
 		runTrip(group, handoff)
 	end)

@@ -28,6 +28,9 @@ for project in default prologue hub run; do
 	echo "built $project"
 done
 
+step "Compile (real Luau compiler: register limits and other compile-time errors)"
+lune run scripts/compile.luau src tests
+
 step "Logic and Config tests"
 if command -v luau >/dev/null 2>&1; then
 	luau tests/run.luau
