@@ -12,6 +12,12 @@
 --   player:SetAttribute("StudioTest", "story")         story done: all zones + Prism Climb open
 --   player:SetAttribute("StudioTest", "gold 5000")     add Gold
 --   player:SetAttribute("StudioTest", "newhero vela")  drop that hero's save so it is created again
+--   player:SetAttribute("StudioTest", "clear")         kill every enemy in the player's current room
+--   player:SetAttribute("StudioTest", "next")          clear the room, then move into the next room
+--   player:SetAttribute("StudioTest", "boss")          "next" until the player stands in the last room
+--   player:SetAttribute("StudioTest", "replayending") the story ending plays again on the next Queen win
+--   player:SetAttribute("StudioTest", "die")           drop the hero to 0 Health (party wipe when solo)
+--   player:SetAttribute("StudioTest", "floor 5")       best Prism Climb floor = 4, so Floor 5 can start
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -59,6 +65,65 @@ local function resync(player: Player, profile: Types.Profile)
 	end
 end
 
+-- Kills every enemy (not summons) in the player's current room through the normal damage path, so
+-- room clears, waves, drops and boss deaths run as in play. Returns how many died.
+local function clearRoom(player: Player): number
+	local room = svc("ZoneService").getPlayerRoom(player)
+	local Entity = svc("EntityService")
+	local n = 0
+	local all: { Types.EnemyRecord } = table.clone(Entity.getAll())
+	for _, record in all do
+		if record.roomId == room and record.hp > 0 then
+			Entity.setHpFloor(record, nil)
+			Entity.setInvulnerable(record, false)
+			Entity.applyDamage(record, record.hp + record.maxHp, player)
+			n += 1
+		end
+	end
+	return n
+end
+
+local function roomMap(player: Player): (any, number)
+	local map = svc("ZoneService").getRoomMap(player)
+	if map == nil then
+		return nil, 0
+	end
+	for i, room in map.rooms do
+		if room.current then
+			return map, i
+		end
+	end
+	return map, 1
+end
+
+-- Clears the current room (every wave), then puts the hero in the middle of the next room.
+local function nextRoom(player: Player): string
+	local map, index = roomMap(player)
+	if map == nil then
+		return "not in a run"
+	end
+	for _ = 1, 12 do
+		clearRoom(player)
+		task.wait(0.6)
+		local fresh = svc("ZoneService").getRoomMap(player)
+		if fresh and fresh.rooms[index].cleared then
+			break
+		end
+	end
+	local target = map.rooms[index + 1]
+	if target == nil then
+		return "last room (" .. tostring(map.rooms[index].kind) .. ")"
+	end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root == nil then
+		return "no character"
+	end
+	local cf = CFrame.new(target.cx, root.Position.Y, target.cz)
+	svc("AntiCheatService").allowTeleport(player, cf)
+	root.CFrame = cf
+	return "moved to room " .. tostring(index + 1) .. " (" .. tostring(target.kind) .. ")"
+end
+
 local function run(player: Player, command: string): string
 	local Data = svc("DataService")
 	local profile: Types.Profile? = Data and Data.getProfile(player)
@@ -101,6 +166,41 @@ local function run(player: Player, command: string): string
 		profile.heroes[arg] = nil
 		resync(player, profile)
 		return "dropped " .. arg
+	elseif verb == "clear" then
+		return "killed " .. tostring(clearRoom(player))
+	elseif verb == "next" then
+		return nextRoom(player)
+	elseif verb == "boss" then
+		local result = ""
+		for _ = 1, 12 do
+			result = nextRoom(player)
+			task.wait(1)
+			local map, index = roomMap(player)
+			if map == nil or index >= #map.rooms then
+				break
+			end
+		end
+		return result
+	elseif verb == "replayending" then
+		profile.world.endingSeen = false
+		return "the ending plays again after the next Queen Clatterclaw win"
+	elseif verb == "die" then
+		svc("CombatService").damagePlayer(player, 1e7, nil)
+		return "down"
+	elseif verb == "floor" then
+		local n = tonumber(arg)
+		local climb = profile.climb
+		if n == nil or climb == nil then
+			return "usage: floor <n> (after story)"
+		end
+		climb.bestFloor = math.max(0, math.floor(n) - 1)
+		StateEvents.send(player, Protocol.StateEvent.ClimbState, {
+			unlocked = climb.unlocked,
+			bestFloor = climb.bestFloor,
+			bestTime = climb.bestTime,
+		})
+		resync(player, profile)
+		return "best floor " .. tostring(climb.bestFloor)
 	end
 	return "unknown command: " .. command
 end

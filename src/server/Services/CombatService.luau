@@ -799,6 +799,11 @@ local function die(player: Player, priv: Priv)
 	fire(diedListeners, player)
 	if coop then
 		checkWipe(player)
+	elseif not isPrologue(player) and #runPlayers(player) == 1 then
+		-- A solo hero going down IS a whole-party wipe (01 §9 "Boss fights"): ZoneService resets the
+		-- boss phase and counts it for Lumi's Lantern. Without this the Lantern never lit for solo
+		-- players, most of the audience (playtest 2026-12-01). The prologue keeps its own assist.
+		fire(wipedListeners, playerRoom(player))
 	end
 end
 
