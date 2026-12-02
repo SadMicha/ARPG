@@ -47,8 +47,8 @@ local Palette = {
 		SlateTop = "#3A3F4D", -- window body
 		SlateBottom = "#262A34",
 		Stripe = "#FFFFFF", -- stripe overlay (UI.Arcade.stripeTransparency)
-		BannerTop = "#4DB5FF", -- title banner
-		BannerBottom = "#1F6FE6",
+		BannerTop = "#62AAFF", -- title banner
+		BannerBottom = "#2C6CE6",
 		CloseTop = "#FF4A55", -- red square X, danger buttons
 		CloseBottom = "#C2182B",
 		GreenTop = "#8BEA3A", -- claimable, active tab, progress fill
@@ -60,10 +60,10 @@ local Palette = {
 		-- Bottom band of every button, tab, window banner and the X (UI_STYLE §1.3 v3.2,
 		-- banner-closeup.jpg): <Variant>Band is a darker shade of the variant's bottom color,
 		-- <Variant>BandLine the 2 px lighter line between the face and the band.
-		BannerBand = "#1A56B8",
-		BannerBandLine = "#8FD0FF",
-		CloseBand = "#9A1222",
-		CloseBandLine = "#FF8A92",
+		BannerBand = "#2154C4",
+		BannerBandLine = "#86BEFF",
+		CloseBand = "#B01A2B",
+		CloseBandLine = "#FF9AA2",
 		GreenBand = "#2C7F10",
 		GreenBandLine = "#B4F57A",
 		YellowBand = "#C98A00",

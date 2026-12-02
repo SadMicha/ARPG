@@ -38,11 +38,11 @@ local UI = {
 		-- coins, the level disc and tiny status dots are round.
 		corner = { window = 0, card = 0, button = 0, tile = 0, chip = 0 },
 		stripeTransparency = 0.965, -- white stripes over window bodies and slate: very faint
-		stripeTransparencyBright = 0.94, -- white stripes over banners, cards and rows
+		stripeTransparencyBright = 0.9, -- white stripes over banners, cards and rows
 		stripePitchPx = 10, -- fine 45° stripes: one stripe + gap, measured across them (UI scale 1)
 		stripeTileBudget = 256, -- stripe tiles per overlay; a bigger area widens the pitch instead
-		textStrokeRatio = 0.06, -- title stroke = 6% of the text size (the references' ExtraBold)...
-		textStrokeMinPx = 1.5, -- ...never thinner than this
+		textStrokeRatio = 0.085, -- title stroke = 8.5% of the text size (the references' ExtraBold)...
+		textStrokeMinPx = 2, -- ...never thinner than this
 		bodyStrokePx = 1.75, -- body / small labels (1.5–2 px)
 		-- Flat faces (UI_STYLE §1.3 v3): no lip, shadow or gloss. A press darkens the face and
 		-- scales it to pressScale for a moment; PC hover brightens it slightly.
@@ -53,7 +53,7 @@ local UI = {
 		-- Bottom band (UI_STYLE §1.3 v3.2, banner-closeup.jpg) on every button, tab, window banner
 		-- and the X: painted inside the face, a darker band of the same hue bandRatio of the height,
 		-- with a bandLinePx lighter line on its top edge. No outline of its own, no outer shadow.
-		bandRatio = 0.18,
+		bandRatio = 0.15,
 		bandLinePx = 2,
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)

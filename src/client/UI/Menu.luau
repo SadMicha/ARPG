@@ -129,6 +129,10 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	closeToy.setVariant("red")
 	closeToy.setFlat(OUTLINE)
 	closeToy.button.ZIndex = 5
+	-- The reference X has a thin light-pink frame just inside its Ink outline (banner-closeup.jpg).
+	local closeInner = Widgets.frame(closeToy.face, "InnerFrame", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3))
+	closeInner.ZIndex = closeToy.label.ZIndex - 1
+	Widgets.stroke(closeInner, 2, Theme.band("red").line, 0.35)
 
 	-- BODY_GAP keeps content off the line under the header banner.
 	local body = Widgets.frame(
