@@ -46,7 +46,7 @@ local Text = require(UIFolder.Text)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 820
-local MENU_H = 680 -- tall enough that the "Players here" rows show without scrolling first
+local MENU_H = 650 -- the PC canvas cap (UI_KIT §19b); the "Players here" list scrolls
 local TAB_H = UI.Arcade.tabs.height
 local CARD_H = 184
 -- Your card's yellow frame reaches CardFace.highlightReach outside it: the card row keeps that much
