@@ -1,7 +1,7 @@
 # UI Style: "Chunky Arcade"
 
-> Status: v1 (2026-12-02) · Replaces the "toy box" look of `06` §8 for all 2D UI. The 3D world look is unchanged.
-> Source: the owner's reference screenshots of a popular Roblox idle game (Daily Rewards, Playtime Rewards, HUD, Prestige, Quests). We take the **visual language** only. Every icon, name, layout detail and screen in Shardfall stays our own, and no mechanic is copied from the references.
+> Status: v2 (2026-12-02, owner review: boxy shapes, Montserrat, coin bar, Bag slots) · Replaces the "toy box" look of `06` §8 for all 2D UI. The 3D world look is unchanged.
+> Source: the owner's reference screenshots of a popular Roblox idle game (Daily Rewards, Playtime Rewards, HUD, Prestige, Quests, Backpack). We take the **visual language** only. Every icon, name, layout detail and screen in Shardfall stays our own, and no mechanic is copied from the references.
 
 ## 0. The look in one sentence
 
@@ -39,12 +39,13 @@ Thick-outlined, glossy arcade panels: dark striped slate windows with a bright b
 | Badge | `#F2283A` | The **!** badge |
 | GoldText | `#FFD23F` | Currency numbers, times |
 
-Corners: windows 10 px, cards 8 px, buttons 10 px, badges round. Keep everything slightly boxy; no pill-shaped windows.
+**Shapes are boxy (owner review v2).** Windows, banners, cards, tiles, slots, tabs, buttons, bars and the action buttons are rectangles with a **4 px** corner at most (windows 6 px). Nothing is a pill or a circle except the red **!** badge, coins and the level number disc. The skill/action buttons are **square tiles**, not circles.
 
 ## 3. Type
 
-- **Titles, buttons and numbers:** FredokaOne, white. The stroke is Ink and about 8% of the text size, with a minimum of 2 px (Title 44 px → 3.5 px).
-- **Body:** BuilderSans Bold, white with a 1.5 px Ink stroke on dark backgrounds.
+- **Font family: Montserrat** (Roblox built-in, `rbxasset://fonts/families/Montserrat.json`), matching the heavy geometric sans of the references. Fallback: GothamBlack / BuilderSans ExtraBold.
+- **Titles, buttons and numbers:** Montserrat **Black**, white. The stroke is Ink and about 9% of the text size, with a minimum of 2 px (Title 44 px → 4 px). Window titles are big (about 1.6× the old size) and sit left in the banner.
+- **Body and small labels** (slot captions like "x1.5 DPS", "Premium"): Montserrat **Bold**, white with a 1.5–2 px Ink stroke.
 - **Numbers** use the game's short format (1.2k, 3.4M). Short in-game times (a party countdown, a Prism Climb floor timer) use `07:05`.
 
 ## 4. Components (in `src/client/UI/`)
@@ -59,8 +60,10 @@ Corners: windows 10 px, cards 8 px, buttons 10 px, badges round. Keep everything
 | `Tabs` | row of chunky tabs, active = green, others = grey, each with icon + label |
 | `ProgressBar` | dark trough, green striped fill, centered stroked "1,768/2,500" |
 | `RewardChip` | small square with a gold (orange frame) or item (purple frame) icon and "x5" in the bottom-right |
-| `CurrencyPill` | dark pill with a big coin overlapping its left end and a gold stroked number |
+| `CurrencyBar` (was CurrencyPill) | a **big coin** (about 1.3× the bar height) overlapping the left end of a **dark bar with no outline** that fades from ~35% transparent at the coin to fully transparent at the right end (UIGradient). The number is large Montserrat Black in a pale gold `#F4D68A` with a thick Ink stroke. No rounded ends, no border. |
+| `ItemSlot` | the Bag/gear slot: a dark square (`#1E222B`) with a **thick rarity-colored border** (4 px; colors in §2 and `06` §2.1), the item icon centered, a short stroked caption along the bottom ("▲ +42", a stat, or the slot name), and an optional stroked count/marker top-right ("x2", "🔒"). Empty gear slot: same frame in grey with the slot icon faded. Locked slot: dark grey with a lock icon and the unlock reason ("Lv 20"). Selected: a white or yellow inner frame. |
 | `StageTrack` | the room or floor track: small nodes · · · a big current node · · · next node, each with a number underneath |
+| `ActionButton` | square chunky tile (4 px corner) with Ink outline, gloss and lip, the skill icon centered, the key chip above on PC, and the cooldown as a dark overlay draining top-to-bottom with big stroked seconds. Attack = yellow, skills = blue, locked = grey. |
 | `BossBar` | dark pill with a boss portrait at the left, name, Health text, red fill, and a red stroked **BOSS FIGHT!** under it |
 
 Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (0 = use the emoji), so illustrated icons can replace them later without code changes.
@@ -68,7 +71,7 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 ## 5. HUD layout
 
 **Hub (Lumen Square)**
-- **Bottom-left:** `CurrencyPill` (Gold).
+- **Bottom-left:** `CurrencyBar` (Gold).
 - **Left column:** a 2-wide grid of `IconTile`s: Hero, Bag, Map, Forge, Board (Daily Goals), Party. Each tile appears only once unlocked (unlock ladder `05` §3) and pops in with a toast.
 - **Bottom center dock:** big icon buttons with labels: Bag · Shop · **ADVENTURE!** (the largest, yellow, center) · Hero · Map.
 - **Top-right row:** square icon buttons with one gap: Leaderboard, Settings, Welcome Gift (with a "Ready!" line when a gift waits, nothing otherwise). The hero chip shrinks to stay clear of it.
@@ -76,9 +79,9 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 - **Top center:** hero portrait + name + level.
 
 **Runs (zones, Prism Climb)**
-- Combat stays clean (`05` §4.1). The joystick and the 5 action buttons (Attack, Skill, Skill, Super, Dodge) keep their places bottom-right, restyled as round chunky buttons with Ink outlines, a gloss and cooldown sweeps.
+- Combat stays clean (`05` §4.1). The joystick and the 5 action buttons (Attack, Skill, Skill, Super, Dodge) keep their places bottom-right, restyled as square `ActionButton`s (4 px corners) with Ink outlines, a gloss and a draining cooldown overlay.
 - **Top center:** the `StageTrack` for rooms (or Floors in the Climb). During a boss it is swapped for the `BossBar`.
-- **Top-left:** Health and XP bars (chunky, stroked numbers), then a compact column of 3 small `IconTile`s (Bag, Map, Party), the `CurrencyPill` under them, then the allies (side by side on short phone canvases).
+- **Top-left:** Health and XP bars (chunky, stroked numbers), then a compact column of 3 small `IconTile`s (Bag, Map, Party), the `CurrencyBar` under them, then the allies (side by side on short phone canvases).
 - **Top-right:** the gear and a small red **Leave** tile that asks once before leaving. The bottom-left stays free for the thumbstick.
 - On narrow canvases the `BossBar` shrinks (to 260 pt) to fit between the Health bar and the top-right row.
 
@@ -89,5 +92,6 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 | Welcome Gifts | the Daily Rewards window: a 7-card grid, today's card with the yellow frame, Day 7 as a tall highlighted card |
 | Daily Goals (Board) | the Quests window: rows with icon, title, `ProgressBar`, `RewardChip`s and a CLAIM button. Tabs only if more than one list exists. |
 | Shop | `RewardCard`-style product cards; prices on yellow buttons |
-| Bag / Stash / Forge / Hero / Sparks / Map / Party / Settings / Leaderboard / Inspect | `Window` + `Tabs` + `RewardCard`/`IconTile` grids + `ArcadeButton`s |
+| Bag / Stash | the Backpack reference's composition with **our** content: Tabs top-left (Bag · Stash, icon + label, green active); left panel = a blue-slate gear panel with the 3D hero in the middle, our 6 gear `ItemSlot`s in two columns beside it (left: Weapon, Helmet, Armor; right: Gloves, Boots, Charm), and a name plate under the hero (hero name + "Lv 16" and Power) with a grey "Equip Best" button; right panel = a dark inset grid of `ItemSlot`s for the 30 Bag items. Tapping an item opens the compare card as a small panel over the grid (▲/▼, stats, Equip / Lock / Sell). |
+| Forge / Hero / Sparks / Map / Party / Settings / Leaderboard / Inspect | `Window` + `Tabs` + `RewardCard`/`IconTile` grids + `ArcadeButton`s |
 | Toasts and unlocks | a short banner sliding in under the top center, with a stroked title and a tilted icon |
