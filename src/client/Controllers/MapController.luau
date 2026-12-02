@@ -44,6 +44,7 @@ local Menu = require(UIFolder.Menu)
 local Text = require(UIFolder.Text)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local RewardCard = require(UIFolder.RewardCard)
+local ConfirmDialog = require(UIFolder.ConfirmDialog)
 local Tabs = require(UIFolder.Tabs)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
@@ -150,6 +151,87 @@ local coralcrestLineShown = false
 local crackColor = Color.fromHex(Palette.PrismClimb.Dominant)
 local CRACK_TAB = "crack"
 local UNKNOWN_TAB = "unknown"
+
+---------------------------------------------------------------------------------------------
+-- Measured looks (UI_STYLE §6; values in UI.MenuScreens / Palette.MenuScreens, sampled pixel by
+-- pixel from the references). The kit's RewardCard has no rim, band or measured face and the kit
+-- has no list row, so these pieces live here until the kit grows them (reported as a kit gap).
+
+local MS = UI.MenuScreens
+local MP = Palette.MenuScreens :: any
+local Look = {}
+
+-- A vertical ColorSequence from stop positions and hex colors.
+function Look.sequence(stops: { number }, hexes: { string }): ColorSequence
+	local points = {}
+	for i, t in stops do
+		points[i] = ColorSequenceKeypoint.new(t, Color.fromHex(hexes[i]))
+	end
+	return ColorSequence.new(points)
+end
+
+-- The Palette.MenuScreens card key for a RewardCard variant ("green" turns teal under the
+-- red-green color-blind presets, like Theme.card("green")).
+function Look.cardKey(variant: string): string
+	local key = string.upper(string.sub(variant, 1, 1)) .. string.sub(variant, 2)
+	if MP["Card" .. key .. "Rim"] == nil then
+		return "Slate"
+	end
+	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
+	if key == "Green" and swaps and swaps.ArcadeCardGreenTop then
+		return "GreenTeal"
+	end
+	return key
+end
+
+-- daily-rewards.png card anatomy on a card-like frame (Ink outline already on it): the measured
+-- 5-stop face, the reference's stripe strength, a darker bottom band and a solid 3 pt light rim
+-- inside the outline. Returns paint(variant); a color-blind change repaints after the kit's own
+-- repaint (deferred), so the measured face always wins.
+function Look.face(root: GuiObject, variant: string): (string) -> ()
+	local shade = root:FindFirstChild("Shade")
+	local gradient = if shade and shade:IsA("UIGradient") then shade else Widgets.fill(root, Theme.card(variant))
+	local old = root:FindFirstChild("Stripes")
+	if old then
+		old:Destroy()
+	end
+	Widgets.stripes(root, MS.cardStripeTransparency)
+	local band =
+		Widgets.frame(root, "BottomBand", UDim2.fromScale(1, MS.cardBandRatio), UDim2.fromScale(0, 1), Color3.new())
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.ZIndex = 1
+	local r = MS.cardRimPx
+	local rim = Widgets.frame(root, "Rim", UDim2.new(1, -2 * r, 1, -2 * r), UDim2.fromOffset(r, r))
+	rim.ZIndex = 2
+	local rimStroke = Widgets.stroke(rim, r, Color3.new(1, 1, 1), 0)
+	rimStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	local current = variant
+	local function apply()
+		local key = Look.cardKey(current)
+		gradient.Color = Look.sequence(MS.cardStops, MP["Card" .. key .. "Stops"])
+		rimStroke.Color = Color.fromHex(MP["Card" .. key .. "Rim"])
+		band.BackgroundColor3 = Color.fromHex(MP["Card" .. key .. "Band"])
+	end
+	apply()
+	Widgets.onRepaint(root, function()
+		task.defer(apply)
+	end)
+	return function(v: string)
+		current = v
+		apply()
+	end
+end
+
+-- Dresses a kit RewardCard with Look.face; its setVariant keeps working and repaints both.
+function Look.card(card: RewardCard.RewardCard, variant: string)
+	local paint = Look.face(card.root, variant)
+	local kitSetVariant = card.setVariant
+	card.setVariant = function(v: string)
+		kitSetVariant(v)
+		paint(v)
+	end
+	card.setVariant(variant)
+end
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -679,6 +761,7 @@ local function roomView(i: number): RoomView
 		size = UDim2.fromOffset(ROOM_TILE, ROOM_H),
 		iconScale = 0.5,
 	})
+	Look.card(card, "slate")
 	card.root.LayoutOrder = i * 2
 	card.hit.Active = false
 	card.hit.Selectable = false
@@ -967,6 +1050,7 @@ local function buildHubView()
 			variant = "slate",
 			iconScale = 0.42,
 		})
+		Look.card(card, "slate")
 		card.root.LayoutOrder = i
 		-- The kit chip is a dark square; its mark is recolored per status (✓ green, ! orange).
 		local chip = card.root:FindFirstChild("Corner")
@@ -991,29 +1075,31 @@ local function buildHubView()
 	zonePad.PaddingLeft = UDim.new(0, 6)
 	zonePad.Parent = zoneRow
 
-	-- Info strip: a dark trough with the chosen zone's name, ⚡ + marker, boss and one note.
-	local info = Widgets.frame(scroll, "Info", UDim2.new(1, -8, 0, INFO_H), nil, Theme.Arcade.Trough)
+	-- Info strip: an inner info panel like prestige.png's ("+2 Trinkets": grey rim, dark face) with
+	-- the chosen zone's name, ⚡ + marker, boss and one note.
+	local info = ConfirmDialog.infoBox(scroll, "Info", UDim2.new(1, -8, 0, INFO_H))
 	infoFrame = info
 	info.LayoutOrder = 4
-	Widgets.outline(info, true)
-	infoName = Widgets.label(info, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, 4), true)
+	local inset = UI.DialogPanels.infoRimPx + 9
+	infoName = Widgets.label(info, "Name", "", 26, UDim2.new(1, -2 * inset, 0, 32), UDim2.fromOffset(inset, 4), true)
 	infoName.TextXAlignment = Enum.TextXAlignment.Left
-	infoLine = Widgets.label(info, "Line", "", 20, UDim2.new(1, -20, 0, 24), UDim2.fromOffset(10, 36), false)
+	infoLine = Widgets.label(info, "Line", "", 20, UDim2.new(1, -2 * inset, 0, 24), UDim2.fromOffset(inset, 36), false)
 	infoLine.TextXAlignment = Enum.TextXAlignment.Left
-	infoNote = Widgets.label(info, "Note", "", 18, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 60), false)
+	infoNote = Widgets.label(info, "Note", "", 18, UDim2.new(1, -2 * inset, 0, 22), UDim2.fromOffset(inset, 60), false)
 	infoNote.TextXAlignment = Enum.TextXAlignment.Left
 	infoNote.TextColor3 = Theme.Arcade.GoldText
+	for _, l in { infoName, infoLine, infoNote } do
+		l.ZIndex = 3
+	end
 
 	-- The crack's Floor picker replaces the zone row and info while the crack pin is selected.
 	climbFrame = Widgets.frame(scroll, "Climb", UDim2.new(1, -8, 0, CLIMB_H), nil, Color3.new(1, 1, 1))
 	climbFrame.LayoutOrder = 3
 	climbFrame.Visible = false
 	Widgets.outline(climbFrame)
-	local climbFill = Widgets.fill(climbFrame, Theme.card("purple"))
-	Widgets.stripes(climbFrame, UI.Arcade.stripeTransparencyBright)
-	Widgets.onRepaint(climbFrame, function()
-		climbFill.Color = Theme.sequence(Theme.card("purple"))
-	end)
+	-- A purple reward card (playtime-rewards.png potion cards): measured face, rim and band.
+	Widgets.fill(climbFrame, Theme.card("purple"))
+	Look.face(climbFrame, "purple")
 	climbBest = Widgets.label(climbFrame, "Best", "", 20, UDim2.new(1, -20, 0, 28), UDim2.fromOffset(10, 6), false)
 	climbBest.TextXAlignment = Enum.TextXAlignment.Left
 	local picker = Widgets.frame(climbFrame, "Picker", UDim2.new(1, -20, 0, 72), UDim2.fromOffset(10, 40))

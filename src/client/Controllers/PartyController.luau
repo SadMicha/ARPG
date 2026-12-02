@@ -46,7 +46,8 @@ local MENU_W = 820
 local MENU_H = 600
 local TAB_H = UI.Arcade.tabs.height
 local CARD_H = 200
-local ROW_H = 60
+local ROW_H = 72 -- quests.png rows: the CLAIM button is about 70% of the row (56 pt here)
+local ROW_INSET = 8 -- row edge to its button (13 px inside the reference row)
 local ROW_BUTTON_W = 140
 local BUTTON_H = 64
 local GAP = 10
@@ -116,6 +117,118 @@ local playerTroves: { [Player]: Trove.Trove } = {}
 local partyColors: { Color3 } = {}
 for i, hex in Palette.Party do
 	partyColors[i] = Color.fromHex(hex)
+end
+
+---------------------------------------------------------------------------------------------
+-- Measured looks (UI_STYLE §6; values in UI.MenuScreens / Palette.MenuScreens, sampled pixel by
+-- pixel from the references). The kit's RewardCard has no rim, band or measured face and the kit
+-- has no list row, so these pieces live here until the kit grows them (reported as a kit gap).
+
+local MS = UI.MenuScreens
+local MP = Palette.MenuScreens :: any
+local Look = {}
+
+-- A vertical ColorSequence from stop positions and hex colors.
+function Look.sequence(stops: { number }, hexes: { string }): ColorSequence
+	local points = {}
+	for i, t in stops do
+		points[i] = ColorSequenceKeypoint.new(t, Color.fromHex(hexes[i]))
+	end
+	return ColorSequence.new(points)
+end
+
+-- The Palette.MenuScreens card key for a RewardCard variant ("green" turns teal under the
+-- red-green color-blind presets, like Theme.card("green")).
+function Look.cardKey(variant: string): string
+	local key = string.upper(string.sub(variant, 1, 1)) .. string.sub(variant, 2)
+	if MP["Card" .. key .. "Rim"] == nil then
+		return "Slate"
+	end
+	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
+	if key == "Green" and swaps and swaps.ArcadeCardGreenTop then
+		return "GreenTeal"
+	end
+	return key
+end
+
+-- daily-rewards.png card anatomy on a card-like frame (Ink outline already on it): the measured
+-- 5-stop face, the reference's stripe strength, a darker bottom band and a solid 3 pt light rim
+-- inside the outline. Returns paint(variant); a color-blind change repaints after the kit's own
+-- repaint (deferred), so the measured face always wins.
+function Look.face(root: GuiObject, variant: string): (string) -> ()
+	local shade = root:FindFirstChild("Shade")
+	local gradient = if shade and shade:IsA("UIGradient") then shade else Widgets.fill(root, Theme.card(variant))
+	local old = root:FindFirstChild("Stripes")
+	if old then
+		old:Destroy()
+	end
+	Widgets.stripes(root, MS.cardStripeTransparency)
+	local band =
+		Widgets.frame(root, "BottomBand", UDim2.fromScale(1, MS.cardBandRatio), UDim2.fromScale(0, 1), Color3.new())
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.ZIndex = 1
+	local r = MS.cardRimPx
+	local rim = Widgets.frame(root, "Rim", UDim2.new(1, -2 * r, 1, -2 * r), UDim2.fromOffset(r, r))
+	rim.ZIndex = 2
+	local rimStroke = Widgets.stroke(rim, r, Color3.new(1, 1, 1), 0)
+	rimStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	local current = variant
+	local function apply()
+		local key = Look.cardKey(current)
+		gradient.Color = Look.sequence(MS.cardStops, MP["Card" .. key .. "Stops"])
+		rimStroke.Color = Color.fromHex(MP["Card" .. key .. "Rim"])
+		band.BackgroundColor3 = Color.fromHex(MP["Card" .. key .. "Band"])
+	end
+	apply()
+	Widgets.onRepaint(root, function()
+		task.defer(apply)
+	end)
+	return function(v: string)
+		current = v
+		apply()
+	end
+end
+
+-- Dresses a kit RewardCard with Look.face; its setVariant keeps working and repaints both.
+function Look.card(card: RewardCard.RewardCard, variant: string)
+	local paint = Look.face(card.root, variant)
+	local kitSetVariant = card.setVariant
+	card.setVariant = function(v: string)
+		kitSetVariant(v)
+		paint(v)
+	end
+	card.setVariant(variant)
+end
+
+-- A quests.png list row on a plain frame: Ink outline, the measured 5-stop blue face with darker
+-- ends, faint stripes, a darker bottom band and the light-blue rim (ConfirmDialog.rowRim, ZIndex
+-- 2). Row content goes at ZIndex 3+.
+function Look.row(frame: Frame)
+	local gradient = Widgets.fill(frame, Theme.card("row"))
+	gradient.Color = Look.sequence(MS.rowStops, MP.RowStops)
+	if frame:FindFirstChildOfClass("UIStroke") == nil then
+		Widgets.outline(frame)
+	end
+	Widgets.stripes(frame, MS.rowStripeTransparency)
+	local edges = Widgets.frame(frame, "Edges", UDim2.fromScale(1, 1), nil, Color3.new())
+	edges.ZIndex = 1
+	local shade = Instance.new("UIGradient")
+	shade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, MS.rowEdgeShade[1]),
+		NumberSequenceKeypoint.new(0.5, MS.rowEdgeShade[2]),
+		NumberSequenceKeypoint.new(1, MS.rowEdgeShade[3]),
+	})
+	shade.Parent = edges
+	local band = Widgets.frame(
+		frame,
+		"BottomBand",
+		UDim2.fromScale(1, MS.rowBandRatio),
+		UDim2.fromScale(0, 1),
+		Color.fromHex(MP.RowBand)
+	)
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.ZIndex = 1
+	ConfirmDialog.rowRim(frame)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -255,21 +368,26 @@ local function rowView(pool: { RowView }, parent: Instance, i: number): RowView
 	if existing then
 		return existing
 	end
-	local row = Widgets.frame(parent, "Row" .. i, UDim2.new(1, -8, 0, ROW_H), nil, Theme.Arcade.Trough)
+	-- A quests.png row: measured blue face, light-blue rim, the button inside the rim.
+	local row = Widgets.frame(parent, "Row" .. i, UDim2.new(1, -8, 0, ROW_H))
 	row.LayoutOrder = i
-	Widgets.outline(row, true)
-	local label = Widgets.label(row, "Text", "", 20, UDim2.new(1, -20, 1, 0), UDim2.fromOffset(12, 0), false)
+	Look.row(row)
+	local textPx = math.floor(ROW_H * MS.rowTitleRatio + 0.5)
+	local label =
+		Widgets.label(row, "Text", "", textPx, UDim2.new(1, -20, 1, 0), UDim2.fromOffset(ROW_INSET + 6, 0), true)
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.TextWrapped = false
+	label.ZIndex = 3
 	local action = ArcadeButton.new(row, {
 		name = "Action",
-		size = UDim2.fromOffset(ROW_BUTTON_W, ROW_H - 4),
-		position = UDim2.new(1, -ROW_BUTTON_W - 4, 0, 2),
+		size = UDim2.fromOffset(ROW_BUTTON_W, ROW_H - 2 * ROW_INSET),
+		position = UDim2.new(1, -ROW_BUTTON_W - ROW_INSET, 0, ROW_INSET),
 		variant = "green",
 		text = "",
 		textPx = 20,
 	})
+	action.button.ZIndex = 3
 	local view: RowView = { row = row, label = label, action = action, tap = nil }
 	trove:Connect(action.button.Activated, function()
 		local fn = view.tap
@@ -295,7 +413,7 @@ local function setRow(
 	view.row.Visible = true
 	view.label.Text = text
 	local hasButton = buttonText ~= nil
-	view.label.Size = UDim2.new(1, if hasButton then -ROW_BUTTON_W - 24 else -20, 1, 0)
+	view.label.Size = UDim2.new(1, if hasButton then -ROW_BUTTON_W - 3 * ROW_INSET - 6 else -2 * ROW_INSET - 6, 1, 0)
 	view.action.button.Visible = hasButton
 	view.action.setText(buttonText or "")
 	view.action.setVariant(variant or "green")
@@ -388,6 +506,7 @@ local function memberView(i: number): MemberView
 		size = UDim2.new(1 / Social.Party.MaxSize, -GAP, 1, -10),
 		iconScale = 0.4,
 	})
+	Look.card(card, "slate")
 	card.root.LayoutOrder = i
 	card.claim.setVariant("red")
 	card.hit.Selectable = false
@@ -785,12 +904,12 @@ local function buildInviteCard()
 	inviteGui.Enabled = false
 	trove:Add(stopScale)
 	trove:Add(inviteGui)
-	-- A small Window-style card: slate striped body, a tilted 🚩 over its corner, green Join! and
-	-- grey Not now.
-	inviteCard = Widgets.panel(canvas, "Invite", UDim2.fromOffset(INVITE_CARD_W, INVITE_CARD_H))
+	-- A small window card: the measured window body (prestige.png: grey rim, dark face), a tilted 🚩
+	-- over its corner, green Join! and grey Not now.
+	inviteCard = Widgets.frame(canvas, "Invite", UDim2.fromOffset(INVITE_CARD_W, INVITE_CARD_H))
 	inviteCard.AnchorPoint = Vector2.new(0.5, 0)
 	inviteCard.Position = UDim2.new(0.5, 0, 0, 90)
-	inviteCard.BackgroundTransparency = 0
+	ConfirmDialog.body(inviteCard)
 	local icon = Widgets.icon(inviteCard, "Icon", Glyphs.ActionIcon.flag, 44, UDim2.fromOffset(56, 56))
 	icon.root.Position = UDim2.fromOffset(-14, -18)
 	icon.root.Rotation = UI.Arcade.window.iconTilt

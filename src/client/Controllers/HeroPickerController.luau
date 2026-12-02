@@ -25,6 +25,8 @@ local Heroes = require(Shared.Config.Heroes)
 local Skills = require(Shared.Config.Skills)
 local SparksConfig = require(Shared.Config.Sparks)
 local UI = require(Shared.Config.UI)
+local Palette = require(Shared.Config.Palette)
+local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
@@ -37,6 +39,7 @@ local Text = require(UIFolder.Text)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local IconTile = require(UIFolder.IconTile)
 local RewardCard = require(UIFolder.RewardCard)
+local ConfirmDialog = require(UIFolder.ConfirmDialog)
 
 -- Local layout constants (not in Config/UI; reported as contract gaps).
 local VIEW_W = 220
@@ -69,7 +72,9 @@ local registry: Types.Registry
 local trove = Trove.new()
 local menu: Menu.Menu
 local viewport: HeroViewport.View
-local stage: Frame -- red hero card behind the viewport
+local stage: Frame -- the gear-panel-style stage behind the viewport (backpack.png)
+local plateCaption: TextLabel -- the hero's title on the name plate under the hero ("LEADER")
+local plateName: TextLabel -- the hero's name on it
 local column: ScrollingFrame
 local tiles: { SkillTile } = {}
 local detail: TextLabel
@@ -83,6 +88,87 @@ local switchingTo: string? = nil -- SwitchHero sent, waiting for HeroSwitched
 local switchingIsNew = false -- that hero had no save yet (the server creates it at L6)
 local refresh: () -> () -- forward declaration (build-time handlers call it)
 local stopSimpleGlow: (() -> ())? = nil
+
+---------------------------------------------------------------------------------------------
+-- Measured looks (UI_STYLE §6; values in UI.MenuScreens / Palette.MenuScreens, sampled pixel by
+-- pixel from the references). The kit's RewardCard has no rim, band or measured face and the kit
+-- has no list row, so these pieces live here until the kit grows them (reported as a kit gap).
+
+local MS = UI.MenuScreens
+local MP = Palette.MenuScreens :: any
+local Look = {}
+
+-- A vertical ColorSequence from stop positions and hex colors.
+function Look.sequence(stops: { number }, hexes: { string }): ColorSequence
+	local points = {}
+	for i, t in stops do
+		points[i] = ColorSequenceKeypoint.new(t, Color.fromHex(hexes[i]))
+	end
+	return ColorSequence.new(points)
+end
+
+-- The Palette.MenuScreens card key for a RewardCard variant ("green" turns teal under the
+-- red-green color-blind presets, like Theme.card("green")).
+function Look.cardKey(variant: string): string
+	local key = string.upper(string.sub(variant, 1, 1)) .. string.sub(variant, 2)
+	if MP["Card" .. key .. "Rim"] == nil then
+		return "Slate"
+	end
+	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
+	if key == "Green" and swaps and swaps.ArcadeCardGreenTop then
+		return "GreenTeal"
+	end
+	return key
+end
+
+-- daily-rewards.png card anatomy on a card-like frame (Ink outline already on it): the measured
+-- 5-stop face, the reference's stripe strength, a darker bottom band and a solid 3 pt light rim
+-- inside the outline. Returns paint(variant); a color-blind change repaints after the kit's own
+-- repaint (deferred), so the measured face always wins.
+function Look.face(root: GuiObject, variant: string): (string) -> ()
+	local shade = root:FindFirstChild("Shade")
+	local gradient = if shade and shade:IsA("UIGradient") then shade else Widgets.fill(root, Theme.card(variant))
+	local old = root:FindFirstChild("Stripes")
+	if old then
+		old:Destroy()
+	end
+	Widgets.stripes(root, MS.cardStripeTransparency)
+	local band =
+		Widgets.frame(root, "BottomBand", UDim2.fromScale(1, MS.cardBandRatio), UDim2.fromScale(0, 1), Color3.new())
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.ZIndex = 1
+	local r = MS.cardRimPx
+	local rim = Widgets.frame(root, "Rim", UDim2.new(1, -2 * r, 1, -2 * r), UDim2.fromOffset(r, r))
+	rim.ZIndex = 2
+	local rimStroke = Widgets.stroke(rim, r, Color3.new(1, 1, 1), 0)
+	rimStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	local current = variant
+	local function apply()
+		local key = Look.cardKey(current)
+		gradient.Color = Look.sequence(MS.cardStops, MP["Card" .. key .. "Stops"])
+		rimStroke.Color = Color.fromHex(MP["Card" .. key .. "Rim"])
+		band.BackgroundColor3 = Color.fromHex(MP["Card" .. key .. "Band"])
+	end
+	apply()
+	Widgets.onRepaint(root, function()
+		task.defer(apply)
+	end)
+	return function(v: string)
+		current = v
+		apply()
+	end
+end
+
+-- Dresses a kit RewardCard with Look.face; its setVariant keeps working and repaints both.
+function Look.card(card: RewardCard.RewardCard, variant: string)
+	local paint = Look.face(card.root, variant)
+	local kitSetVariant = card.setVariant
+	card.setVariant = function(v: string)
+		kitSetVariant(v)
+		paint(v)
+	end
+	card.setVariant(variant)
+end
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -244,12 +330,12 @@ local function buildTiles(order: number)
 end
 
 local function buildDetail(order: number)
-	-- The skill sentence sits on a dark inset so it reads on the striped window.
-	local inset = Widgets.frame(column, "DetailBox", UDim2.new(1, -8, 0, 64), nil, Theme.Arcade.Trough)
+	-- The skill sentence sits in an inner info panel (prestige.png) so it reads on the window.
+	local inset = ConfirmDialog.infoBox(column, "DetailBox", UDim2.new(1, -8, 0, 64))
 	inset.LayoutOrder = order
-	inset.BackgroundTransparency = 0.2
-	Widgets.outline(inset, true)
-	detail = Widgets.label(inset, "Detail", "", 19, UDim2.new(1, -16, 1, -8), UDim2.fromOffset(8, 4), false)
+	local pad = UI.DialogPanels.infoRimPx + 6
+	detail = Widgets.label(inset, "Detail", "", 19, UDim2.new(1, -2 * pad, 1, -8), UDim2.fromOffset(pad, 4), false)
+	detail.ZIndex = 3
 	detail.TextXAlignment = Enum.TextXAlignment.Left
 	detail.TextYAlignment = Enum.TextYAlignment.Top
 end
@@ -348,8 +434,9 @@ local function onHeroCard(card: HeroCardView)
 	end)
 end
 
--- One card per hero (UI_STYLE §6 "Hero"): CardRed when you can play it, CardSlate with a lock chip
--- when you cannot yet; the yellow highlight frame marks the hero you are playing.
+-- One card per hero (UI_STYLE §6 "Hero"), dressed like the reference cards (Look.card): red when
+-- you can play it, slate with a lock chip when you cannot yet; the yellow highlight frame marks the
+-- hero you are playing.
 local function buildHeroCards(order: number)
 	local row = Widgets.frame(column, "HeroCards", UDim2.new(1, -8, 0, HERO_CARD_H + 8))
 	row.LayoutOrder = order
@@ -365,6 +452,7 @@ local function buildHeroCards(order: number)
 			icon = Glyphs.skillIcon(heroId, "attack"),
 			iconScale = HERO_ICON_SCALE,
 		})
+		Look.card(card, "red")
 		card.label.TextSize = Theme.textSize(24)
 		Widgets.fit(card.label, card.label.TextSize)
 		card.icon.root.Position = UDim2.fromScale(0.5, 0.42)
@@ -472,6 +560,8 @@ refresh = function()
 		return
 	end
 	local def = heroDef(activeHeroId())
+	plateCaption.Text = string.upper(if def and def.title then Text.tr(def.title) else "")
+	plateName.Text = if def then def.name else "?"
 	menu.title.Text = Text.f(
 		"heroTitle",
 		if def then def.name else "?",
@@ -601,17 +691,62 @@ function HeroPickerController.Init(reg: Types.Registry)
 		controller = controller,
 		icon = "hero",
 	}, trove)
-	-- The turning hero stands on a red striped hero card (CardRed).
+	-- The turning hero stands on a panel built like backpack.png's gear panel: the measured 6-stop
+	-- face (lighter behind the hero), a 3 pt blue-grey rim with a 4 pt light strip under its top
+	-- edge, no stripes; the "LEADER / Necromancer" name plate under the hero.
 	stage = Widgets.frame(menu.body, "Stage", UDim2.new(0, VIEW_W, 1, 0), nil, Theme.White)
 	Widgets.outline(stage)
-	local stageFill = Widgets.fill(stage, Theme.card("red"))
-	Widgets.stripes(stage, UI.Arcade.stripeTransparencyBright)
-	Widgets.onRepaint(stage, function()
-		stageFill.Color = Theme.sequence(Theme.card("red"))
-	end)
-	viewport = HeroViewport.new(stage, UDim2.fromScale(1, 1), UDim2.new())
+	local stageFill = Widgets.fill(stage, Theme.card("row"))
+	stageFill.Color = Look.sequence(MS.heroStops, MP.HeroStops)
+	local rimPx = MS.heroRimPx
+	local rim = Widgets.frame(stage, "Rim", UDim2.new(1, -2 * rimPx, 1, -2 * rimPx), UDim2.fromOffset(rimPx, rimPx))
+	rim.ZIndex = 3
+	Widgets.stroke(rim, rimPx, Color.fromHex(MP.HeroRim), 0).LineJoinMode = Enum.LineJoinMode.Miter
+	local strip = Widgets.frame(
+		stage,
+		"TopStrip",
+		UDim2.new(1, -2 * rimPx, 0, MS.heroStripPx),
+		UDim2.fromOffset(rimPx, rimPx),
+		Color.fromHex(MP.HeroStrip)
+	)
+	strip.ZIndex = 3
+	local plateH, platePad = MS.heroPlateH, MS.heroPlatePad
+	viewport = HeroViewport.new(stage, UDim2.new(1, 0, 1, -plateH - 2 * platePad), UDim2.new())
 	viewport.frame.ZIndex = 2
 	trove:Add(viewport.destroy)
+	local plate = ConfirmDialog.plate(
+		stage,
+		"Plate",
+		UDim2.new(1, -2 * platePad, 0, plateH),
+		UDim2.new(0, platePad, 1, -plateH - platePad)
+	)
+	plate.ZIndex = 4
+	local P = UI.DialogPanels
+	plateCaption = Widgets.label(
+		plate,
+		"Caption",
+		"",
+		math.floor(plateH * P.plateCaptionRatio + 0.5),
+		UDim2.new(1, -12, 0.36, 0),
+		UDim2.new(0, 6, 0.1, 0),
+		false
+	)
+	plateCaption.TextColor3 = ConfirmDialog.PlateCaption
+	Widgets.noStroke(plateCaption)
+	plateName = Widgets.label(
+		plate,
+		"Name",
+		"",
+		math.floor(plateH * P.plateNameRatio + 0.5),
+		UDim2.new(1, -12, 0.5, 0),
+		UDim2.new(0, 6, 0.42, 0),
+		true
+	)
+	for _, l in { plateCaption, plateName } do
+		l.ZIndex = 3
+		l.TextWrapped = false
+		Widgets.fit(l, l.TextSize)
+	end
 
 	column = Instance.new("ScrollingFrame")
 	column.Name = "Column"

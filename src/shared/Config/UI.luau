@@ -378,6 +378,27 @@ local UI = {
 		cardDimTransparency = 0.63, -- claimed card: the rim drops to 0.63 x (#8A9BB3 -> #576270)
 		rowDimTransparency = 0.57, -- claimed row: the rim drops to 0.57 x (#5F78BF -> #36446B)
 		rowStripeTransparency = 0.96, -- row stripes: +4% white (cards keep the kit's)
+		-- Card faces glow in the middle (the face is about 1.5 x brighter there than at the edges):
+		-- the rim color laid over the face, peaking at glowX's center, strongest on the upper half
+		-- and gone by 90% down. glowBands = { from, to, peak opacity } down the card.
+		glowX = {
+			{ 0, 0 },
+			{ 0.12, 0.45 },
+			{ 0.24, 0.82 },
+			{ 0.35, 1 },
+			{ 0.65, 1 },
+			{ 0.76, 0.82 },
+			{ 0.88, 0.45 },
+			{ 1, 0 },
+		},
+		glowBands = {
+			{ 0, 0.45, 0.5 },
+			{ 0.45, 0.58, 0.42 },
+			{ 0.58, 0.66, 0.32 },
+			{ 0.66, 0.74, 0.22 },
+			{ 0.74, 0.82, 0.13 },
+			{ 0.82, 0.9, 0.05 },
+		},
 		cornerChipRatio = 0.21, -- the "?" chip: a grey mini button, 67 px on a 316 px card
 		cornerChipTextRatio = 0.6, -- its "?" glyph: 28 px tall in a 67 px chip
 		cornerChipBandRatio = 0.22, -- its dark band (13 of 59 px)

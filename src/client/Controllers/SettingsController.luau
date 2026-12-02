@@ -26,6 +26,8 @@ local Remotes = require(Shared.Net.Remotes)
 local ClientState = require(Shared.Net.ClientState)
 local UI = require(Shared.Config.UI)
 local Beta = require(Shared.Config.Beta)
+local Palette = require(Shared.Config.Palette)
+local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
@@ -43,6 +45,7 @@ local Tabs = require(UIFolder.Tabs)
 local ROW_H = 64 -- toggle rows
 local STEP_ROW_H = 84 -- step-track rows (name + value line, then the track)
 local TOGGLE_W = 140
+local ROW_INSET = 4 -- row edge to its toggle (inside the 3 pt rim)
 local TRACK_H = 34
 local TAB_H = UI.Arcade.tabs.height
 local FOOTER_H = 26
@@ -59,6 +62,54 @@ local KEY_NAMES: { [string]: string } = {
 	map = "actMap",
 	hero = "actHero",
 }
+
+-- Measured looks (UI_STYLE §6; values in UI.MenuScreens / Palette.MenuScreens, sampled pixel by
+-- pixel from the references). The kit's RewardCard has no rim, band or measured face and the kit
+-- has no list row, so these pieces live here until the kit grows them (reported as a kit gap).
+
+local MS = UI.MenuScreens
+local MP = Palette.MenuScreens :: any
+local Look = {}
+
+-- A vertical ColorSequence from stop positions and hex colors.
+function Look.sequence(stops: { number }, hexes: { string }): ColorSequence
+	local points = {}
+	for i, t in stops do
+		points[i] = ColorSequenceKeypoint.new(t, Color.fromHex(hexes[i]))
+	end
+	return ColorSequence.new(points)
+end
+
+-- A quests.png list row on a plain frame: Ink outline, the measured 5-stop blue face with darker
+-- ends, faint stripes, a darker bottom band and the light-blue rim (ConfirmDialog.rowRim, ZIndex
+-- 2). Row content goes at ZIndex 3+.
+function Look.row(frame: Frame)
+	local gradient = Widgets.fill(frame, Theme.card("row"))
+	gradient.Color = Look.sequence(MS.rowStops, MP.RowStops)
+	if frame:FindFirstChildOfClass("UIStroke") == nil then
+		Widgets.outline(frame)
+	end
+	Widgets.stripes(frame, MS.rowStripeTransparency)
+	local edges = Widgets.frame(frame, "Edges", UDim2.fromScale(1, 1), nil, Color3.new())
+	edges.ZIndex = 1
+	local shade = Instance.new("UIGradient")
+	shade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, MS.rowEdgeShade[1]),
+		NumberSequenceKeypoint.new(0.5, MS.rowEdgeShade[2]),
+		NumberSequenceKeypoint.new(1, MS.rowEdgeShade[3]),
+	})
+	shade.Parent = edges
+	local band = Widgets.frame(
+		frame,
+		"BottomBand",
+		UDim2.fromScale(1, MS.rowBandRatio),
+		UDim2.fromScale(0, 1),
+		Color.fromHex(MP.RowBand)
+	)
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.ZIndex = 1
+	ConfirmDialog.rowRim(frame)
+end
 
 type Row = {
 	kind: string, -- "cycle" | "glossary" | "keys"
@@ -265,15 +316,24 @@ local function setValue(row: Row, value: any)
 	refreshRows()
 end
 
--- A row strip: dark trough, Ink outline, the row name on the left.
+-- A row strip like the quests.png rows (Look.row): the row name on the left, sized like the
+-- reference row titles (UI.MenuScreens.rowTitleRatio of a toggle row).
 local function rowFrame(parent: Instance, order: number, height: number, name: string): (Frame, TextLabel)
-	local frame = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -12, 0, height), nil, Theme.Arcade.Trough)
+	local frame = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -12, 0, height))
 	frame.LayoutOrder = order
-	Widgets.outline(frame, true)
-	local label =
-		Widgets.label(frame, "Name", name, 22, UDim2.new(0.55, -14, 0, ROW_H - 4), UDim2.fromOffset(14, 2), true)
+	Look.row(frame)
+	local label = Widgets.label(
+		frame,
+		"Name",
+		name,
+		math.floor(ROW_H * MS.rowTitleRatio + 0.5),
+		UDim2.new(0.55, -14, 0, ROW_H - 4),
+		UDim2.fromOffset(14, 2),
+		true
+	)
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextWrapped = false
+	label.ZIndex = 3
 	Widgets.fit(label, label.TextSize)
 	return frame, label
 end
@@ -288,12 +348,13 @@ local function buildToggle(parent: Instance, order: number, row: Row): RowView
 	local frame = rowFrame(parent, order, ROW_H, Text.get(row.label))
 	local toggle = ArcadeButton.new(frame, {
 		name = "Toggle",
-		size = UDim2.fromOffset(TOGGLE_W, ROW_H - 8),
-		position = UDim2.new(1, -TOGGLE_W - 6, 0, 2),
+		size = UDim2.fromOffset(TOGGLE_W, ROW_H - 2 * ROW_INSET),
+		position = UDim2.new(1, -TOGGLE_W - ROW_INSET - 4, 0, ROW_INSET),
 		variant = "grey",
 		text = "",
 		textPx = 22,
 	})
+	toggle.button.ZIndex = 3
 	trove:Connect(toggle.button.Activated, function()
 		setValue(row, nextChoice(row))
 	end)
@@ -306,9 +367,11 @@ local function buildToggle(parent: Instance, order: number, row: Row): RowView
 	return { row = row, frame = frame, refresh = refresh }
 end
 
--- Chunky step track: one block per choice. Ordered choices (numbers, S/M/L) fill up to the value
--- like a slider; named choices (color help, shake) light only the chosen block. Tapping the value
--- word cycles, so the row still works as one big button.
+-- Chunky step track: one square block per choice, each built like the reference buttons (Ink
+-- outline, light bevel, even gradient, dark bottom band: Widgets.toyButton): green when lit, grey
+-- when not. Ordered choices (numbers, S/M/L) fill up to the value like a slider; named choices
+-- (color help, shake) light only the chosen block. Tapping the value word cycles, so the row still
+-- works as one big button.
 local function buildSteps(parent: Instance, order: number, row: Row): RowView
 	local frame = rowFrame(parent, order, STEP_ROW_H, Text.get(row.label))
 	local choiceList = row.choices :: { any }
@@ -319,6 +382,7 @@ local function buildSteps(parent: Instance, order: number, row: Row): RowView
 	value.BackgroundTransparency = 1
 	value.Size = UDim2.new(0.45, -8, 0, ROW_H - 26)
 	value.Position = UDim2.new(0.55, 0, 0, 4)
+	value.ZIndex = 3
 	value.Parent = frame
 	local valueLabel = Widgets.label(value, "Text", "", 22, UDim2.fromScale(1, 1), nil, true)
 	valueLabel.TextXAlignment = Enum.TextXAlignment.Right
@@ -330,48 +394,42 @@ local function buildSteps(parent: Instance, order: number, row: Row): RowView
 	end)
 
 	local track = Widgets.frame(frame, "Track", UDim2.new(1, -28, 0, TRACK_H), UDim2.new(0, 14, 1, -TRACK_H - 10))
+	track.ZIndex = 3
+	local gap = MS.stepGap
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
-	layout.Padding = UDim.new(0, 6)
+	layout.Padding = UDim.new(0, gap)
 	layout.Parent = track
 	local n = #choiceList
-	local steps: { { button: TextButton, fill: UIGradient } } = {}
+	local steps: { Widgets.ToyButton } = {}
 	for i, choice in choiceList do
-		local step = Instance.new("TextButton")
-		step.Name = "Step" .. i
-		step.Text = ""
-		step.AutoButtonColor = false
-		step.Size = UDim2.new(1 / n, -6 + 6 / n, 1, 0)
-		step.LayoutOrder = i
-		step.BackgroundColor3 = Color3.new(1, 1, 1)
-		step.BorderSizePixel = 0
-		Widgets.outline(step, true)
-		local fill = Widgets.fill(step, Theme.variant("grey"))
-		step.Parent = track
-		steps[i] = { button = step, fill = fill }
-		trove:Connect(step.Activated, function()
+		local step = Widgets.toyButton(
+			track,
+			"Step" .. i,
+			UDim2.new(1 / n, -gap + gap / n, 1, 0),
+			nil,
+			Theme.variant("grey").top,
+			"",
+			18
+		)
+		step.button.LayoutOrder = i
+		step.setVariant("grey")
+		steps[i] = step
+		trove:Connect(step.button.Activated, function()
 			setValue(row, choice)
 		end)
 	end
 
+	-- setVariant repaints itself on a color-blind change (the green moves to teal).
 	local function refresh()
 		valueLabel.Text = valueWord(row)
 		local index = currentIndex(row) or 0
-		local on, off = Theme.variant("green"), Theme.Arcade.Trough
 		for i, step in steps do
 			local lit = if ordered then i <= index else i == index
-			if lit then
-				step.button.BackgroundColor3 = Color3.new(1, 1, 1)
-				step.fill.Color = Theme.sequence(on)
-			else
-				step.button.BackgroundColor3 = off
-				step.fill.Color = ColorSequence.new(Color3.new(1, 1, 1))
-			end
+			step.setVariant(if lit then "green" else "grey")
 		end
 	end
 	refresh()
-	-- Color-blind presets swap the green: repaint the lit blocks.
-	Widgets.onRepaint(frame, refresh)
 	return { row = row, frame = frame, refresh = refresh }
 end
 
@@ -416,10 +474,27 @@ local function newPage(name: string): Frame
 	return page
 end
 
+-- An inner info panel like prestige.png's (ConfirmDialog.infoBox); the lines stack in a content
+-- frame so the panel's rim stays out of the list layout.
+local function infoPanel(parent: Instance, name: string, order: number, padding: number): (Frame, Frame)
+	local box = ConfirmDialog.infoBox(parent, name, UDim2.new(1, -12, 0, 0))
+	box.AutomaticSize = Enum.AutomaticSize.Y
+	box.LayoutOrder = order
+	local content = Widgets.frame(box, "Content", UDim2.fromScale(1, 0))
+	content.AutomaticSize = Enum.AutomaticSize.Y
+	content.ZIndex = 3
+	Widgets.padding(content, UI.DialogPanels.infoRimPx + 9)
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, padding)
+	layout.Parent = content
+	return box, content
+end
+
 local showTab: (tab: string) -> ()
 
 -- ⓘ word list (GDD §8): every player-facing word with one short line, never scrolls sideways.
--- Built once on first open; slate cards with a gold word and a white line.
+-- Built once on first open; info panels (prestige.png) with a gold word and a white line.
 local function showGlossary()
 	showingGlossary = true
 	for _, page in pages do
@@ -434,23 +509,17 @@ local function showGlossary()
 			showTab(currentTab)
 		end)
 		for i, entry in UI.Glossary do
-			local card = Widgets.panel(made, "Word" .. i, UDim2.new(1, -12, 0, 0))
-			card.AutomaticSize = Enum.AutomaticSize.Y
-			card.LayoutOrder = i
-			Widgets.padding(card, 10)
-			local stack = Instance.new("UIListLayout")
-			stack.SortOrder = Enum.SortOrder.LayoutOrder
-			stack.Parent = card
+			local _, card = infoPanel(made, "Word" .. i, i, 0)
 			local word = Widgets.label(card, "Word", Text.tr(entry.word), 22, UDim2.fromScale(1, 0), nil, true)
 			word.AutomaticSize = Enum.AutomaticSize.Y
 			word.TextXAlignment = Enum.TextXAlignment.Left
 			word.TextColor3 = Theme.Arcade.GoldText
-			word.ZIndex = 2
+			word.ZIndex = 3
 			local line = Widgets.label(card, "Text", Text.tr(entry.text), 18, UDim2.fromScale(1, 0), nil, false)
 			line.AutomaticSize = Enum.AutomaticSize.Y
 			line.TextXAlignment = Enum.TextXAlignment.Left
 			line.LayoutOrder = 1
-			line.ZIndex = 2
+			line.ZIndex = 3
 		end
 		glossaryPage = made
 		page = made
@@ -462,15 +531,7 @@ end
 
 -- Read-only list: the keys live in InputController (rebinding is not exposed yet; contract gap).
 local function addKeys(parent: Instance, order: number): number
-	local box = Widgets.frame(parent, "Keys", UDim2.new(1, -12, 0, 0), nil, Theme.Arcade.Trough)
-	box.AutomaticSize = Enum.AutomaticSize.Y
-	box.LayoutOrder = order
-	Widgets.outline(box, true)
-	Widgets.padding(box, 12)
-	local layout = Instance.new("UIListLayout")
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 4)
-	layout.Parent = box
+	local _, box = infoPanel(parent, "Keys", order, 4)
 	addLine(box, 0, Text.get("keysHeader"), 20, Theme.Arcade.GoldText)
 	for i, action in KEY_ACTIONS do
 		local pc = Glyphs.keyFor(action, "KeyboardMouse") or "-"
