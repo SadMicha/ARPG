@@ -194,7 +194,7 @@ local S: { [string]: string } = {
 	stashTab = "%d",
 
 	-- Hero screen (05 §5.2)
-	heroTitle = "HERO: %s, %s · Lv %d · %s %d",
+	heroTitle = "%s · Lv %d", -- the window title; Power sits in the status line
 	yourButtons = "YOUR BUTTONS",
 	switchHero = "SWITCH HERO",
 	sparkWaiting = "! Spark",
@@ -205,7 +205,7 @@ local S: { [string]: string } = {
 	tapToPlay = "Lv %d · Tap to play",
 	reachLevel = "Reach level %d to unlock",
 	startsAt = "Starts at level %d",
-	cooldownSeconds = "  ⟳ %d s",
+	cooldownSeconds = "  ⏱ %d s",
 	play = "Play",
 	yourHero = "Your hero!",
 

@@ -1,7 +1,7 @@
 # UI Style: "Chunky Arcade"
 
 > Status: v3.6 (2026-12-02; rule 13: the measured cards, rows, panels, chips, bar and window body). **The reference screenshots are the style guide.** Match them exactly in look (shapes, borders, fills, stripes, type), leaving out only their mechanics. When this doc and the references disagree, the references win. · Replaces the "toy box" look of `06` §8 for all 2D UI. The 3D world look is unchanged.
-> Source: the owner's reference screenshots of a popular Roblox idle game (Daily Rewards, Playtime Rewards, HUD, Prestige, Quests, Backpack). We take the **visual language** only. Every icon, name, layout detail and screen in Shardfall stays our own, and no mechanic is copied from the references.
+> Source: the owner's reference screenshots of a popular Roblox idle game (Daily Rewards, Playtime Rewards, HUD, Prestige, Quests, Backpack). Local copies (frames of every reference screen) live in `docs/refs/`, which git ignores: never commit them to this public repo. We take the **visual language** only. Every icon, name, layout detail and screen in Shardfall stays our own, and no mechanic is copied from the references.
 
 ## 0. The look in one sentence
 

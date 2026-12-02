@@ -2257,7 +2257,7 @@ local function refreshParty()
 			local colorHex = Palette.Party[math.clamp(m.colorIndex, 1, #Palette.Party)] or Palette.Party[1]
 			local color = Color.fromHex(colorHex)
 			row.portrait.BackgroundColor3 = color
-			row.portraitIcon.Text = Glyphs.skillIcon(m.heroId, "attack")
+			row.portraitIcon.Text = Glyphs.skillEmoji(m.heroId, "attack")
 			row.name.Text = string.format("%s · %s", m.name, Text.f("lvN", m.level))
 			row.name.TextColor3 = color
 			row.flag.Visible = party ~= nil and party.leaderUserId == m.userId

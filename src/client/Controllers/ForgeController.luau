@@ -548,7 +548,7 @@ end
 refreshCard = function()
 	local entry = findEntry(selectedId)
 	local profile = ClientState.get()
-	menu.setStatus(nil, Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(gold()))
+	menu.setStatus("gold", Damage.formatShort(gold()))
 	if entry == nil or profile == nil then
 		card.Visible = false
 		return

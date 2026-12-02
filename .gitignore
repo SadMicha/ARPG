@@ -37,3 +37,5 @@ assets/ui/preview/
 *.blend1
 # Slicer previews (scripts/icons/slice_sheets.py) are rebuilt on every run.
 assets/icons/_gen/preview_*.png
+# Third-party reference screenshots (style study only): never publish them in this public repo.
+docs/refs/

@@ -333,7 +333,7 @@ local function build()
 		variant = "blue",
 		text = Text.get("refresh"),
 		textPx = 20,
-		icon = "↻",
+		icon = "🔄",
 	})
 	trove:Connect(refreshButton.button.Activated, function()
 		playSound("UIClick")

@@ -355,7 +355,7 @@ local function newData(typeId: number, radius: number): ModelData
 	crown.TextColor3 = ELITE
 	crown.TextStrokeColor3 = INK
 	crown.TextStrokeTransparency = 0
-	crown.Text = "♛"
+	crown.Text = "👑"
 	crown.Visible = false
 	crown.Parent = plate
 
@@ -1558,7 +1558,7 @@ local function updatePlate(view: View)
 	d.crown.Visible = elite
 	if elite then
 		local mod = Enemies.Elite.Modifiers[view.variant]
-		d.crown.Text = if mod then "♛ " .. mod.name else "♛"
+		d.crown.Text = if mod then "👑 " .. mod.name else "👑"
 	end
 	d.hpBack.Visible = damaged or elite
 	d.hpFill.Size = UDim2.fromScale(math.clamp(view.hpFrac, 0, 1), 1)

@@ -22,6 +22,7 @@ local Widgets = require(script.Parent.Widgets)
 local Scale = require(script.Parent.Scale)
 local CloseButton = require(script.Parent.CloseButton)
 local WindowBody = require(script.Parent.WindowBody)
+local Glyphs = require(script.Parent.Glyphs)
 
 local WIN = UI.Arcade.window
 local PAD = WIN.pad
@@ -120,6 +121,26 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	status.ZIndex = 4
 	status.Visible = false
 	Widgets.fit(status, status.TextSize)
+	-- An icon key as the status prefix ("gold", "power", "clock") draws the icon (image or emoji)
+	-- just left of the drawn value, so a coin is a picture, never a font glyph.
+	local statusIcon =
+		Widgets.icon(panel, "StatusIcon", "gold", WIN.statusPx, UDim2.fromOffset(WIN.statusPx + 6, WIN.statusPx + 6))
+	statusIcon.root.AnchorPoint = Vector2.new(1, 0.5)
+	statusIcon.root.ZIndex = 4
+	statusIcon.image.ZIndex = 4
+	statusIcon.text.ZIndex = 4
+	statusIcon.root.Visible = false
+	local function placeStatusIcon()
+		local right = status.AbsolutePosition.X + status.AbsoluteSize.X - panel.AbsolutePosition.X
+		local scale = if panel.AbsoluteSize.X > 0 and panel.Size.X.Offset > 0
+			then panel.AbsoluteSize.X / panel.Size.X.Offset
+			else 1
+		local x = (right - status.TextBounds.X) / scale - 6
+		statusIcon.root.Position = UDim2.fromOffset(math.floor(x), math.floor(status.Size.Y.Offset / 2))
+	end
+	status:GetPropertyChangedSignal("TextBounds"):Connect(placeStatusIcon)
+	status:GetPropertyChangedSignal("AbsolutePosition"):Connect(placeStatusIcon)
+	status:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeStatusIcon)
 
 	-- The red square X built into the banner's right end (UI_STYLE §1.12): the shared CloseButton,
 	-- as tall as the banner, sharing its single outline.
@@ -357,7 +378,12 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		end,
 		setStatus = function(prefix: string?, value: string?)
 			local shown = prefix ~= nil or value ~= nil
-			status.Text = if shown then Widgets.goldRich(prefix or "", value) else ""
+			local iconKey = prefix ~= nil and value ~= nil and Glyphs.ActionIcon[prefix] ~= nil
+			statusIcon.root.Visible = shown and iconKey
+			if iconKey and prefix then
+				statusIcon.set(prefix)
+			end
+			status.Text = if shown then Widgets.goldRich(if iconKey then "" else prefix or "", value) else ""
 			if status.Visible ~= shown then
 				status.Visible = shown
 				placeHeader(compact)

@@ -746,7 +746,7 @@ refresh = function()
 	-- Your Gold in the banner: kids need it to know what they can afford (playtest 2026-12-01).
 	local profile = ClientState.get()
 	if profile then
-		menu.setStatus("🪙", Widgets.formatGrouped(profile.gold))
+		menu.setStatus("gold", Widgets.formatGrouped(profile.gold))
 	else
 		menu.setStatus(nil)
 	end

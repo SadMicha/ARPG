@@ -61,11 +61,11 @@ local ActionIcon: { [string]: string } = {
 	unlock = "🔓",
 	lock = "🔒",
 	power = "⚡",
-	gold = "🪙",
+	gold = "💰", -- text fallback only: the icon is the painted coin (AssetIds.Icons.gold)
 	heart = "♥",
 	boss = "💀",
 	info = "💬",
-	spark = "✦",
+	spark = "✨",
 	flag = "🚩", -- party leader (crowns are only for Elites)
 	ring = "◎", -- a fallen ally waits in a revive ring
 	map = "🗺️",
@@ -97,7 +97,7 @@ local ActionIcon: { [string]: string } = {
 	leaderboard = "🏆",
 	settings = "⚙️",
 	adventure = "⚔️",
-	sparks = "✦",
+	sparks = "✨",
 	potion = "🧪",
 	chest = "🧰",
 	skull = "💀",
@@ -105,7 +105,7 @@ local ActionIcon: { [string]: string } = {
 	room = "🚪",
 	-- v2 kit: coin (drawn in code by Widgets.icon until an image exists) and the gear slots
 	-- (ItemSlot.setEmpty), so illustrated slot icons can replace the emoji via AssetIds.Icons.
-	coin = "🪙",
+	coin = "💰",
 	weapon = "🔨",
 	helmet = "⛑️",
 	armor = "🛡️",
@@ -132,17 +132,43 @@ function Glyphs.slotKey(slot: string): string
 	return if ActionIcon[key] then key else (SlotIcon[slot] or "?")
 end
 
--- Per-hero skill icons (emoji stand-ins until AssetIds.Images exist). Dodge is the same for all.
+-- Per-hero skill icons: the emoji stand-in (for plain text) and the painted AssetIds.Images key.
+-- Dodge is the same for all.
 local HeroSkillIcon: { [string]: { [string]: string } } = {
 	brann = { attack = "🔨", skill1 = "💥", skill2 = "⚒️", super = "🌀" },
 	mox = { attack = "🔧", skill1 = "📡", skill2 = "🧲", super = "🤖" },
 	vela = { attack = "🏹", skill1 = "🌧️", skill2 = "🤸", super = "✨" },
 }
+local HeroSkillImage: { [string]: { [string]: string } } = {
+	brann = { attack = "SkillHammer", skill1 = "SkillLeap", skill2 = "SkillAnvil", super = "SkillStorm" },
+	mox = { attack = "SkillWrench", skill1 = "SkillTurret", skill2 = "SkillMine", super = "SkillGizmo" },
+	vela = { attack = "SkillBow", skill1 = "SkillRain", skill2 = "SkillHop", super = "SkillStars" },
+}
+-- Image keys Glyphs.resolve accepts besides the ActionIcon keys, with their emoji fallback.
+local ImageEmoji: { [string]: string } = {}
+for heroId, set in HeroSkillImage do
+	for slot, key in set do
+		ImageEmoji[key] = HeroSkillIcon[heroId][slot]
+	end
+end
 
-function Glyphs.skillIcon(heroId: string, slot: string): string
+-- The skill's emoji, for plain text (a TextLabel cannot show an image).
+function Glyphs.skillEmoji(heroId: string, slot: string): string
 	local set = HeroSkillIcon[heroId]
 	local icon = set and set[slot]
 	return icon or ActionIcon[slot] or "?"
+end
+
+-- The skill's icon key for Widgets.icon / IconView.set: the painted skill image, emoji fallback.
+function Glyphs.skillIcon(heroId: string, slot: string): string
+	local set = HeroSkillImage[heroId]
+	local key = set and set[slot]
+	if key and (AssetIds.Images :: any)[key] ~= 0 then
+		return key
+	end
+	local emoji = HeroSkillIcon[heroId] and HeroSkillIcon[heroId][slot]
+	-- Dodge (and any slot without a hero icon) is an ActionIcon key, so AssetIds.Icons applies.
+	return emoji or (if ActionIcon[slot] then slot else "?")
 end
 
 -- Bonus room kinds (Protocol.BonusKind values).
@@ -173,6 +199,11 @@ Glyphs.StationIcon = {
 -- slot in Assets/AssetIds.Icons (0 = use the emoji); anything else is shown as literal text, so
 -- callers may pass an emoji directly.
 function Glyphs.resolve(key: string): (string?, string)
+	local imageEmoji = ImageEmoji[key]
+	if imageEmoji then
+		local imageId = (AssetIds.Images :: any)[key]
+		return AssetIds.content(if type(imageId) == "number" then imageId else nil), imageEmoji
+	end
 	local emoji = ActionIcon[key] or key
 	local id = (AssetIds.Icons :: any)[key]
 	if type(id) == "number" then

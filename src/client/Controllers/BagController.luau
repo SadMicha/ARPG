@@ -1164,7 +1164,7 @@ refreshAll = function()
 		return -- open() refreshes everything
 	end
 	local profile = ClientState.get()
-	Ui.menu.setStatus(nil, Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(if profile then profile.gold else 0))
+	Ui.menu.setStatus("gold", Damage.formatShort(if profile then profile.gold else 0))
 	Ui.tabs.buttons.stash.button.Visible = stashAccess
 	if stashMode then
 		-- Stash mode: the row over the Bag grid shows how full the Bag is.
