@@ -186,13 +186,14 @@ Glyphs.TwistIcon = {
 } :: { [string]: string }
 
 -- Station icons for markers, prompts and the hero screen (Protocol.StationId keys).
+-- Icon keys (not emoji), so the 3D station signs show the same painted icons as the HUD dock.
 Glyphs.StationIcon = {
-	map = ActionIcon.map,
-	hero = ActionIcon.hero,
-	stash = ActionIcon.stash,
-	board = ActionIcon.board,
-	forge = ActionIcon.forge,
-	shop = ActionIcon.shop,
+	map = "map",
+	hero = "hero",
+	stash = "stash",
+	board = "board",
+	forge = "forge",
+	shop = "shop",
 } :: { [string]: string }
 
 -- Icon for a kit slot: (image content or nil, emoji fallback). `key` is an ActionIcon key with a
@@ -203,6 +204,11 @@ function Glyphs.resolve(key: string): (string?, string)
 	if imageEmoji then
 		local imageId = (AssetIds.Images :: any)[key]
 		return AssetIds.content(if type(imageId) == "number" then imageId else nil), imageEmoji
+	end
+	local imageId = (AssetIds.Images :: any)[key]
+	if type(imageId) == "number" and imageId ~= 0 then
+		-- Any uploaded image key ("OrbPrism", "IconGem") works as an icon; "✨" if it fails to load.
+		return AssetIds.content(imageId), "✨"
 	end
 	local emoji = ActionIcon[key] or key
 	local id = (AssetIds.Icons :: any)[key]

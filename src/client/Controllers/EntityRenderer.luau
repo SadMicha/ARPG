@@ -55,6 +55,7 @@ local UI = require(Shared.Config.UI)
 local Color = require(Shared.Util.Color)
 local Pool = require(Shared.Util.Pool)
 local Trove = require(Shared.Util.Trove)
+local Widgets = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Widgets"))
 
 -- Local constants (not design numbers; reported as gaps where relevant).
 -- Grouped in one table: this file sits near Luau's 200-locals-per-scope limit.
@@ -217,6 +218,7 @@ local INK = Color.fromHex(Palette.Ink)
 local ELITE = Color.fromHex(Palette.ElitePurple)
 local RED = Color.fromHex(Palette.DangerRed)
 local CYAN = Color.fromHex(Palette.PlayerCyan)
+local ENEMY_RED = Color.fromHex(Palette.DangerRed) -- enemy Health, like the reference plates
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -375,19 +377,27 @@ local function newData(typeId: number, radius: number): ModelData
 	local hpBack = Instance.new("Frame")
 	hpBack.Name = "HpBack"
 	hpBack.AnchorPoint = Vector2.new(0.5, 1)
-	hpBack.Position = UDim2.fromScale(0.5, 1)
-	hpBack.Size = UDim2.new(0.6, 0, 0, 8)
-	hpBack.BackgroundColor3 = INK
+	-- The same bar anatomy as the HUD's Health bar (Widgets.bar): Ink outline, dark trough, a fill
+	-- with a light top line and a dark bottom band (UI_STYLE §1.13).
+	hpBack.Position = UDim2.new(0.5, 0, 1, -2)
+	hpBack.Size = UDim2.new(0.6, 0, 0, 12)
 	hpBack.BorderSizePixel = 0
 	hpBack.Visible = false
 	hpBack.Parent = plate
+	Widgets.barTrough(hpBack)
+	local hpStroke = Instance.new("UIStroke")
+	hpStroke.Color = INK
+	hpStroke.Thickness = 2
+	hpStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	hpStroke.Parent = hpBack
 
 	local hpFill = Instance.new("Frame")
 	hpFill.Name = "Fill"
 	hpFill.Size = UDim2.fromScale(1, 1)
-	hpFill.BackgroundColor3 = Color.fromHex(Palette.Text)
+	hpFill.BackgroundColor3 = ENEMY_RED
 	hpFill.BorderSizePixel = 0
 	hpFill.Parent = hpBack
+	Widgets.barFace(hpFill, 2)
 
 	return {
 		typeId = typeId,
@@ -1562,7 +1572,7 @@ local function updatePlate(view: View)
 	end
 	d.hpBack.Visible = damaged or elite
 	d.hpFill.Size = UDim2.fromScale(math.clamp(view.hpFrac, 0, 1), 1)
-	d.hpFill.BackgroundColor3 = if elite then ELITE else Color.fromHex(Palette.Text)
+	d.hpFill.BackgroundColor3 = if elite then ELITE else ENEMY_RED
 	d.plate.Enabled = elite or damaged
 end
 

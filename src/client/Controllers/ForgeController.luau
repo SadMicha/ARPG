@@ -135,6 +135,14 @@ local function toast(text: string, icon: string?)
 	end
 end
 
+-- A pickup goes to the HUD's corner loot feed, not the big toast.
+local function loot(text: string, icon: string?)
+	local HUD = controller("HUDController")
+	if HUD and HUD.loot then
+		HUD.loot(text, icon)
+	end
+end
+
 local function fireIntent(action: number, arg: any)
 	Remotes.wait().Intent:FireServer(action, arg)
 end
@@ -939,7 +947,7 @@ function ForgeController.Start()
 	trove:Add(StateEvents.on(E.Orbs, function(ev)
 		local def = orbDef(ev.key)
 		if def and type(ev.delta) == "number" and ev.delta > 0 then
-			toast(Text.f("orbGained", ev.delta, def.name), "info")
+			loot(Text.f("orbGained", ev.delta, def.name), def.icon)
 		end
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function()

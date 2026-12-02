@@ -692,17 +692,70 @@ export type Bar = {
 	set: (fraction: number, text: string?) -> (),
 }
 
--- Chunky bar (Health, XP, timers): dark trough, Ink outline, flat striped fill (no gloss band) and
--- a white "trail" that catches up (shows chunks of damage). Text is a stroked Montserrat number.
--- Square corners (UI_STYLE v3).
+-- The measured bar anatomy (UI_STYLE §1.13, quests.png) for any fill color: an even gradient from a
+-- lighter top to the color, a light line along the top and a darker band along the bottom, with no
+-- stripes. It reads `fill.BackgroundColor3` and repaints when that changes, so callers keep setting
+-- the fill's color as before (Health, XP, enemy plates). `linePx` defaults to UI.Arcade.Bar.linePx.
+function Widgets.barFace(fill: Frame, linePx: number?)
+	local z = fill.ZIndex
+	local face = Instance.new("Frame")
+	face.Name = "Face"
+	face.BorderSizePixel = 0
+	face.Size = UDim2.fromScale(1, 1)
+	face.BackgroundColor3 = WHITE
+	face.ZIndex = z
+	face.Parent = fill
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = 90
+	gradient.Parent = face
+	local line = Instance.new("Frame")
+	line.Name = "Line"
+	line.BorderSizePixel = 0
+	line.Size = UDim2.new(1, 0, 0, linePx or ARCADE.Bar.linePx)
+	line.ZIndex = z
+	line.Parent = face
+	local band = Instance.new("Frame")
+	band.Name = "Band"
+	band.BorderSizePixel = 0
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.Position = UDim2.fromScale(0, 1)
+	band.Size = UDim2.fromScale(1, ARCADE.Bar.bandRatio)
+	band.ZIndex = z
+	band.Parent = face
+	local function paint()
+		local c = fill.BackgroundColor3
+		gradient.Color = ColorSequence.new(c:Lerp(WHITE, 0.25), c)
+		line.BackgroundColor3 = c:Lerp(WHITE, 0.6)
+		band.BackgroundColor3 = c:Lerp(Color3.new(0, 0, 0), 0.4)
+	end
+	paint()
+	fill:GetPropertyChangedSignal("BackgroundColor3"):Connect(paint)
+end
+
+-- The measured trough (quests.png): dark, lightening downward. Turns `frame` white and lets a
+-- UIGradient carry the colors.
+function Widgets.barTrough(frame: GuiObject)
+	local bar = (Palette.Arcade :: any).Bar
+	frame.BackgroundColor3 = WHITE
+	frame.BackgroundTransparency = 0
+	local g = Instance.new("UIGradient")
+	g.Name = "Trough"
+	g.Rotation = 90
+	g.Color = ColorSequence.new(Theme.hex(bar.TroughTop), Theme.hex(bar.TroughBottom))
+	g.Parent = frame
+end
+
+-- Chunky bar (Health, XP, timers, the boss bar): the same anatomy as ProgressBar (Ink outline, dark
+-- trough, a fill with a light top line, an even gradient and a dark bottom band, no stripes) in any
+-- color, plus a white "trail" that catches up (shows chunks of damage). Square corners.
 function Widgets.bar(parent: Instance?, name: string, size: UDim2, position: UDim2?, color: Color3, textPx: number): Bar
 	local frame = Widgets.frame(parent, name, size, position, Theme.Arcade.Trough)
-	frame.BackgroundTransparency = 0
-	Widgets.outline(frame, true)
+	Widgets.barTrough(frame)
+	local tall = size.Y.Offset >= 24
+	Widgets.stroke(frame, if tall then ARCADE.Bar.outlinePx else ARCADE.outlineSmallPx, Theme.Arcade.Ink)
 	local trail = Widgets.frame(frame, "Trail", UDim2.fromScale(1, 1), nil, Theme.White)
 	local fill = Widgets.frame(frame, "Fill", UDim2.fromScale(1, 1), nil, color)
-	Widgets.shade(fill)
-	Widgets.stripes(fill, ARCADE.stripeTransparencyBright)
+	Widgets.barFace(fill, if tall then ARCADE.Bar.linePx else 2)
 	local text = Widgets.label(frame, "Text", "", textPx, UDim2.fromScale(1, 1), nil, true)
 	text.ZIndex = 3
 	local lastFraction = 1
