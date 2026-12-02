@@ -23,9 +23,7 @@ local Hub = require(Shared.Config.Hub)
 local AntiCheat = require(Shared.Config.AntiCheat)
 local UI = require(Shared.Config.UI)
 local Progression = require(Shared.Config.Progression)
-local Palette = require(Shared.Config.Palette)
 local Trove = require(Shared.Util.Trove)
-local Color = require(Shared.Util.Color)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
@@ -35,6 +33,7 @@ local Menu = require(UIFolder.Menu)
 local Tabs = require(UIFolder.Tabs)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local ProgressBar = require(UIFolder.ProgressBar)
+local ListRow = require(UIFolder.ListRow)
 local RewardChip = require(UIFolder.RewardChip)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps). The row layout is the
@@ -70,8 +69,6 @@ local L = {
 }
 local CHIPS_W = L.CHIP * 2 + L.CHIP_GAP
 local RIGHT_W = L.RIGHT_PAD + L.BUTTON_W + L.BLOCK_GAP + CHIPS_W + L.BLOCK_GAP
-local SC = UI.ScreenCards
-local PC = Palette.ScreenCards
 
 -- A goal icon per counter key (Glyphs keys or emoji).
 local GOAL_ICON: { [string]: string } = {
@@ -217,144 +214,10 @@ end
 ---------------------------------------------------------------------------------------------
 -- Rows (pooled: built once, re-set on every refresh)
 
--- Measured skins (UI_STYLE §6, quests.png). The kit's rows, chips and bars are close but not the
--- reference (kit gaps): rows get the sampled 5-stop face, a light rim and a dark bottom band;
--- chips an Ink / colored frame / Ink build with a soft glow; the bar a light top line, an even
--- fill with a dark bottom band and no stripes, over a trough that lightens downward.
-
-local function greenSwapped(): boolean
-	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
-	return swaps ~= nil and swaps.ArcadeGreenTop ~= nil
-end
-
-local function stopSequence(hexes: { string }, at: { number }?): ColorSequence
-	local points = {}
-	for i, hex in hexes do
-		local t = if at then at[i] else (i - 1) / math.max(1, #hexes - 1)
-		table.insert(points, ColorSequenceKeypoint.new(t, Color.fromHex(hex)))
-	end
-	return ColorSequence.new(points)
-end
-
-local function solidStroke(parent: Instance, px: number, color: Color3, transparency: number?): UIStroke
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = px
-	stroke.Color = color
-	stroke.Transparency = transparency or 0
-	stroke.LineJoinMode = Enum.LineJoinMode.Miter
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = parent
-	return stroke
-end
-
--- Reward chip (quests.png "183ac", "x10"): Ink, a colored frame lit top to bottom, a 1 px Ink
--- line, a flat dark face, and a soft glow of the frame color just outside.
-local function skinChip(chip: RewardChip.RewardChip, kind: string)
-	local root, side = chip.root, L.CHIP
-	local ink = math.floor(side * SC.chipInkRatio + 0.5)
-	local framePx = math.max(2, math.floor(side * SC.chipFrameRatio + 0.5))
-	local inner = root:FindFirstChild("Inner")
-	if inner == nil or not inner:IsA("Frame") then
-		return
-	end
-	local kitStroke = inner:FindFirstChildOfClass("UIStroke")
-	if kitStroke then
-		kitStroke.Enabled = false
-	end
-	local kitFill = inner:FindFirstChild("Shade")
-	if kitFill then
-		kitFill:Destroy()
-	end
-	local o = ink + framePx + 1
-	inner.Position = UDim2.fromOffset(o, o)
-	inner.Size = UDim2.new(1, -2 * o, 1, -2 * o)
-	inner.BackgroundColor3 = Color.fromHex(if kind == "item" then PC.ChipItemFace else PC.ChipGoldFace)
-	local frame =
-		Widgets.frame(root, "Frame", UDim2.new(1, -2 * (o - 1), 1, -2 * (o - 1)), UDim2.fromOffset(o - 1, o - 1))
-	frame.Active = false
-	local frameStroke = solidStroke(frame, framePx, Color3.new(1, 1, 1))
-	local frameGradient = Instance.new("UIGradient")
-	frameGradient.Rotation = 90
-	frameGradient.Color = stopSequence(if kind == "item" then PC.ChipItemFrame else PC.ChipGoldFrame)
-	frameGradient.Parent = frameStroke
-	local glowColor = Color.fromHex(if kind == "item" then PC.ChipItemFrame[1] else PC.ChipGoldFrame[1])
-	solidStroke(root, SC.chipGlowPx[1], glowColor, SC.chipGlowTransparency[1])
-	local outer = Widgets.frame(root, "Glow", UDim2.fromScale(1, 1))
-	outer.Active = false
-	solidStroke(outer, SC.chipGlowPx[2], glowColor, SC.chipGlowTransparency[2])
-end
-
--- Progress bar (quests.png): 4 pt Ink, a 3 pt light line along the fill's top, an even green
--- fill, a dark band along its bottom (16%), no stripes; the trough lightens downward.
-local function skinBar(bar: ProgressBar.ProgressBar)
-	local root, fill = bar.root, bar.fill
-	local outline = root:FindFirstChildOfClass("UIStroke")
-	if outline then
-		outline.Thickness = SC.barOutlinePx
-	end
-	root.BackgroundColor3 = Color3.new(1, 1, 1)
-	local trough = Instance.new("UIGradient")
-	trough.Rotation = 90
-	trough.Color = ColorSequence.new(Color.fromHex(PC.TroughTop), Color.fromHex(PC.TroughBottom))
-	trough.Parent = root
-	local stripes = fill:FindFirstChild("Stripes")
-	if stripes then
-		stripes:Destroy()
-	end
-	local face = fill:FindFirstChild("Shade")
-	local line = Widgets.frame(fill, "Line", UDim2.new(1, 0, 0, SC.barLinePx), nil, Color3.new(1, 1, 1))
-	line.Active = false
-	local band = Widgets.frame(fill, "Band", UDim2.fromScale(1, SC.barBandRatio), nil, Color3.new(1, 1, 1))
-	band.AnchorPoint = Vector2.new(0, 1)
-	band.Position = UDim2.fromScale(0, 1)
-	band.Active = false
-	local bandGradient = Instance.new("UIGradient")
-	bandGradient.Rotation = 90
-	bandGradient.Parent = band
-	local function paint()
-		local cb = greenSwapped()
-		local inside = SC.barLinePx / math.max(1, L.BAR_H)
-		local stops: { string } = if cb then PC.BarStopsCB else PC.BarStops
-		local points = { ColorSequenceKeypoint.new(0, Color.fromHex(stops[1])) }
-		for i, hex in stops do
-			local t = inside + (1 - inside - SC.barBandRatio) * (i - 1) / (#stops - 1)
-			table.insert(points, ColorSequenceKeypoint.new(t, Color.fromHex(hex)))
-		end
-		table.insert(points, ColorSequenceKeypoint.new(1, Color.fromHex(stops[#stops])))
-		if face and face:IsA("UIGradient") then
-			face.Color = ColorSequence.new(points)
-		end
-		line.BackgroundColor3 = Color.fromHex(if cb then PC.BarLineCB else PC.BarLine)
-		bandGradient.Color = stopSequence(if cb then PC.BarBandCB else PC.BarBand)
-	end
-	paint()
-	-- Registered after the bar's own repaint, so the measured fill wins after a color-blind change.
-	Widgets.onRepaint(root, paint)
-end
-
 local function makeRow(i: number): RowView
-	local root = Widgets.frame(list, "Row" .. i, UDim2.new(1, -8, 0, L.ROW_H), nil, Color3.new(1, 1, 1))
-	Widgets.outline(root)
-	-- Blue-slate rows like the Quests reference (UI_STYLE §6 Daily Goals), sampled: 5-stop face,
-	-- faint stripes, a 3 pt light rim and a 3 pt darker band along the bottom.
-	local gradient = Widgets.fill(root, Theme.card("row"))
-	gradient.Color = stopSequence(PC.RowStops, SC.rowStopAt)
-	Widgets.stripes(root, SC.rowStripeTransparency)
-	local rimFrame =
-		Widgets.frame(root, "Rim", UDim2.new(1, -2 * SC.rimPx, 1, -2 * SC.rimPx), UDim2.fromOffset(SC.rimPx, SC.rimPx))
-	rimFrame.Active = false
-	rimFrame.ZIndex = 2
-	solidStroke(rimFrame, SC.rimPx, Color.fromHex(PC.CardRims.row))
-	local shade = Widgets.frame(
-		root,
-		"BottomShade",
-		UDim2.new(1, -2 * SC.rimPx, 0, SC.rowShadePx),
-		UDim2.new(0, SC.rimPx, 1, -SC.rimPx),
-		Color3.new(0, 0, 0)
-	)
-	shade.AnchorPoint = Vector2.new(0, 1)
-	shade.BackgroundTransparency = SC.shadeTransparency
-	shade.Active = false
+	-- A quests.png list row (UI_STYLE §6 Daily Goals): the kit's measured ListRow.
+	local row = ListRow.new(list, { name = "Row" .. i, size = UDim2.new(1, -8, 0, L.ROW_H) })
+	local root = row.root
 
 	-- Icon in a framed square on the left (3 pt Ink edge, like the reference's art box).
 	local iconBox = Widgets.frame(
@@ -388,12 +251,11 @@ local function makeRow(i: number): RowView
 
 	local bar = ProgressBar.new(root, {
 		name = "Progress",
-		size = UDim2.new(1, -left - RIGHT_W - SC.barOutlinePx, 0, L.BAR_H),
+		size = UDim2.new(1, -left - RIGHT_W - UI.Arcade.Bar.outlinePx, 0, L.BAR_H),
 		position = UDim2.fromOffset(left, L.BAR_Y),
 		textPx = L.BAR_PX,
 	})
 	bar.root.ZIndex = 3
-	skinBar(bar)
 
 	local chips = Widgets.frame(
 		root,
@@ -410,8 +272,6 @@ local function makeRow(i: number): RowView
 	chipList.Parent = chips
 	local item = RewardChip.new(chips, { name = "Item", kind = "item", icon = "✨", size = L.CHIP, layoutOrder = 1 })
 	local gold = RewardChip.new(chips, { name = "Gold", kind = "gold", icon = "gold", size = L.CHIP, layoutOrder = 2 })
-	skinChip(item, "item")
-	skinChip(gold, "gold")
 
 	local buttonSize = UDim2.fromOffset(L.BUTTON_W, L.BUTTON_H)
 	local buttonPos = UDim2.new(1, -L.BUTTON_W - L.RIGHT_PAD, 0.5, -L.BUTTON_H / 2)
@@ -426,9 +286,7 @@ local function makeRow(i: number): RowView
 
 	-- Claimed rows dim everything (rim and art too) to the measured 0.57 and keep a white
 	-- "✓ CLAIMED!" where the button was.
-	local dim = Widgets.frame(root, "Dim", UDim2.fromScale(1, 1), nil, Theme.Arcade.Dim)
-	dim.BackgroundTransparency = SC.rowDimTransparency
-	dim.ZIndex = 10
+	local dim = row.dim
 	local claimed = Widgets.label(root, "Claimed", "", L.CLAIMED_PX, buttonSize, buttonPos, true)
 	claimed.ZIndex = 11
 	claimed.TextWrapped = false

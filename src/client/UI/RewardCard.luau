@@ -1,8 +1,10 @@
 --!strict
--- RewardCard (UI_STYLE §4): a colored striped card (green / purple / red / slate) with a top label,
--- a centered icon, an optional gold subtitle and one footer: a day/step label, a countdown, a green
--- CLAIM button, or a dimmed overlay with "✓ CLAIMED!". Optional yellow highlight frame ("today",
--- "next", "best") and a small "?" corner chip. Screens with many cards pool them (Util/Pool) and
+-- RewardCard (UI_STYLE §4, §1.13): a colored card (green / purple / red / slate) in the measured
+-- reference look (CardFace: the light rim, a face brightest in the middle with darker sides, soft
+-- wide stripes, the dark bottom band), with a top label, a centered icon, an optional gold
+-- subtitle and one footer: a day/step label, a green CLAIM button, or the claimed dim with
+-- "✓ CLAIMED!". Optional "today" / "best" frame (#FFF27A, just outside the outline) and a "?"
+-- corner chip built like a grey mini button. Screens with many cards pool them (Util/Pool) and
 -- re-set them; every setter is cheap and allocation-free after build.
 --
 --   local card = RewardCard.new(grid, { name = "Day1", size = UDim2.fromOffset(150, 190),
@@ -16,12 +18,14 @@ local UI = require(Shared.Config.UI)
 
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
+local CardFace = require(script.Parent.CardFace)
 local Badge = require(script.Parent.Badge)
 local ArcadeButton = require(script.Parent.ArcadeButton)
 local Scale = require(script.Parent.Scale)
 
 local A = UI.Arcade
 local CFG = A.card
+local FACE = A.CardFaces
 local CHECK = "✓ "
 
 local RewardCard = {}
@@ -50,6 +54,7 @@ export type RewardCard = {
 	footer: TextLabel, -- day / gold / claimed text
 	claim: ArcadeButton.ArcadeButton, -- shown by setFooter("claim", text)
 	badge: Badge.Badge,
+	face: CardFace.CardFace,
 	setVariant: (variant: string) -> (),
 	setLabel: (text: string) -> (),
 	setIcon: (icon: string) -> (),
@@ -60,11 +65,8 @@ export type RewardCard = {
 }
 
 function RewardCard.new(parent: Instance?, opts: Options): RewardCard
-	local variant = opts.variant or "slate"
 	local root = Widgets.frame(parent, opts.name, opts.size, opts.position, Color3.new(1, 1, 1))
-	Widgets.outline(root)
-	local gradient = Widgets.fill(root, Theme.card(variant))
-	Widgets.stripes(root, A.stripeTransparencyBright)
+	local face = CardFace.apply(root, opts.variant or "slate", "card")
 
 	local hit = Instance.new("TextButton")
 	hit.Name = "Hit"
@@ -76,12 +78,8 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 	hit.ZIndex = 1
 	hit.Parent = root
 
-	-- Yellow frame drawn ON the card's outline (it hugs the card like the reference's "today" frame:
-	-- no gap, never reaching past the Ink outline into a neighbour). A Border stroke of the outline's
-	-- width on a frame the card's size paints exactly over the Ink outline.
-	local highlight = Widgets.frame(root, "Highlight", UDim2.fromScale(1, 1))
-	Widgets.stroke(highlight, math.max(CFG.highlightPx, A.outlinePx), Theme.Arcade.Highlight)
-	highlight.ZIndex = 12
+	-- The "today" / "best" frame, just outside the outline (CardFace.highlight).
+	local highlight = CardFace.highlight(root, 12)
 
 	local label = Widgets.label(
 		root,
@@ -148,11 +146,6 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 	end
 	root:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
 
-	-- Dim overlay for claimed / locked cards.
-	local dim = Widgets.frame(root, "Dim", UDim2.fromScale(1, 1), nil, Theme.Arcade.Dim)
-	dim.BackgroundTransparency = A.dimTransparency
-	dim.ZIndex = 10
-
 	local footer = Widgets.label(
 		root,
 		"Footer",
@@ -176,23 +169,63 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 	})
 	claim.button.ZIndex = 11
 
+	-- The "?" chip (daily-rewards.png "Mythic Hero"): a grey mini button (Ink, a light inner frame
+	-- fading down, the even grey face, a dark band), cornerChipRatio of the card wide, under the
+	-- top label at the right.
 	local chip = Widgets.frame(
 		root,
 		"Corner",
-		UDim2.fromOffset(CFG.chipPx, CFG.chipPx),
-		UDim2.new(1, -CFG.chipPx - 6, 0, 6),
-		Theme.Arcade.Trough
+		UDim2.fromScale(FACE.cornerChipRatio, FACE.cornerChipRatio),
+		UDim2.new(1, -FACE.rimPx - FACE.cornerChipInsetPx, 0, CFG.labelPx + 20),
+		Color3.new(1, 1, 1)
 	)
+	chip.AnchorPoint = Vector2.new(1, 0)
 	chip.ZIndex = 12
-	Widgets.outline(chip, true)
-	local chipLabel = Widgets.label(chip, "Mark", "", CFG.chipPx - 8, UDim2.fromScale(1, 1), nil, true)
+	local chipAspect = Instance.new("UIAspectRatioConstraint")
+	chipAspect.DominantAxis = Enum.DominantAxis.Width
+	chipAspect.Parent = chip
+	Widgets.outline(chip)
+	local chipFace = Widgets.fill(chip, Theme.variant("grey"))
+	local chipBand = Widgets.frame(chip, "Band", UDim2.fromScale(1, FACE.cornerChipBandRatio), nil, Color3.new(1, 1, 1))
+	chipBand.AnchorPoint = Vector2.new(0, 1)
+	chipBand.Position = UDim2.fromScale(0, 1)
+	chipBand.ZIndex = 12
+	local t = FACE.cornerChipBevelPx
+	local bevel =
+		Widgets.frame(chip, "Bevel", UDim2.new(1, -2 * t, 1 - FACE.cornerChipBandRatio, -2 * t), UDim2.fromOffset(t, t))
+	bevel.ZIndex = 12
+	local bevelStroke = Widgets.stroke(bevel, t, Color3.new(1, 1, 1))
+	bevelStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	local bevelGradient = Instance.new("UIGradient")
+	bevelGradient.Rotation = 90
+	bevelGradient.Parent = bevelStroke
+	local chipLabel = Widgets.label(chip, "Mark", "", 20, UDim2.fromScale(1, 1), nil, true)
 	chipLabel.ZIndex = 13
+	local markPad = Instance.new("UIPadding")
+	markPad.PaddingBottom = UDim.new(FACE.cornerChipBandRatio, 0)
+	markPad.Parent = chipLabel
+	local function fitMark()
+		local side = chip.AbsoluteSize.Y / math.max(Scale.get(), 0.01)
+		if side > 0 then
+			chipLabel.TextSize = math.max(Theme.textSize(0), math.floor(side * FACE.cornerChipTextRatio))
+		end
+	end
+	chip:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitMark)
+	fitMark()
+	local function paintChip()
+		chipFace.Color = Theme.linear(Theme.variant("grey"))
+		chipBand.BackgroundColor3 = Theme.band("grey").band
+		local b = Theme.bevel("grey")
+		bevelGradient.Color = ColorSequence.new(b.top, b.bottom)
+	end
+	paintChip()
+	Widgets.onRepaint(chip, paintChip)
 
 	local badge = Badge.new(root)
 
 	local function setFooter(kind: string, text: string?)
 		local t = text or ""
-		dim.Visible = kind == "claimed"
+		face.setDim(kind == "claimed")
 		claim.button.Visible = kind == "claim"
 		footer.Visible = kind == "label" or kind == "gold" or kind == "claimed"
 		footer.TextColor3 = if kind == "gold" then Theme.Arcade.GoldText else Theme.Text
@@ -217,10 +250,6 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 		chip.Visible = text ~= nil and text ~= ""
 	end
 
-	Widgets.onRepaint(root, function()
-		gradient.Color = Theme.sequence(Theme.card(variant))
-	end)
-
 	setFooter("none")
 	setSubtitle(opts.subtitle)
 	setCornerChip(opts.cornerChip)
@@ -235,10 +264,8 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 		footer = footer,
 		claim = claim,
 		badge = badge,
-		setVariant = function(v: string)
-			variant = v
-			gradient.Color = Theme.sequence(Theme.card(v))
-		end,
+		face = face,
+		setVariant = face.setVariant,
 		setLabel = function(text: string)
 			label.Text = text
 		end,

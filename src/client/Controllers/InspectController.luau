@@ -29,7 +29,9 @@ local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Text = require(UIFolder.Text)
-local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local ListRow = require(UIFolder.ListRow)
+local InfoPanel = require(UIFolder.InfoPanel)
+local NamePlate = require(UIFolder.NamePlate)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 760
@@ -39,7 +41,7 @@ local GAP = 8
 local SPIN_SPEED = 0.5
 local TILE = 72 -- the ItemSlot on each gear card
 local PLATE_H = 96 -- the name plate under the hero (backpack.png "LEADER / Necromancer")
-local ROW_RIM = UI.DialogPanels.rowRimPx
+local ROW_RIM = UI.Arcade.Row.rimPx
 
 local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
 
@@ -245,7 +247,8 @@ local function build()
 	local left = Widgets.inset(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, "blue")
 	frameStroke = left:FindFirstChildOfClass("UIStroke") :: UIStroke
 	frameBase = frameStroke.Thickness
-	local plate = ConfirmDialog.plate(left, "Plate", UDim2.new(1, -16, 0, PLATE_H), UDim2.new(0, 8, 1, -PLATE_H - 8))
+	local plate = Widgets.frame(left, "Plate", UDim2.new(1, -16, 0, PLATE_H), UDim2.new(0, 8, 1, -PLATE_H - 8))
+	NamePlate.apply(plate)
 	plate.ZIndex = 2
 
 	local vp = Instance.new("ViewportFrame")
@@ -266,10 +269,10 @@ local function build()
 
 	-- The plate: a small grey caption without a stroke (hero · level · Power, like "LEADER"), the big
 	-- stroked player name, then the gold title / Founder line.
-	local plateRim = UI.DialogPanels.plateRimPx
+	local plateRim = UI.Arcade.Plate.rimPx
 	infoLabel = Widgets.label(plate, "Info", "", 18, UDim2.new(1, -12, 0, 24), UDim2.fromOffset(6, plateRim + 2), true)
 	Widgets.noStroke(infoLabel)
-	infoLabel.TextColor3 = ConfirmDialog.PlateCaption
+	infoLabel.TextColor3 = NamePlate.Caption
 	Widgets.fit(infoLabel, infoLabel.TextSize)
 	nameLabel = Widgets.label(
 		plate,
@@ -284,7 +287,7 @@ local function build()
 	nameLabel.TextWrapped = false
 	Widgets.fit(nameLabel, nameLabel.TextSize)
 	titleLabel = Widgets.label(plate, "Title", "", 16, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -28), false)
-	titleLabel.TextColor3 = ConfirmDialog.TextGold
+	titleLabel.TextColor3 = InfoPanel.TextGold
 	infoLabel.ZIndex = 3
 	nameLabel.ZIndex = 3
 	titleLabel.ZIndex = 3
@@ -296,17 +299,11 @@ local function build()
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
 	grid.Parent = right
 	for i, slot in Protocol.GearSlots do
-		-- Each gear card is a quests.png row: the blue-slate striped CardRow face, its light-blue rim
-		-- inside the Ink outline, the item slot at the left.
+		-- Each gear card is a quests.png row (the kit's ListRow), the item slot at the left.
 		local card = Widgets.frame(right, "Gear_" .. slot, UDim2.new(), nil, Theme.White)
 		card.LayoutOrder = i
 		Widgets.outline(card, true)
-		local fill = Widgets.fill(card, Theme.card("row"))
-		Widgets.onRepaint(card, function()
-			fill.Color = Theme.sequence(Theme.card("row"))
-		end)
-		Widgets.stripes(card, UI.Arcade.stripeTransparencyBright)
-		ConfirmDialog.rowRim(card)
+		ListRow.apply(card)
 		local tile = ItemInfo.tile(card, "Tile", TILE)
 		-- Inspect is read-only: the slot is a picture, not a button (no hover, no taps eaten).
 		tile.button.Interactable = false
@@ -330,7 +327,7 @@ local function build()
 			UDim2.new(1, -64 - ROW_RIM, 0, ROW_RIM + 2),
 			true
 		)
-		power.TextColor3 = ConfirmDialog.TextGold
+		power.TextColor3 = InfoPanel.TextGold
 		power.ZIndex = 3
 		local line = Widgets.label(
 			card,

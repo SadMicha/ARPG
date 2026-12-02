@@ -22,8 +22,6 @@ local SparksConfig = require(Shared.Config.Sparks)
 local Skills = require(Shared.Config.Skills)
 local Heroes = require(Shared.Config.Heroes)
 local UI = require(Shared.Config.UI)
-local Palette = require(Shared.Config.Palette)
-local Color = require(Shared.Util.Color)
 local AssetIds = require(Shared.Assets.AssetIds)
 local Trove = require(Shared.Util.Trove)
 
@@ -70,87 +68,6 @@ local roomState = "" -- last StateEvent Room state ("fighting" | "cleared" | "lo
 local dismissed = false -- closed with X: wait for the next offer before opening by itself
 local busyUntil = 0 -- a pick is on its way; ignore taps until SparksChanged (or the timeout)
 local guided = false -- the first-card-ever guided moment is on screen
-
----------------------------------------------------------------------------------------------
--- Measured looks (UI_STYLE §6; values in UI.MenuScreens / Palette.MenuScreens, sampled pixel by
--- pixel from the references). The kit's RewardCard has no rim, band or measured face and the kit
--- has no list row, so these pieces live here until the kit grows them (reported as a kit gap).
-
-local MS = UI.MenuScreens
-local MP = Palette.MenuScreens :: any
-local Look = {}
-
--- A vertical ColorSequence from stop positions and hex colors.
-function Look.sequence(stops: { number }, hexes: { string }): ColorSequence
-	local points = {}
-	for i, t in stops do
-		points[i] = ColorSequenceKeypoint.new(t, Color.fromHex(hexes[i]))
-	end
-	return ColorSequence.new(points)
-end
-
--- The Palette.MenuScreens card key for a RewardCard variant ("green" turns teal under the
--- red-green color-blind presets, like Theme.card("green")).
-function Look.cardKey(variant: string): string
-	local key = string.upper(string.sub(variant, 1, 1)) .. string.sub(variant, 2)
-	if MP["Card" .. key .. "Rim"] == nil then
-		return "Slate"
-	end
-	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
-	if key == "Green" and swaps and swaps.ArcadeCardGreenTop then
-		return "GreenTeal"
-	end
-	return key
-end
-
--- daily-rewards.png card anatomy on a card-like frame (Ink outline already on it): the measured
--- 5-stop face, the reference's stripe strength, a darker bottom band and a solid 3 pt light rim
--- inside the outline. Returns paint(variant); a color-blind change repaints after the kit's own
--- repaint (deferred), so the measured face always wins.
-function Look.face(root: GuiObject, variant: string): (string) -> ()
-	local shade = root:FindFirstChild("Shade")
-	local gradient = if shade and shade:IsA("UIGradient") then shade else Widgets.fill(root, Theme.card(variant))
-	local old = root:FindFirstChild("Stripes")
-	if old then
-		old:Destroy()
-	end
-	Widgets.stripes(root, MS.cardStripeTransparency)
-	local band =
-		Widgets.frame(root, "BottomBand", UDim2.fromScale(1, MS.cardBandRatio), UDim2.fromScale(0, 1), Color3.new())
-	band.AnchorPoint = Vector2.new(0, 1)
-	band.ZIndex = 1
-	local r = MS.cardRimPx
-	local rim = Widgets.frame(root, "Rim", UDim2.new(1, -2 * r, 1, -2 * r), UDim2.fromOffset(r, r))
-	rim.ZIndex = 2
-	local rimStroke = Widgets.stroke(rim, r, Color3.new(1, 1, 1), 0)
-	rimStroke.LineJoinMode = Enum.LineJoinMode.Miter
-	local current = variant
-	local function apply()
-		local key = Look.cardKey(current)
-		gradient.Color = Look.sequence(MS.cardStops, MP["Card" .. key .. "Stops"])
-		rimStroke.Color = Color.fromHex(MP["Card" .. key .. "Rim"])
-		band.BackgroundColor3 = Color.fromHex(MP["Card" .. key .. "Band"])
-	end
-	apply()
-	Widgets.onRepaint(root, function()
-		task.defer(apply)
-	end)
-	return function(v: string)
-		current = v
-		apply()
-	end
-end
-
--- Dresses a kit RewardCard with Look.face; its setVariant keeps working and repaints both.
-function Look.card(card: RewardCard.RewardCard, variant: string)
-	local paint = Look.face(card.root, variant)
-	local kitSetVariant = card.setVariant
-	card.setVariant = function(v: string)
-		kitSetVariant(v)
-		paint(v)
-	end
-	card.setVariant(variant)
-end
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -243,7 +160,7 @@ end
 -- Build
 
 -- A Spark card is a purple RewardCard (UI_STYLE §6: items and Sparks are purple), dressed like
--- playtime-rewards.png's potion cards (Look.card: measured face, rim and band): the name on top,
+-- playtime-rewards.png's potion cards (the kit's measured RewardCard): the name on top,
 -- the icon, then the words. Never a number. The picked card wears the yellow highlight frame and a
 -- "✦ Your pick" footer.
 local function newCard(pick: string): CardView
@@ -255,7 +172,6 @@ local function newCard(pick: string): CardView
 		icon = "spark",
 		iconScale = CARD_ICON_SCALE,
 	})
-	Look.card(card, "purple")
 	local scale = Instance.new("UIScale")
 	scale.Parent = card.root
 

@@ -1,6 +1,6 @@
 # UI Kit: "Chunky Arcade"
 
-> Status: v3 (2026-12-02, owner review v3: square corners, flat faces with no lip/shadow/gloss, thin tiled stripes, drawn rarity markers, Bag compare card over the gear panel). v2 added Montserrat, CurrencyBar, ItemSlot, ActionButton. The code side of `docs/tech/UI_STYLE.md`. Screen restylers work from this page only.
+> Status: v3.6 (2026-12-02: one measured kit, §19b: CardFace, ListRow, InfoPanel, ValueBox, NamePlate, WindowBody; RewardCard, RewardChip, ProgressBar and the Menu body are the measured look). v3 (owner review v3: square corners, flat faces with no lip/shadow/gloss, thin tiled stripes, drawn rarity markers, Bag compare card over the gear panel). v2 added Montserrat, CurrencyBar, ItemSlot, ActionButton. The code side of `docs/tech/UI_STYLE.md`. Screen restylers work from this page only.
 > All files live in `src/client/UI/`. Require them like the other UI modules: `local UIFolder = script.Parent.Parent:WaitForChild("UI")`, then `require(UIFolder.ArcadeButton)`.
 
 ## 0. Rules for every screen
@@ -12,7 +12,7 @@
 - **Words** come from `UI/Text` (`Text.get`, `Text.f`, `Text.tr`). Components never contain player-facing words. Callers pass every label, footer and title. Symbols (`!`, `?`, `✓`, `x5`) are fine.
 - **Icons** are a `Glyphs` key (`"gold"`, `"bag"`, `"hero"`, ...) or a literal emoji. Each key has a slot in `Assets/AssetIds.Icons` (0 = show the emoji). An uploaded image replaces the emoji with no code change.
 - **Sizes** are phone points from `Config/UI.Arcade`. Touch targets stay at 56 pt or more. Text never goes below `UI.MinTextPx`: `Widgets.label` applies the floor to `TextSize`, and `Widgets.fit` never lets `TextScaled` shrink below it either (what still does not fit is truncated with "…"). Emoji icons (`Widgets.icon`) are pictures and may shrink further.
-- **Colors** come from `Theme` only: `Theme.variant(name)` for buttons, tabs and bars (`green`, `yellow`, `grey`, `red`, `blue`), `Theme.card(name)` for cards (`green`, `purple`, `red`, `slate`, and `row`: the blue-slate list rows of Daily Goals, like the Quests reference), and `Theme.Arcade.*` for single colors (Ink, GoldText, Highlight, Badge, Trough, ...). Never cache a `Theme.variant` pair across a color-blind change. Every kit component repaints itself through `Widgets.onRepaint`.
+- **Colors** come from `Theme` only: `Theme.variant(name)` for buttons, tabs and bars (`green`, `yellow`, `grey`, `red`, `blue`), `Theme.cardFace(variant)` for the measured card / row faces (`green`, `purple`, `red`, `slate`, `row`; returns the face ColorSequence and the rim color, green turns teal under the red-green presets), `Theme.card(name)` for the old two-color card pairs (`green`, `purple`, `red`, `slate`), and `Theme.Arcade.*` for single colors (Ink, GoldText, Highlight, Badge, Trough, ...). Never cache a `Theme.variant` pair across a color-blind change. Every kit component repaints itself through `Widgets.onRepaint`.
 - **Meaning of color:** green = claimable or active, yellow = the one big main action, grey = locked or disabled, red = close or danger. Use one yellow button per screen.
 - **Motion:** components check `Widgets.isReducedMotion()`. Looping effects listen to `Widgets.onReducedMotionChanged`. Do the same for any loop you add.
 - **Cleanup:** destroy a component by destroying its `root` (or `button`) Instance, usually with the screen's Trove. Repaint and motion hooks disconnect on `Destroying`.
@@ -83,10 +83,11 @@ trove:Connect(buy.button.Activated, function() request(item.id) end)
 | `icon` | `string?` | centered icon |
 | `iconScale` | `number?` | 0.55 of the card width |
 | `subtitle` | `string?` | small gold line under the icon |
-| `highlight` | `boolean?` | yellow frame ("today", "next", "best"), drawn ON the card's outline (a Border stroke of the outline's width on a card-sized frame): it hugs the card with no gap and never reaches a neighbour |
-| `cornerChip` | `string?` | small dark chip in the top-right corner (for example `"?"`) |
+| `highlight` | `boolean?` | the `#FFF27A` "today" / "next" / "best" frame (v3.6, daily-rewards.png Day 2): 4 pt wide with 2 pt of window body between it and the Ink outline, so it reaches `CardFace.highlightReach` (10 pt) outside the card. Keep grid gaps and scroll-frame insets at least that wide. |
+| `cornerChip` | `string?` | the `"?"` chip in the top-right corner under the label, built like a grey mini button (Ink, a 4 pt light inner frame fading down, the even grey face, a dark band; 21% of the card wide) |
 
-Returns `{ root, hit, label, icon, subtitle, footer, claim, badge, setVariant, setLabel, setIcon, setSubtitle, setFooter, setHighlight, setCornerChip }`.
+Returns `{ root, hit, label, icon, subtitle, footer, claim, badge, face, setVariant, setLabel, setIcon, setSubtitle, setFooter, setHighlight, setCornerChip }`.
+- The look is `CardFace` (§19b): the measured middle-column face with darker sides, the 3 pt light rim, the 8 pt dark bottom band, soft wide stripes and the claimed dim (0.63). `setVariant` repaints all of it; `face` is the CardFace.
 - The footer (and the CLAIM! button) is `UI.Arcade.card.footerH` = 56 pt. The icon fills the band between the top label and the subtitle / footer, so a short card never stacks the icon over its text; when even that band is under ~48 pt, the subtitle tucks into the icon's bottom-right corner. Cards need about 150 pt of height to look right.
 - `setFooter(kind, text?)` takes `kind` from `RewardCard.Footer`: `"none"`, `"label"` (Day 3), `"gold"` (an amount, drawn in GoldText; there are no countdown footers), `"claim"` (shows `claim`, a green ArcadeButton with `text`) or `"claimed"` (dim overlay plus `"✓ " .. text`).
 - `hit` is a transparent full-card button (Selectable for gamepads). `claim.button` sits above it. Wire `hit.Activated` to the same claim handler while the card is claimable, so the whole card is the tap target.
@@ -172,7 +173,7 @@ trove:Add(tabs.onChanged(showPage))
 | `variant` | `string?` | `"green"` |
 | `textPx` | `number?` | 20 |
 
-Returns `{ root, fill, text, set(current, max, text?), setFraction(f, text?), setVariant }`. `set` writes "1,768/2,500" by default. The fill eases to its new width, or jumps there with Reduced Motion.
+Returns `{ root, fill, text, set(current, max, text?), setFraction(f, text?), setVariant }`. `set` writes "1,768/2,500" by default. v3.6 (quests.png): a 4 pt Ink outline, a trough that lightens downward, and a fill with no stripes: a 3 pt light line along its top, an even gradient, a dark band (16%) along its bottom. `"green"` is the measured fill (teal under the red-green presets); other variants build the same anatomy from their button colors. The fill eases to its new width, or jumps there with Reduced Motion.
 
 ```lua
 local bar = ProgressBar.new(row, { name = "Progress", size = UDim2.new(1, -260, 0, 30), position = UDim2.fromOffset(90, 44) })
@@ -191,7 +192,7 @@ bar.set(goal.progress, goal.target)
 | `size` | `number?` | 64 |
 | `position`, `layoutOrder` | | |
 
-Returns `{ root, icon, amount, set(icon, amount?), setKind(kind) }`.
+Returns `{ root, icon, amount, set(icon, amount?), setKind(kind) }`. v3.6 (quests.png): Ink (4.8% of the side), the colored frame lit top to bottom (3.9%), a 1 pt Ink line, a flat dark face, and a soft glow of the frame color outside (two strokes, 4 and 8 pt). `setKind` repaints frame, face and glow.
 
 ```lua
 local chip = RewardChip.new(rewards, { name = "Gold", kind = "gold", icon = "gold", amount = Widgets.formatShort(50) })
@@ -339,7 +340,7 @@ New helpers:
 | `Widgets.rarityMarker(parent, rarity, px) -> RarityMarker` | v3 drawn rarity shape (dot / two dots / diamond, white with an Ink edge, about `px` = 8): `{ frame, set(rarity) }`; Common hides it. The caller places `frame`. |
 | `Widgets.outline(parent, small?)` | Ink outline (3 pt, or 2.5 pt when `small`; v3.1) |
 | `Widgets.fill(surface, pair) -> UIGradient` | exact Top→Bottom gradient (the surface turns white) |
-| `Widgets.stripes(parent, transparency?, cornerPx?) -> Frame` | fine, faint 45° stripe overlay at ZIndex 0 (v3): a `ClipsDescendants` frame covering the parent, holding a grid of square tiles, each with one 45° UIGradient of 4 hard-edged stripes (16 keypoints; a NumberSequence holds at most 20). An even stripe count per tile makes the bands run on seamlessly across tiles. The pitch is `UI.Arcade.stripePitchPx` 10 pt (v3.1); the default transparency `stripeTransparency` 0.965 is for window bodies and slate, `stripeTransparencyBright` 0.94 for banners, cards and rows; tile sides are whole screen pixels. The grid is sized from the overlay's AbsoluteSize, rebuilt only when it changes (no per-frame work) and pooled (a resize reuses and hides tiles). An area that would need more than `UI.Arcade.stripeTileBudget` (256) tiles widens the pitch a little instead. `cornerPx` is ignored. Use it on windows, banners, cards and tiles. |
+| `Widgets.stripes(parent, transparency?, cornerPx?, style?) -> Frame` | v3.6: `style = { pitchPx?, duty? }` sets the pitch and the line share per call; the default is the banners' thin lines (`UI.Arcade.stripePitchPx` 22, `stripeDuty` 0.28), `Widgets.SoftStripes` the wide soft bands of cards and rows (28 pt, 0.5). Fine, faint 45° stripe overlay at ZIndex 0 (v3): a `ClipsDescendants` frame covering the parent, holding a grid of square tiles, each with one 45° UIGradient of 4 hard-edged stripes (16 keypoints; a NumberSequence holds at most 20). An even stripe count per tile makes the bands run on seamlessly across tiles. The pitch is `UI.Arcade.stripePitchPx` 10 pt (v3.1); the default transparency `stripeTransparency` 0.965 is for window bodies and slate, `stripeTransparencyBright` 0.94 for banners, cards and rows; tile sides are whole screen pixels. The grid is sized from the overlay's AbsoluteSize, rebuilt only when it changes (no per-frame work) and pooled (a resize reuses and hides tiles). An area that would need more than `UI.Arcade.stripeTileBudget` (256) tiles widens the pitch a little instead. `cornerPx` is ignored. Use it on windows, banners, cards and tiles. |
 | `Widgets.icon(parent, name, icon, px, size?, position?) -> IconView` | an icon slot: image if `AssetIds.Icons[key] ~= 0`, emoji otherwise. `view.set(newIcon)` changes it. |
 | `Widgets.iconContent(key) -> string?` | the asset content for a key, or nil |
 | `Widgets.onRepaint(root, fn) -> stop` | re-run `fn` on a color-blind change until `root` is destroyed |
@@ -349,7 +350,9 @@ New helpers:
 | `Widgets.goldRich(prefix, value?)` | RichText "prefix **value**" with the value in GoldText (banner status lines such as the Gold balance) |
 | `Widgets.escape(text)` | RichText escaping |
 | `Widgets.coin(parent, name, size) -> Frame` | the code-drawn round coin (v2) |
-| `Widgets.inset(parent, name, size, position?, tone?) -> Frame` | dark inset well (Bag grid), or `tone = "blue"` for the blue-slate gear panel (v2) |
+| `Widgets.inset(parent, name, size, position?, tone?) -> Frame` | dark inset well (Bag grid), or `tone = "blue"` for the measured gear panel (v3.6, backpack.png: Ink outline, a face lighter in the middle behind the hero, a 3 pt blue-grey rim and a 4 pt light strip at ZIndex 3, no stripes; the Bag's gear panel, the Hero screen's stage, Inspect) |
+| `Widgets.rim(parent, px, color?, insetPx?, topPx?) -> (Frame, UIStroke)` | v3.6: a solid mitred rim `px` wide just inside the parent's edge (`insetPx` further in, `topPx` lower, under a banner). The rims of CardFace, InfoPanel and WindowBody. |
+| `Widgets.sideShade(parent, curve, bands, zIndex)` | v3.6: the darker sides of a card face (black strips with a horizontal opacity curve per band). |
 
 Theme gained `Theme.Arcade` (single colors), `Theme.variant(name)`, `Theme.card(name)`, `Theme.sequence(pair)` and `Theme.strokeFor(px, title)`. `Theme.Ink`, `Panel`, `Header` and `Pill` now hold the Arcade values. The world still uses `Palette.Ink`.
 `Scale` gained `Scale.isPhone()` and `Scale.canvasPoints(canvas)`.
@@ -366,7 +369,7 @@ All screen words are in `UI/Text` now; never add an English fallback in a contro
 
 ## 15. ConfirmDialog
 
-`ConfirmDialog.new(canvas: Frame, trove: Trove.Trove): ConfirmDialog.Dialog` — one modal card per screen, reused: `show(request, onYes)`, `hide()`, `isOpen()`, `yesButton()`. `request.yesVariant` picks the yes button's ArcadeButton variant.
+`ConfirmDialog.new(canvas: Frame, trove: Trove.Trove): ConfirmDialog.Dialog` — one modal card per screen, reused: `show(request, onYes)`, `hide()`, `isOpen()`, `yesButton()`. `request.yesVariant` picks the yes button's ArcadeButton variant. v3.6: it is a small window built from the kit (WindowBody, the banner, CloseButton, an InfoPanel for the detail line); its old panel helpers (`body`, `infoBox`, `valueBox`, `plate`, `rowRim` and the text colors) moved into the kit modules of §19b.
 
 ## 16. HUD layering
 
@@ -401,3 +404,20 @@ The owner wanted the references' bottom shadow back, without the old lip's extra
 - **Colors:** `Theme.band(variant) -> { band, line }` reads `Palette.Arcade.<Key>Band` / `<Key>BandLine` (Key = Green, Yellow, Grey, Close for `red`, Banner for `blue` and the window banner) with the color-blind swaps (`ArcadeGreenBand`, `ArcadeGreenBandLine` in the protanopia / deuteranopia presets). `Theme.bandFor(color)` derives a pair for tint-mode buttons (`setColor`): band = the color darkened 45%, line = 45% toward white.
 - **API:** `ToyButton.band` is the Band; `toy.setVariant` and the color-blind repaint repaint it. ActionButton's `setOpacity` fades it with the face.
 
+
+## 19b. v3.6: one measured kit (UI_STYLE §1.13)
+
+Three screen groups had measured the references separately and kept local copies (ConfirmDialog's panel helpers, the `Look` helpers in Map / Party / Settings / HeroPicker / Spark, `skinCard` / `cardEdges` in Welcome Gifts and Shop, the row code in Daily and Leaderboard) and three token blocks (`DialogPanels`, `MenuScreens`, `ScreenCards`). They are gone: the values were re-measured and live in one block per concept, `Palette.Arcade.<Concept>` (colors) and `UI.Arcade.<Concept>` (metrics): `CardFaces`, `Row`, `InfoPanel`, `ValueBox`, `Plate`, `Chip`, `Bar`, `WindowBody`, `GearPanel`. `Palette.Arcade.Highlight` is the measured `#FFF27A` (cards, the Leaderboard's "you" row and every selection ring). `CardRowTop/Bottom` and `Theme.card("row")` are gone (use ListRow or `Theme.cardFace("row")`).
+
+New modules (all in `src/client/UI/`, content at ZIndex 3+):
+
+| Module | API | Look |
+|---|---|---|
+| `CardFace` | `CardFace.apply(frame, variant?, kind?: "card" \| "row", dimZ?) -> { gradient, rim, dim, setVariant(v), setDim(on), variant() }`; `CardFace.highlight(frame, zIndex?) -> Frame`; `CardFace.highlightReach` | The card / row anatomy on any frame: the face stops, soft stripes (ZIndex 0), darker sides (cards) or ends (rows) and the dark bottom band (1), the light rim (2), the claimed dim (`dimZ`, default 10, hidden). Repaints on a color-blind change. Used by RewardCard, ListRow and the Map's Floor picker. |
+| `ListRow` | `ListRow.new(parent, { name, size, position?, variant?, layoutOrder? })`, `ListRow.apply(frame, variant?) -> { root, face, dim, setVariant, setDim, setHighlight }` | A quests.png row: 4 pt Ink, the even blue face with darker ends, a 3 pt `#5F78BF` rim, a 3 pt dark band, soft stripes; claimed dim 0.57 over the content (put a "✓ CLAIMED!" label at ZIndex 11). `variant` green / purple / red / slate paints the card colors on the row (Leaderboard). `setHighlight` adds the "you" frame. Daily Goals, Leaderboard, Party, Settings, the Forge list and Inspect's gear list. |
+| `InfoPanel` | `InfoPanel.new(parent, name, size, position?, topPx?) -> Frame`, `InfoPanel.apply(frame, topPx?)`, `InfoPanel.rimFor(heightPt)`, `InfoPanel.TextGold`, `TextGreen`, `TextGreenHex`, `Bottom` | prestige.png's inner panel: Ink, a grey `#747A7E` rim (3 pt; 6 pt from 100 pt tall, re-checked on resize), a dark face falling fast over its top quarter, no stripes. `topPx` starts the rim under a banner (Lumi's bubble). |
+| `ValueBox` | `ValueBox.new(parent, name, size, position?, small?) -> Frame`, `ValueBox.apply(frame, small?)`, `ValueBox.textRatio` | "146 Souls": Ink, a flat `#1D2022` face, a 3 pt rim lit from the top (1 pt of face above the top edge). Forge's Power, Shop's look rows, Leaderboard's rank chip. |
+| `NamePlate` | `NamePlate.new(parent, { name, size, position?, heightPx?, caption? }) -> { root, caption, name, setText(caption?, name) }`, `NamePlate.apply(frame)`, `NamePlate.Caption` | backpack.png's "LEADER / Necromancer" plate: small Ink outline, a 4 pt `#50565A` top rim, a dark gradient, a grey caption without a stroke over a big stroked name. Hero screen, Inspect, the Bag. |
+| `WindowBody` | `WindowBody.apply(panel, topPx?) -> { rim, setTop(px) }`; `WindowBody.pad`, `gap`, `bottomPad`, `buttonH` | prestige.png's window body: Ink outline, a 4 pt `#585D61` rim starting under the banner, a `#232628`→`#1D2020` face, the faint window stripes. Every Menu window (so windows and dialogs match), ConfirmDialog, the Party invite card and the hub's station markers. |
+
+Changed: `RewardCard` (§3), `RewardChip` (§8), `ProgressBar` (§7), `Menu` (its body is WindowBody; `setHeader` moves the rim with the banner), `Widgets.stripes` / `inset` / `rim` / `sideShade` (§12), `Theme.cardFace`, `Theme.faceKey`, `Theme.stops`, `Theme.hex`, `Theme.greenSwapped`.

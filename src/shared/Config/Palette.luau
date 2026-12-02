@@ -95,9 +95,7 @@ local Palette = {
 		CardRedBottom = "#A3101F",
 		CardSlateTop = "#4A5060", -- plain or locked rewards
 		CardSlateBottom = "#30343F",
-		CardRowTop = "#42598A", -- blue-slate list rows (Daily Goals, like the Quests reference)
-		CardRowBottom = "#27355A",
-		Highlight = "#FFD23F", -- frame on the "today" / "next" / "best" card
+		Highlight = "#FFF27A", -- frame on the "today" / "next" / "best" card (daily-rewards.png Day 2), selection rings
 		Badge = "#F2283A", -- the ! badge
 		GoldText = "#FFD23F", -- currency numbers, times
 		Trough = "#15171D", -- empty part of bars, pill bodies
@@ -105,7 +103,7 @@ local Palette = {
 		ChipItem = "#B04DFF", -- RewardChip frame for items
 		BossFill = "#F0414B", -- BossBar fill
 		BossText = "#FF4A55", -- "BOSS FIGHT!"
-		Dim = "#0B0C10", -- claimed / locked overlays (UI.Arcade.dimTransparency)
+		Dim = "#0B0C10", -- locked / cooldown overlays on action buttons
 		-- v2 (owner review 2026-12-02): coin bar, Bag item slots, inset panels, coin drawing.
 		CurrencyText = "#F4D68A", -- pale gold number on the CurrencyBar
 		CurrencyBar = "#0E1015", -- the bar behind the coin (fades to transparent)
@@ -120,6 +118,98 @@ local Palette = {
 		CoinRim = "#B86A00",
 		HudTileTop = "#2E3139", -- HUD tiles (hub grid, top-right row, run column): dark, translucent
 		HudTileBottom = "#1A1C22",
+		-- The measured kit (UI_STYLE §1.13), sampled pixel by pixel from daily-rewards.png,
+		-- playtime-rewards.png, quests.png, prestige.png and backpack.png. One block per concept; the
+		-- metrics live in UI.Arcade under the same names.
+		--
+		-- Reward cards (RewardCard, CardFace): the face is the card's MIDDLE column (stops at
+		-- UI.Arcade.CardFaces.stopAt); CardFace darkens the sides to about 0.62 of it (the middle is
+		-- about 1.6x brighter), then adds the light rim, the dark bottom band and soft wide stripes.
+		-- "greenCB" is the protanopia / deuteranopia teal (the green turned to the Arcade green
+		-- swap's hue, same saturation and value).
+		CardFaces = {
+			Stops = {
+				green = { "#54AE38", "#58C13A", "#45AC2C", "#2E841E", "#1B5310", "#103309", "#0B2505" },
+				greenCB = { "#38A0AE", "#3AB1C1", "#2C9DAC", "#1E7884", "#104B53", "#092E33", "#052125" },
+				purple = { "#884AD2", "#954CF3", "#813CE5", "#6023BE", "#3B1677", "#240D4B", "#190937" },
+				red = { "#D8423B", "#F1413C", "#DE3130", "#AA151A", "#680D0F", "#400709", "#2D0405" },
+				slate = { "#505F70", "#59697E", "#4B5A6E", "#364151", "#202831", "#151920", "#0E1217" },
+			},
+			-- The solid light rim inside the Ink outline.
+			Rims = {
+				green = "#9CF07A",
+				greenCB = "#7AE1F0",
+				purple = "#C49BFF",
+				red = "#FF8A80",
+				slate = "#8A9BB3",
+			},
+		},
+		-- List rows (ListRow; quests.png): an even blue face across (darker only at the very ends),
+		-- stops at UI.Arcade.Row.stopAt, and the light-blue rim. Card-colored rows (Leaderboard: you,
+		-- the top three) reuse CardFaces.
+		Row = {
+			Stops = { "#2E3E6A", "#314170", "#2A3964", "#1E2A4E", "#151E39", "#090D1A" },
+			Rim = "#5F78BF",
+		},
+		-- Info panel (InfoPanel; prestige.png "+2 Trinkets", "Prestige resets ..."): a grey rim and a
+		-- dark face that falls fast over its top quarter (stops at UI.Arcade.InfoPanel.stopAt). No
+		-- stripes. TextGold / TextGreen: the highlighted words inside panels ("Stage 250", "Uncommon").
+		InfoPanel = {
+			Rim = "#747A7E",
+			Stops = { "#33383A", "#232A2A", "#202627", "#1C2124" },
+			TextGold = "#FFD84A",
+			TextGreen = "#8FF53B",
+		},
+		-- Value box (ValueBox; prestige.png "146 Souls"): a flat face and a 3 px rim lit from the top.
+		ValueBox = {
+			Face = "#1D2022",
+			RimTop = "#5A6064",
+			RimSide = "#3E4447",
+			RimBottom = "#50565A",
+		},
+		-- Name plate (NamePlate; backpack.png "LEADER / Necromancer"): a light rim on its top edge
+		-- only, a dark vertical gradient, and a grey caption with no stroke ("LEADER").
+		Plate = {
+			Rim = "#50565A",
+			Top = "#2B2E31",
+			Bottom = "#1D2124",
+			Caption = "#AAB2B6",
+		},
+		-- Reward chips (RewardChip; quests.png "183ac", "x10"): Ink, a colored frame lit top to
+		-- bottom, a 1 px Ink line, a flat dark face; a soft glow of the frame's top color outside.
+		Chip = {
+			GoldFrame = { "#FF6D00", "#FFA700" },
+			ItemFrame = { "#9D35F6", "#B735F3", "#CF0FA0" },
+			GoldFace = "#2A2D2F",
+			ItemFace = "#181D1D",
+		},
+		-- Progress bar (ProgressBar; quests.png): a light top line, an even green fill, a darker
+		-- bottom band, no stripes; the trough lightens downward. *CB: the red-green color-blind teal.
+		Bar = {
+			Line = "#D2FEA4",
+			Stops = { "#ABF961", "#8BEB46", "#6BDC28", "#5DCE23", "#50C11D" },
+			Band = { "#379614", "#2D8D10" },
+			LineCB = "#A4F3FE",
+			StopsCB = { "#61E6F9", "#46D7EB", "#28C6DC", "#23B9CE", "#1DADC1" },
+			BandCB = { "#148696", "#107E8D" },
+			TroughTop = "#111111",
+			TroughBottom = "#1C2024",
+		},
+		-- Window body (WindowBody: Menu windows, ConfirmDialog, the hub's world cards; prestige.png):
+		-- Ink outline, a 4 px solid grey rim (not under the banner), a near-flat dark face.
+		WindowBody = {
+			Rim = "#585D61",
+			Top = "#232628",
+			Bottom = "#1D2020",
+		},
+		-- Gear panel (Widgets.inset "blue": the Bag's gear panel and the Hero screen's stage;
+		-- backpack.png): a blue-grey rim, a light strip under its top edge, a face lighter in the
+		-- middle behind the hero (stops at UI.Arcade.GearPanel.stopAt). No stripes.
+		GearPanel = {
+			Rim = "#5A7088",
+			Strip = "#7C96B0",
+			Stops = { "#233448", "#243548", "#2C3F52", "#233340", "#17232C", "#111D25" },
+		},
 	},
 
 	-- 7.1 Hero accents
@@ -226,119 +316,6 @@ local Palette = {
 	GlimmerwoodTint = "#F2FFF0",
 	CoralcrestTint = "#FFF0F3",
 	PrismClimbTint = "#F3ECFF",
-
-	-- Dialog and info panels (ConfirmDialog, Forge, Inspect, the hub's station markers, Lumi bubble
-	-- and Show-off Stage card, Quick Chat), sampled pixel by pixel from prestige.png, backpack.png
-	-- and quests.png (UI_STYLE §6). Read through ConfirmDialog.infoBox / valueBox / plate / body.
-	DialogPanels = {
-		-- Window body (prestige.png): a 4 px solid rim inside the Ink outline, a near-flat dark face.
-		BodyRim = "#585D61",
-		BodyTop = "#232628",
-		BodyBottom = "#1E2121",
-		-- Inner info panel ("+2 Trinkets", "Prestige resets ..."): a solid grey rim, then a dark
-		-- face that drops fast over its top third (stops at 0 / UI.DialogPanels.infoStopAt / 1).
-		-- No stripes.
-		InfoRim = "#747A7E",
-		InfoStops = { "#33383A", "#23292A", "#1C2024" },
-		-- Value box ("146 Souls"): flat face, a 1 px gap, then a 3 px rim lit from the top.
-		ValueFace = "#1D2022",
-		ValueRimTop = "#5A6064",
-		ValueRimSide = "#3E4447",
-		ValueRimBottom = "#50565A",
-		-- Name plate (backpack.png "LEADER / Necromancer"): a light rim on its top edge only.
-		PlateRim = "#50565A",
-		PlateTop = "#2B2E31",
-		PlateBottom = "#1D2124",
-		PlateCaption = "#AAB2B6", -- the small caption ("LEADER"): grey, no stroke
-		-- List rows (quests.png): the light-blue rim inside the Ink outline of a CardRow row.
-		RowRim = "#5F78BF",
-		-- Highlighted words inside panels ("Stage 250", "Uncommon", "1.3k").
-		TextGold = "#FFD84A",
-		TextGreen = "#8FF53B",
-	},
-
-	-- Map, Party, Settings, Hero and Sparks screens (UI_STYLE §6), sampled pixel by pixel (stops at
-	-- UI.MenuScreens.cardStops / rowStops / heroStops). Read by those controllers only.
-	MenuScreens = {
-		-- Reward cards (daily-rewards.png "Day 4", playtime-rewards.png gold / potion / hero cards):
-		-- <Variant>Rim is the solid light rim, <Variant>Stops the face, <Variant>Band the bottom band.
-		CardSlateRim = "#8A9BB3",
-		CardSlateStops = { "#343E49", "#3D4855", "#2D3643", "#1B2129", "#0E1217" },
-		CardSlateBand = "#0B0E11",
-		CardGreenRim = "#9CF07A",
-		CardGreenStops = { "#367123", "#3E7F2B", "#29671C", "#153F0D", "#0B2505" },
-		CardGreenBand = "#0D1F09",
-		-- The green card under the red-green color-blind presets: the same lightness, teal hue
-		-- (Palette.ColorBlind's ArcadeCardGreen swap).
-		CardGreenTealRim = "#7AE1F0",
-		CardGreenTealStops = { "#236771", "#2B757F", "#1C5E67", "#0D393F", "#052125" },
-		CardGreenTealBand = "#091C1F",
-		CardPurpleRim = "#C49BFF",
-		CardPurpleStops = { "#582F89", "#6335A1", "#4E2191", "#2D115A", "#190937" },
-		CardPurpleBand = "#170C2C",
-		CardRedRim = "#FF8A80",
-		CardRedStops = { "#9A2E2A", "#A32B28", "#841618", "#580B0D", "#2D0405" },
-		CardRedBand = "#250909",
-		-- quests.png rows (centre column; the ends get UI.MenuScreens.rowEdgeShade).
-		RowStops = { "#3A4872", "#33426D", "#222F58", "#161D35", "#111524" },
-		RowBand = "#0C0F18",
-		-- backpack.png gear panel.
-		HeroRim = "#5A7088",
-		HeroStrip = "#7C96B0",
-		HeroStops = { "#233448", "#243548", "#2C3F52", "#233340", "#17232C", "#111D25" },
-	},
-	-- Welcome Gifts, Daily Goals, Shop and Leaderboard: reward cards, list rows, reward chips,
-	-- progress bars and info panels, sampled pixel by pixel from daily-rewards.png,
-	-- playtime-rewards.png, quests.png and prestige.png (UI_STYLE §6). Face stops sit at
-	-- UI.ScreenCards.stopAt of the face inside the rim; "greenCB" is the protanopia / deuteranopia
-	-- teal (the measured green turned to the Arcade green swap's hue).
-	ScreenCards = {
-		-- Card faces are brightest in the middle (about 1.6 x the edges; UI.ScreenCards.edgeBands
-		-- darken the sides): these are the middle column, at UI.ScreenCards.cardStopAt.
-		CardStops = {
-			green = { "#4CA530", "#4CAB32", "#489936", "#347527", "#24581A", "#123A0A", "#0C2B07" },
-			greenCB = { "#3097A5", "#329CAB", "#368D99", "#276B75", "#1A5058", "#0A343A", "#07272B" },
-			purple = { "#8144C3", "#8143D8", "#7641C6", "#5A2E9F", "#42207A", "#291054", "#1E0B40" },
-			red = { "#CC3C34", "#DA3A36", "#BA3838", "#922226", "#6E171A", "#460C0E", "#330406" },
-			slate = { "#4C5A6C", "#505E70", "#55606F", "#3F4854", "#29303A", "#181E26", "#10151A" },
-		},
-		-- List rows (quests.png) are even across: stops at UI.ScreenCards.rowStopAt.
-		RowStops = { "#2F3F6B", "#2B3B68", "#202D54", "#11182F", "#0C101C" },
-		-- The solid light rim inside the Ink outline of each card / row.
-		CardRims = {
-			green = "#9CF07A",
-			greenCB = "#7AE1F0",
-			purple = "#C49BFF",
-			red = "#FF8A80",
-			slate = "#8A9BB3",
-			row = "#5F78BF",
-		},
-		Highlight = "#FFF27A", -- the "today" / "best" frame (daily-rewards.png Day 2)
-		-- Reward chips (quests.png): Ink, a colored frame lit top to bottom, a 1 px Ink line, a flat
-		-- dark face; a soft glow of the frame color outside.
-		ChipGoldFrame = { "#FF6D00", "#FFA700" },
-		ChipItemFrame = { "#9D35F6", "#B735F3", "#CF0FA0" },
-		ChipGoldFace = "#2A2D2F",
-		ChipItemFace = "#181D1D",
-		-- Progress bar (quests.png): a light top line, an even green fill, a darker bottom band,
-		-- no stripes; the trough lightens downward.
-		BarLine = "#D2FEA4",
-		BarStops = { "#ABF961", "#8BEB46", "#6BDC28", "#5DCE23", "#50C11D" },
-		BarBand = { "#379614", "#2D8D10" },
-		BarLineCB = "#A4F3FE",
-		BarStopsCB = { "#61E6F9", "#46D7EB", "#28C6DC", "#23B9CE", "#1DADC1" },
-		BarBandCB = { "#148696", "#107E8D" },
-		TroughTop = "#111111",
-		TroughBottom = "#1C2024",
-		-- Info panel (prestige.png "+2 Trinkets"): grey rim, dark face falling fast at the top, no
-		-- stripes. Value box ("146 Souls"): flat face, 1 px gap, a 3 px rim lit from the top.
-		InfoRim = "#747A7E",
-		InfoStops = { "#333739", "#262C2D", "#212728", "#1C2124" },
-		ValueFace = "#1D2022",
-		ValueRimTop = "#5A6064",
-		ValueRimSide = "#3E4447",
-		ValueRimBottom = "#50565A",
-	},
 }
 
 return Palette

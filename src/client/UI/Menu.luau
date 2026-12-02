@@ -1,6 +1,6 @@
 --!strict
--- The one window shell every station screen uses (05 §5 menu rule, UI_STYLE §4 "Window"): a slate
--- striped body, a blue striped title banner with a big tilted icon over its left end, the title,
+-- The one window shell every station screen uses (05 §5 menu rule, UI_STYLE §4 "Window"): the
+-- measured WindowBody (UI_STYLE §1.13), a blue striped title banner with a big tilted icon over its left end, the title,
 -- an optional right status line (such as the Gold balance, value in gold) and a red square X flush right
 -- at banner height. Full-screen on phones, a centered window elsewhere, Esc / B to close, never
 -- pauses, and a red pulsing edge while enemies are within UI.EnemyNearWarning studs. Controllers
@@ -21,6 +21,7 @@ local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
 local Scale = require(script.Parent.Scale)
 local CloseButton = require(script.Parent.CloseButton)
+local WindowBody = require(script.Parent.WindowBody)
 
 local WIN = UI.Arcade.window
 local PAD = WIN.pad
@@ -87,7 +88,9 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	backdrop.BackgroundTransparency = 0.45
 	backdrop.Active = true
 
-	local panel = Widgets.panel(canvas, "Panel", UDim2.fromOffset(opts.width, opts.height))
+	-- The measured window body (prestige.png, UI_STYLE §1.13): the same as the dialogs'.
+	local panel = Widgets.frame(canvas, "Panel", UDim2.fromOffset(opts.width, opts.height), nil, Theme.Panel)
+	local windowBody = WindowBody.apply(panel, HEADER)
 	local panelStroke = panel:FindFirstChildOfClass("UIStroke") :: UIStroke
 	panel.Active = true
 	gui:SetAttribute(MENU_ATTR, true) -- HUD toasts move out of the way while any menu is open
@@ -140,6 +143,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	local function setHeader(h: number, titlePx: number)
 		currentHeader = h
 		banner.Size = UDim2.new(1, 0, 0, h)
+		windowBody.setTop(h)
 		if headerLine then
 			headerLine.Position = UDim2.fromOffset(0, h)
 		end

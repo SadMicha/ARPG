@@ -53,6 +53,7 @@ local CloseButton = require(UIFolder.CloseButton)
 local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local NamePlate = require(UIFolder.NamePlate)
 local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local ArcadeButton = require(UIFolder.ArcadeButton)
@@ -513,11 +514,10 @@ local function buildGear(body: Frame)
 
 	-- Name plate under the hero (the reference's dark plate): hero name, then Lv and Power.
 	local plate = Widgets.frame(gear, "Plate", UDim2.fromOffset(HERO_W, PLATE_H), nil, Theme.Arcade.Trough)
-	plate.BackgroundTransparency = 0.15
 	plate.ZIndex = 3
-	Widgets.outline(plate, true)
+	NamePlate.apply(plate) -- the kit's measured plate (backpack.png): top rim, dark gradient
 	Ui.plate = plate
-	Ui.plateName = Widgets.label(plate, "Name", "", 24, UDim2.new(1, -8, 0, 30), UDim2.fromOffset(4, 2), true)
+	Ui.plateName = Widgets.label(plate, "Name", "", 24, UDim2.new(1, -8, 0, 30), UDim2.fromOffset(4, 4), true)
 	Ui.plateName.TextWrapped = false
 	Ui.plateName.ZIndex = 4
 	Widgets.fit(Ui.plateName, Ui.plateName.TextSize)

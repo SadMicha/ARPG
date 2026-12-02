@@ -38,6 +38,8 @@ local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local RewardCard = require(UIFolder.RewardCard)
 local ArcadeButton = require(UIFolder.ArcadeButton)
+local ValueBox = require(UIFolder.ValueBox)
+local InfoPanel = require(UIFolder.InfoPanel)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 860
@@ -48,14 +50,11 @@ local BUY_H = 62
 local LOOK_H = 72 -- the Wear button inside is LOOK_H - 16 = 56 (touch minimum), clear of the rim
 local GAP = 10
 local SECTION_H = 30
-local DETAIL_PAD = UI.ScreenCards.infoRimPx + 4 -- preview inset from the detail panel's edge (inside its rim)
+local DETAIL_PAD = UI.Arcade.InfoPanel.tallRimPx + 4 -- preview inset from the detail panel's edge (inside its rim)
 local SPIN_SPEED = 0.6 -- rad/s of the preview turntable
 local EMOTE_SPIN_SPEED = 5 -- the Happy Spin preview
 local SKIN_TINT = 0.6 -- how far a skin color pulls the body parts (placeholder art)
 local REQUEST_GAP = 0.55 -- Request is limited to 2/s for the whole client
-
-local SC = UI.ScreenCards
-local PC = Palette.ScreenCards
 
 local ShopController = {}
 
@@ -477,131 +476,6 @@ local function wear(id: string)
 end
 
 ---------------------------------------------------------------------------------------------
--- Measured skins (UI_STYLE §6; daily-rewards.png, playtime-rewards.png, prestige.png). The kit's
--- RewardCard paints a two-color face with no rim and the kit has no info panel or value box (kit
--- gaps), so they are drawn here from Palette.ScreenCards / UI.ScreenCards.
-
-local function greenSwapped(): boolean
-	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
-	return swaps ~= nil and swaps.ArcadeCardGreenTop ~= nil
-end
-
-local function cardKey(variant: string): string
-	if variant == "green" and greenSwapped() then
-		return "greenCB"
-	end
-	return if (PC.CardStops :: any)[variant] then variant else "slate"
-end
-
-local function stopSequence(hexes: { string }, at: { number }): ColorSequence
-	local points = {}
-	for i, hex in hexes do
-		table.insert(points, ColorSequenceKeypoint.new(at[i], Color.fromHex(hex)))
-	end
-	return ColorSequence.new(points)
-end
-
--- A solid ring `inset` points inside `parent`'s edge, `px` wide (a UIStroke on an inset frame).
-local function ring(parent: GuiObject, name: string, px: number, inset: number, zIndex: number): UIStroke
-	local o = inset + px
-	local frame = Widgets.frame(parent, name, UDim2.new(1, -2 * o, 1, -2 * o), UDim2.fromOffset(o, o))
-	frame.ZIndex = zIndex
-	frame.Active = false
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = px
-	stroke.LineJoinMode = Enum.LineJoinMode.Miter
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = frame
-	return stroke
-end
-
--- The darker sides of a card face: horizontal strips of black, each with a horizontal opacity
--- curve (UI.ScreenCards.edgeX) scaled by its band's peak, over the stripes (they darken too).
-local function cardEdges(root: Frame)
-	for _, band in SC.edgeBands do
-		local from, to, peak = band[1], band[2], band[3]
-		local strip =
-			Widgets.frame(root, "Edges", UDim2.fromScale(1, to - from), UDim2.fromScale(0, from), Color3.new(0, 0, 0))
-		strip.ZIndex = 1
-		strip.Active = false
-		local points = {}
-		for _, k in SC.edgeX do
-			table.insert(points, NumberSequenceKeypoint.new(k[1], 1 - k[2] * peak))
-		end
-		local g = Instance.new("UIGradient")
-		g.Transparency = NumberSequence.new(points)
-		g.Parent = strip
-	end
-end
-
--- Product card: the sampled 5-stop face, the light rim inside the Ink outline, the dark bottom
--- band and the measured "selected" frame color, on top of the kit's RewardCard.
-local function skinCard(card: RewardCard.RewardCard, variant: string)
-	local root = card.root
-	local face = root:FindFirstChild("Shade")
-	local rim = ring(root, "Rim", SC.rimPx, 0, 2)
-	cardEdges(root)
-	local shade = Widgets.frame(
-		root,
-		"BottomShade",
-		UDim2.new(1, -2 * SC.rimPx, 0, SC.cardShadePx),
-		UDim2.new(0, SC.rimPx, 1, -SC.rimPx),
-		Color3.new(0, 0, 0)
-	)
-	shade.AnchorPoint = Vector2.new(0, 1)
-	shade.BackgroundTransparency = SC.shadeTransparency
-	shade.ZIndex = 1
-	shade.Active = false
-	local highlight = root:FindFirstChild("Highlight")
-	local frameStroke = highlight and highlight:FindFirstChildOfClass("UIStroke")
-	if frameStroke then
-		frameStroke.Color = Color.fromHex(PC.Highlight)
-	end
-	local function paint()
-		local key = cardKey(variant)
-		if face and face:IsA("UIGradient") then
-			face.Color = stopSequence((PC.CardStops :: any)[key], SC.cardStopAt)
-		end
-		rim.Color = Color.fromHex((PC.CardRims :: any)[key])
-	end
-	paint()
-	-- Registered after the card's own repaint, so it runs after it and keeps the measured face.
-	Widgets.onRepaint(root, paint)
-end
-
--- Value box (prestige.png "146 Souls"): flat dark face, a 1 px gap, then a 3 px rim lit from the
--- top (light top edge, darker sides, mid bottom edge) inside the Ink outline. `height` is the
--- box's fixed height, so the rim's top and bottom edges land on whole points.
-local function valueBox(box: Frame, height: number)
-	box.BackgroundColor3 = Color.fromHex(PC.ValueFace)
-	box.BackgroundTransparency = 0
-	Widgets.outline(box)
-	local rim = ring(box, "Rim", SC.valueRimPx, SC.valueGapPx, 1)
-	rim.Color = Color3.new(1, 1, 1)
-	local e = SC.valueRimPx / math.max(1, height - 2 * SC.valueGapPx)
-	local top, side, bottom =
-		Color.fromHex(PC.ValueRimTop), Color.fromHex(PC.ValueRimSide), Color.fromHex(PC.ValueRimBottom)
-	local g = Instance.new("UIGradient")
-	g.Rotation = 90
-	g.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, top),
-		ColorSequenceKeypoint.new(e - 0.002, top),
-		ColorSequenceKeypoint.new(e, side),
-		ColorSequenceKeypoint.new(1 - e, side),
-		ColorSequenceKeypoint.new(1 - e + 0.002, bottom),
-		ColorSequenceKeypoint.new(1, bottom),
-	})
-	g.Parent = rim
-end
-
--- Info panel (prestige.png "+2 Trinkets"): a grey rim inside the Ink outline and a dark face that
--- falls fast over its top quarter. No stripes.
-local function infoPanel(panel: Frame)
-	Widgets.fill(panel, { top = Color3.new(), bottom = Color3.new() }).Color = stopSequence(PC.InfoStops, SC.infoStopAt)
-	Widgets.outline(panel)
-	ring(panel, "Rim", SC.infoRimPx, 0, 2).Color = Color.fromHex(PC.InfoRim)
-end
-
 ---------------------------------------------------------------------------------------------
 -- Drawing: detail panel
 
@@ -612,7 +486,7 @@ local function lookRow(id: string, order: number, owned: boolean)
 	end
 	local row = Widgets.frame(looksFrame, "Look_" .. id, UDim2.new(1, 0, 0, LOOK_H), nil, Theme.Arcade.Trough)
 	row.LayoutOrder = order
-	valueBox(row, LOOK_H)
+	ValueBox.apply(row)
 	looksTrove:Add(row)
 	local label = Widgets.label(
 		row,
@@ -716,7 +590,6 @@ local function cardFor(kind: string, id: string): CardView?
 		icon = if item then itemGlyph(item) else categoryGlyph((def :: CosDef).category),
 		iconScale = 0.46,
 	})
-	skinCard(card, if item then itemVariant(item) else "purple")
 	-- Room for the price button: the icon sits higher and the subtitle above the button.
 	card.icon.root.Position = UDim2.fromScale(0.5, 0.38)
 	card.subtitle.Position = UDim2.new(0, 6, 1, -BUY_H - 34)
@@ -972,7 +845,7 @@ local function build()
 	looksGrid.Visible = false
 
 	detail = Widgets.frame(menu.body, "Detail", UDim2.fromScale(0.4, 1), nil, Theme.Arcade.Trough)
-	infoPanel(detail)
+	InfoPanel.apply(detail)
 
 	local vp = Instance.new("ViewportFrame")
 	vp.Name = "Preview"

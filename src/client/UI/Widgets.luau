@@ -14,6 +14,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UI = require(Shared.Config.UI)
+local Palette = require(Shared.Config.Palette)
 local AssetIds = require(Shared.Assets.AssetIds)
 local Damage = require(Shared.Logic.Damage)
 
@@ -192,14 +193,13 @@ local STRIPE_PERIODS = 4 -- 4 × 4 = 16 keypoints per tile
 local STRIPE_EDGE = 0.002
 local SQRT2 = math.sqrt(2)
 local stripeCache: { [string]: NumberSequence } = {}
-local function stripeSequence(transparency: number, periods: number): NumberSequence
-	local key = string.format("%.3f:%d", transparency, periods)
+local function stripeSequence(transparency: number, periods: number, duty: number): NumberSequence
+	local key = string.format("%.3f:%d:%.3f", transparency, periods, duty)
 	local cached = stripeCache[key]
 	if cached then
 		return cached
 	end
-	-- Each period: a thin stripe line (ARCADE.stripeDuty of the period), then a wide clear gap.
-	local duty = ARCADE.stripeDuty or 0.5
+	-- Each period: a stripe line (`duty` of the period), then a clear gap.
 	local points = { NumberSequenceKeypoint.new(0, transparency) }
 	for p = 0, periods - 1 do
 		local start = p / periods
@@ -217,14 +217,25 @@ local function stripeSequence(transparency: number, periods: number): NumberSequ
 	return seq
 end
 
+-- Per-element stripe shape (UI_STYLE §1.13): `pitchPx` across the stripes (UI scale 1) and `duty`,
+-- the share of each pitch that is the line. Default: the banners' thin lines
+-- (UI.Arcade.stripePitchPx / stripeDuty); cards and rows pass Widgets.SoftStripes (wide soft bands).
+export type StripeStyle = { pitchPx: number?, duty: number? }
+Widgets.SoftStripes = {
+	pitchPx = ARCADE.CardFaces.stripePitchPx,
+	duty = ARCADE.CardFaces.stripeDuty,
+} :: StripeStyle
+
 -- `cornerPx` is ignored since v3 (square corners); it stays for old callers.
-function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: number?): Frame
+function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: number?, style: StripeStyle?): Frame
 	local _ = cornerPx
 	local overlay = Widgets.frame(parent, "Stripes", UDim2.fromScale(1, 1))
 	overlay.ZIndex = 0
 	overlay.Active = false
 	overlay.ClipsDescendants = true
-	local sequence = stripeSequence(transparency or ARCADE.stripeTransparency, STRIPE_PERIODS)
+	local pitch = (style and style.pitchPx) or ARCADE.stripePitchPx
+	local duty = (style and style.duty) or ARCADE.stripeDuty
+	local sequence = stripeSequence(transparency or ARCADE.stripeTransparency, STRIPE_PERIODS, duty)
 	local tiles: { Frame } = {}
 	local lastCols, lastRows, lastSide = -1, -1, -1
 	local function fit()
@@ -235,7 +246,7 @@ function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: num
 		end
 		-- Tile side in screen pixels, whole so neighbouring tiles meet without a seam: a square of
 		-- side S with P stripes at 45° has a pitch of S·√2/P across the stripes.
-		local sidePx = math.max(4, math.floor(ARCADE.stripePitchPx * scale * STRIPE_PERIODS / SQRT2 + 0.5))
+		local sidePx = math.max(4, math.floor(pitch * scale * STRIPE_PERIODS / SQRT2 + 0.5))
 		local cols = math.ceil(size.X / sidePx)
 		local rows = math.ceil(size.Y / sidePx)
 		-- Very large areas widen the pitch a little instead of growing past the tile budget.
@@ -296,6 +307,40 @@ function Widgets.band(face: GuiObject, zIndex: number): Band
 		line.BackgroundColor3 = colors.line
 	end
 	return { frame = frame, line = line, paint = paint }
+end
+
+-- A solid rim `px` wide just inside `parent`'s edge (UI_STYLE §1.13): a mitred stroke on a frame
+-- inset by its own width fills the parent's outer band. `insetPx` moves it further in (a gap of
+-- face color first); `topPx` starts it lower (under a banner). Returns the frame and its stroke.
+function Widgets.rim(parent: GuiObject, px: number, color: Color3?, insetPx: number?, topPx: number?): (Frame, UIStroke)
+	local o = px + (insetPx or 0)
+	local top = topPx or 0
+	local f = Widgets.frame(parent, "Rim", UDim2.new(1, -2 * o, 1, -2 * o - top), UDim2.fromOffset(o, o + top))
+	f.ZIndex = 1
+	f.Active = false
+	local s = Widgets.stroke(f, px, color or WHITE, 0)
+	s.LineJoinMode = Enum.LineJoinMode.Miter
+	return f, s
+end
+
+-- The darker sides of a card face (UI_STYLE §1.13): horizontal strips of black down the face, each
+-- with the horizontal opacity curve `curve` ({ x, weight }) scaled by its band's peak (`bands` =
+-- { from, to, peak } in fractions of the height). Over the stripes, so they darken too.
+function Widgets.sideShade(parent: GuiObject, curve: { { number } }, bands: { { number } }, zIndex: number)
+	for _, band in bands do
+		local from, to, peak = band[1], band[2], band[3]
+		local strip =
+			Widgets.frame(parent, "SideShade", UDim2.fromScale(1, to - from), UDim2.fromScale(0, from), Color3.new())
+		strip.ZIndex = zIndex
+		strip.Active = false
+		local points = table.create(#curve)
+		for i, k in curve do
+			points[i] = NumberSequenceKeypoint.new(k[1], 1 - k[2] * peak)
+		end
+		local g = Instance.new("UIGradient")
+		g.Transparency = NumberSequence.new(points)
+		g.Parent = strip
+	end
 end
 
 -- Press and hover feedback for a flat face (UI_STYLE §1.3 v3): a tint layer on `face` darkens it
@@ -955,16 +1000,33 @@ function Widgets.coin(parent: Instance?, name: string, size: UDim2): Frame
 	return root
 end
 
--- A dark inset panel (UI_STYLE §6 Bag: the item grid's well, the blue-slate gear panel). `tone`
--- "blue" gives the blue-slate gradient; default is the near-black Inset. Ink outline, square.
+-- A dark inset panel (UI_STYLE §6 Bag: the item grid's well) or, with `tone` "blue", the measured
+-- gear panel (UI_STYLE §1.13, backpack.png; the Bag's gear panel and the Hero screen's stage): the
+-- Ink outline, a face lighter in the middle behind the hero, a solid blue-grey rim and a light
+-- strip under its top edge, no stripes. The rim and strip sit at ZIndex 3 (over a full-bleed
+-- viewport). Default tone: the near-black Inset with a faint light edge. Square.
 function Widgets.inset(parent: Instance?, name: string, size: UDim2, position: UDim2?, tone: string?): Frame
 	local f = Widgets.frame(parent, name, size, position, Theme.Arcade.Inset)
 	f.BackgroundTransparency = 0
-	Widgets.outline(f, true)
 	if tone == "blue" then
-		Widgets.fill(f, { top = Theme.Arcade.InsetBlueTop, bottom = Theme.Arcade.InsetBlueBottom })
-		Widgets.stripes(f)
+		local G, GP = ARCADE.GearPanel, (Palette.Arcade :: any).GearPanel
+		Widgets.outline(f)
+		Widgets.fill(f, { top = Theme.Arcade.InsetBlueTop, bottom = Theme.Arcade.InsetBlueBottom }).Color =
+			Theme.stops(GP.Stops, G.stopAt)
+		local rim = Widgets.rim(f, G.rimPx, Theme.hex(GP.Rim))
+		rim.ZIndex = 3
+		local strip = Widgets.frame(
+			f,
+			"TopStrip",
+			UDim2.new(1, -2 * G.rimPx, 0, G.stripPx),
+			UDim2.fromOffset(G.rimPx, G.rimPx),
+			Theme.hex(GP.Strip)
+		)
+		strip.ZIndex = 3
+		strip.Active = false
+		return f
 	end
+	Widgets.outline(f, true)
 	-- A faint light edge just inside the outline (the inset look of the references).
 	local edge = Widgets.frame(f, "Edge", UDim2.new(1, -4, 1, -4), UDim2.fromOffset(2, 2))
 	Widgets.stroke(edge, 1.5, WHITE, 0.9)

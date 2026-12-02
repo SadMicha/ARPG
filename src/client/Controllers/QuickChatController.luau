@@ -29,7 +29,7 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local IconTile = require(UIFolder.IconTile)
-local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local InfoPanel = require(UIFolder.InfoPanel)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local EDGE = 16
@@ -173,10 +173,10 @@ local function bubbleFor(userId: number): Bubble
 	bb.Enabled = false
 	-- A speech bubble built like prestige.png's inner info panel (Ink outline, solid grey rim, dark
 	-- dropping face) with stroked white text, and a tail in the panel's bottom color.
-	local panel = ConfirmDialog.infoBox(bb, "Bubble", UDim2.new(1, 0, 1, -12))
+	local panel = InfoPanel.new(bb, "Bubble", UDim2.new(1, 0, 1, -12))
 	local tail = Widgets.label(bb, "Tail", "▼", 20, UDim2.fromOffset(22, 16), UDim2.new(0.5, -11, 1, -16), true)
-	tail.TextColor3 = ConfirmDialog.InfoBottom
-	local rimPx = UI.DialogPanels.infoRimPx
+	tail.TextColor3 = InfoPanel.Bottom
+	local rimPx = UI.Arcade.InfoPanel.rimPx
 	local text = Widgets.label(
 		panel,
 		"Text",
@@ -378,7 +378,7 @@ local function build()
 		wheelButtons[i] = b
 	end
 	-- The wheel's hub: a square info panel like prestige.png's with the chat icon (no circles).
-	local hub = ConfirmDialog.infoBox(
+	local hub = InfoPanel.new(
 		wheel,
 		"Hub",
 		UDim2.fromOffset(WHEEL_HUB, WHEEL_HUB),

@@ -34,6 +34,9 @@ local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Menu = require(UIFolder.Menu)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local ListRow = require(UIFolder.ListRow)
+local InfoPanel = require(UIFolder.InfoPanel)
+local ValueBox = require(UIFolder.ValueBox)
 local Text = require(UIFolder.Text)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 
@@ -48,13 +51,13 @@ local UPGRADE_H = 84 -- the one big yellow button
 local SELL_H = 56
 local SHORT_ROW_H = 64 -- Upgrade + Sell side by side on short screens
 local HEADER_ROW_H = 28
-local GAP = UI.DialogPanels.gap -- between the card's panels and buttons (prestige.png: 24 px)
+local GAP = UI.Arcade.WindowBody.gap -- between the card's panels and buttons (prestige.png: 24 px)
 local HEAD_H = 112 -- the info panel with the name, rarity line and Legendary power
 local POWER_H = 52 -- the value box with ⚡ now → next (prestige.png "146 Souls → 1.3k Souls")
 local NOTE_H = 26
 local SELL_W = 200
-local ROW_RIM = UI.DialogPanels.rowRimPx
-local INFO_RIM = UI.DialogPanels.infoRimPx
+local ROW_RIM = UI.Arcade.Row.rimPx
+local INFO_RIM = UI.Arcade.InfoPanel.tallRimPx -- text stays clear of a tall panel's rim
 local BUSY_TIMEOUT = 3 -- seconds to wait for ItemUpgraded before the button works again
 
 local ForgeController = {}
@@ -213,16 +216,11 @@ local function newRow(): Row
 	button.BackgroundTransparency = 1
 	button.Size = UDim2.new(1, -10, 0, ROW_H)
 	button.Selectable = true
-	-- A quests.png row: the blue-slate striped CardRow face with its light-blue rim inside the Ink
-	-- outline (the outline turns yellow when selected, white under gamepad focus).
+	-- A quests.png row (the kit's ListRow) inside the Ink outline (the outline turns yellow when
+	-- selected, white under gamepad focus).
 	local face = Widgets.frame(button, "Face", UDim2.new(1, -4, 1, -6), UDim2.fromOffset(2, 3), Theme.White)
 	local stroke = Widgets.outline(face, true)
-	local fill = Widgets.fill(face, Theme.card("row"))
-	Widgets.onRepaint(face, function()
-		fill.Color = Theme.sequence(Theme.card("row"))
-	end)
-	Widgets.stripes(face, UI.Arcade.stripeTransparencyBright)
-	ConfirmDialog.rowRim(face)
+	ListRow.apply(face)
 	local tile = ItemInfo.tile(face, "Tile", ROW_TILE - 6 - ROW_RIM)
 	tile.button.Size = UDim2.fromOffset(ROW_TILE - 6 - ROW_RIM, ROW_TILE - 6 - ROW_RIM)
 	tile.button.AnchorPoint = Vector2.new(0, 0.5)
@@ -322,7 +320,7 @@ end
 local function buildCard()
 	card = Widgets.frame(menu.body, "Card", UDim2.new(1, -(LIST_W + GAP), 1, 0), UDim2.fromOffset(LIST_W + GAP, 0))
 	local edge = INFO_RIM + 8 -- text inset inside an info panel
-	local head = ConfirmDialog.infoBox(card, "Head", UDim2.new(1, 0, 0, HEAD_H))
+	local head = InfoPanel.new(card, "Head", UDim2.new(1, 0, 0, HEAD_H))
 	cardName = Widgets.label(head, "Name", "", 26, UDim2.new(1, -2 * edge, 0, 34), UDim2.fromOffset(edge, 6), true)
 	cardName.TextXAlignment = Enum.TextXAlignment.Left
 	cardName.TextWrapped = false
@@ -344,13 +342,12 @@ local function buildCard()
 	cardLegend.TextXAlignment = Enum.TextXAlignment.Left
 	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
 	cardLegend.ZIndex = 3
-	local powerBox =
-		ConfirmDialog.valueBox(card, "PowerBox", UDim2.new(1, 0, 0, POWER_H), UDim2.fromOffset(0, HEAD_H + GAP))
+	local powerBox = ValueBox.new(card, "PowerBox", UDim2.new(1, 0, 0, POWER_H), UDim2.fromOffset(0, HEAD_H + GAP))
 	cardPower = Widgets.label(
 		powerBox,
 		"Power",
 		"",
-		math.floor(POWER_H * UI.DialogPanels.valueTextRatio),
+		math.floor(POWER_H * ValueBox.textRatio),
 		UDim2.new(1, -16, 1, -8),
 		UDim2.fromOffset(8, 4),
 		true
@@ -360,7 +357,7 @@ local function buildCard()
 	Widgets.fit(cardPower, cardPower.TextSize)
 	-- Stat lines in an info panel, the next level's numbers in the panels' green.
 	cardTop = HEAD_H + GAP + POWER_H + GAP
-	local inset = ConfirmDialog.infoBox(card, "StatsBox", UDim2.fromScale(1, 0), UDim2.fromOffset(0, cardTop))
+	local inset = InfoPanel.new(card, "StatsBox", UDim2.fromScale(1, 0), UDim2.fromOffset(0, cardTop))
 	statsBox = inset
 	cardStats = Widgets.label(
 		inset,
@@ -376,7 +373,7 @@ local function buildCard()
 	cardStats.RichText = true
 	cardStats.ZIndex = 3
 	cardNote = Widgets.label(card, "Note", "", 18, UDim2.new(1, 0, 0, NOTE_H), nil, false)
-	cardNote.TextColor3 = ConfirmDialog.TextGold
+	cardNote.TextColor3 = InfoPanel.TextGold
 
 	upgradeButton = ArcadeButton.new(card, {
 		name = "Upgrade",
@@ -459,7 +456,7 @@ local function statPreview(item: Item, nextLines: { { number } }): string
 				local num = string.match(better, "[%+%-]?%d+")
 				table.insert(
 					out,
-					string.format('%s  <font color="%s">→ %s</font>', now, ConfirmDialog.TextGreenHex, num or better)
+					string.format('%s  <font color="%s">→ %s</font>', now, InfoPanel.TextGreenHex, num or better)
 				)
 			else
 				table.insert(out, now)
@@ -504,7 +501,7 @@ local function refreshCard()
 			'%s %d  →  <font color="%s">%s %d</font>',
 			Glyphs.ActionIcon.power,
 			powerNow,
-			ConfirmDialog.TextGreenHex,
+			InfoPanel.TextGreenHex,
 			Glyphs.ActionIcon.power,
 			powerNext
 		)

@@ -4,7 +4,8 @@
 -- stripes, a pressed button, drawn rarity markers, Montserrat, CurrencyBar, ItemSlot,
 -- ActionButton; v3.1: the slate / hud / bare IconTile styles and the blue-slate "row" card; v3.2:
 -- the painted bottom band on every button variant, the tabs, the ActionButtons, the tint-mode toy
--- button and the sample window's banner and X), plus a "Window" button that opens a sample Menu
+-- button and the sample window's banner and X; v3.6: the measured kit of UI_STYLE §1.13, ListRow,
+-- InfoPanel, ValueBox, NamePlate and WindowBody), plus a "Window" button that opens a sample Menu
 -- window. It is
 -- built only in Studio while the local player has the attribute UIGallery = true (set it in the
 -- Explorer or the command bar: game.Players.LocalPlayer:SetAttribute("UIGallery", true)); turning
@@ -39,6 +40,11 @@ local Glyphs = require(UIFolder.Glyphs)
 local Text = require(UIFolder.Text)
 local StageTrack = require(UIFolder.StageTrack)
 local BossBar = require(UIFolder.BossBar)
+local ListRow = require(UIFolder.ListRow)
+local InfoPanel = require(UIFolder.InfoPanel)
+local ValueBox = require(UIFolder.ValueBox)
+local NamePlate = require(UIFolder.NamePlate)
+local WindowBody = require(UIFolder.WindowBody)
 
 local ATTRIBUTE = "UIGallery"
 local DISPLAY_ORDER = 200
@@ -74,6 +80,7 @@ local DEMO = {
 		"Widgets (old API, restyled)",
 		"ItemSlot + inset panels",
 		"ActionButton",
+		"ListRow + panels (InfoPanel, ValueBox, NamePlate, WindowBody)",
 	},
 	lv = Text.f("lvN", 20),
 	slotName = Text.tr("Weapon"),
@@ -106,6 +113,50 @@ local function heading(parent: Instance, text: string, order: number)
 	local l = Widgets.label(parent, "Heading", text, 26, UDim2.new(1, 0, 0, 34), nil, true)
 	l.TextXAlignment = Enum.TextXAlignment.Left
 	l.LayoutOrder = order
+end
+
+-- The measured kit pieces (UI_STYLE §1.13): list rows (plain, claimed, the "you" green with its
+-- frame), a slim and a tall info panel, a value box, a name plate and a bare window body.
+local function buildPanels(scroll: Instance, order: () -> number)
+	heading(scroll, DEMO.sections[12], order())
+	local rows = Widgets.frame(scroll, "Rows", UDim2.new(1, -60, 0, 3 * 74))
+	rows.LayoutOrder = order()
+	local rowList = Instance.new("UIListLayout")
+	rowList.Padding = UDim.new(0, 14)
+	rowList.SortOrder = Enum.SortOrder.LayoutOrder
+	rowList.Parent = rows
+	for i, v in { "row", "row", "green" } do
+		local r =
+			ListRow.new(rows, { name = "Row" .. i, size = UDim2.new(1, -20, 0, 60), variant = v, layoutOrder = i })
+		local bar = ProgressBar.new(r.root, {
+			name = "Bar",
+			size = UDim2.new(0.5, 0, 0, 26),
+			position = UDim2.new(0, 14, 0.5, -13),
+		})
+		bar.root.ZIndex = 3
+		bar.set(i * 700, 2500)
+		r.setDim(i == 2)
+		r.setHighlight(i == 3)
+	end
+	local panels = row(scroll, "Panels", 150, order())
+	InfoPanel.new(panels, "Slim", UDim2.fromOffset(220, 70)).LayoutOrder = 1
+	InfoPanel.new(panels, "Tall", UDim2.fromOffset(220, 140)).LayoutOrder = 2
+	local value = ValueBox.new(panels, "Value", UDim2.fromOffset(200, 54))
+	value.LayoutOrder = 3
+	local amount =
+		Widgets.label(value, "Text", DEMO.lv, math.floor(54 * ValueBox.textRatio), UDim2.fromScale(1, 1), nil, true)
+	amount.ZIndex = 3
+	local plate = NamePlate.new(panels, {
+		name = "Plate",
+		size = UDim2.fromOffset(200, 64),
+		heightPx = 64,
+		caption = true,
+	})
+	plate.root.LayoutOrder = 4
+	plate.setText(DEMO.locked, DEMO.slotName)
+	local body = Widgets.frame(panels, "Body", UDim2.fromOffset(200, 140), nil, Theme.Panel)
+	body.LayoutOrder = 5
+	WindowBody.apply(body)
 end
 
 local function build(t: Trove.Trove)
@@ -372,6 +423,8 @@ local function build(t: Trove.Trove)
 		RewardChip.new(progress, { name = "ItemChip", kind = "item", icon = "gift", amount = "x5", layoutOrder = 4 })
 	local _ = gold
 	local _ = item
+
+	buildPanels(scroll, nextOrder)
 
 	-- CurrencyBar
 	heading(scroll, DEMO.sections[6], nextOrder())

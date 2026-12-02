@@ -44,7 +44,8 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local Badge = require(UIFolder.Badge)
-local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local WindowBody = require(UIFolder.WindowBody)
+local InfoPanel = require(UIFolder.InfoPanel)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MARKER_HEIGHT = 13 -- studs above the floor (over the awnings)
@@ -350,7 +351,7 @@ local function buildMarker(id: string)
 		UDim2.fromOffset(MARKER_ICON / 2, 10),
 		Color3.new(1, 1, 1)
 	)
-	ConfirmDialog.body(frame, MARKER_BANNER_H)
+	WindowBody.apply(frame, MARKER_BANNER_H)
 	local bob = Instance.new("UIScale")
 	bob.Parent = frame
 	local banner = Widgets.windowChrome(frame, MARKER_BANNER_H, UI.Arcade.corner.window)
@@ -669,7 +670,7 @@ local function makeStageView(userId: number): StageView
 	gui.MaxDistance = MARKER_MAX_DISTANCE
 	gui.ResetOnSpawn = false
 	-- A bubble card built like prestige.png's inner info panel (grey rim, dark dropping face).
-	local card = ConfirmDialog.infoBox(gui, "Card", UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4))
+	local card = InfoPanel.new(gui, "Card", UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4))
 	local stroke = card:FindFirstChildOfClass("UIStroke") :: UIStroke
 	local name = Widgets.label(card, "Name", "", 24, UDim2.new(1, -16, 0, 30), UDim2.fromOffset(8, 4), true)
 	name.ZIndex = 3
@@ -678,7 +679,7 @@ local function makeStageView(userId: number): StageView
 	local info = Widgets.label(card, "Info", "", 18, UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 34), false)
 	local legend = Widgets.label(card, "Legendary", "", 18, UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 58), true)
 	legend.TextColor3 = hardColor
-	name.TextColor3 = ConfirmDialog.TextGold
+	name.TextColor3 = InfoPanel.TextGold
 	local badge = Widgets.label(card, "Badge", "", 16, UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 84), false)
 	info.ZIndex = 3
 	legend.ZIndex = 3
@@ -1077,8 +1078,7 @@ local function buildLumiBubble()
 	-- A small banner bubble: the kit's measured blue name banner with Lumi's icon tilted over its
 	-- left end, a body built like prestige.png's inner info panel holding her line, and a tail in
 	-- the panel's bottom color pointing at her.
-	local bubble =
-		ConfirmDialog.infoBox(lumiGui, "Bubble", UDim2.new(1, -16, 1, -26), UDim2.fromOffset(16, 12), LUMI_BANNER_H)
+	local bubble = InfoPanel.new(lumiGui, "Bubble", UDim2.new(1, -16, 1, -26), UDim2.fromOffset(16, 12), LUMI_BANNER_H)
 	local banner = Widgets.windowChrome(bubble, LUMI_BANNER_H, UI.Arcade.corner.window)
 	local icon = Widgets.icon(lumiGui, "Icon", Glyphs.ActionIcon.lumi, 34, UDim2.fromOffset(44, 44))
 	icon.root.Rotation = UI.Arcade.window.iconTilt
@@ -1097,7 +1097,7 @@ local function buildLumiBubble()
 	who.TextXAlignment = Enum.TextXAlignment.Left
 	who.ZIndex = 3
 	local tail = Widgets.label(lumiGui, "Tail", "▼", 24, UDim2.fromOffset(28, 18), UDim2.new(0.5, -6, 1, -20), true)
-	tail.TextColor3 = ConfirmDialog.InfoBottom
+	tail.TextColor3 = InfoPanel.Bottom
 	lumiText = Widgets.label(
 		bubble,
 		"Text",

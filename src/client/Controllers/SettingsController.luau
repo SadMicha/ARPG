@@ -26,8 +26,6 @@ local Remotes = require(Shared.Net.Remotes)
 local ClientState = require(Shared.Net.ClientState)
 local UI = require(Shared.Config.UI)
 local Beta = require(Shared.Config.Beta)
-local Palette = require(Shared.Config.Palette)
-local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
@@ -39,6 +37,8 @@ local Glyphs = require(UIFolder.Glyphs)
 local Text = require(UIFolder.Text)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local ListRow = require(UIFolder.ListRow)
+local InfoPanel = require(UIFolder.InfoPanel)
 local Tabs = require(UIFolder.Tabs)
 
 -- Layout (phone points; UIScale adapts them). Local constants, reported as contract gaps.
@@ -62,54 +62,6 @@ local KEY_NAMES: { [string]: string } = {
 	map = "actMap",
 	hero = "actHero",
 }
-
--- Measured looks (UI_STYLE §6; values in UI.MenuScreens / Palette.MenuScreens, sampled pixel by
--- pixel from the references). The kit's RewardCard has no rim, band or measured face and the kit
--- has no list row, so these pieces live here until the kit grows them (reported as a kit gap).
-
-local MS = UI.MenuScreens
-local MP = Palette.MenuScreens :: any
-local Look = {}
-
--- A vertical ColorSequence from stop positions and hex colors.
-function Look.sequence(stops: { number }, hexes: { string }): ColorSequence
-	local points = {}
-	for i, t in stops do
-		points[i] = ColorSequenceKeypoint.new(t, Color.fromHex(hexes[i]))
-	end
-	return ColorSequence.new(points)
-end
-
--- A quests.png list row on a plain frame: Ink outline, the measured 5-stop blue face with darker
--- ends, faint stripes, a darker bottom band and the light-blue rim (ConfirmDialog.rowRim, ZIndex
--- 2). Row content goes at ZIndex 3+.
-function Look.row(frame: Frame)
-	local gradient = Widgets.fill(frame, Theme.card("row"))
-	gradient.Color = Look.sequence(MS.rowStops, MP.RowStops)
-	if frame:FindFirstChildOfClass("UIStroke") == nil then
-		Widgets.outline(frame)
-	end
-	Widgets.stripes(frame, MS.rowStripeTransparency)
-	local edges = Widgets.frame(frame, "Edges", UDim2.fromScale(1, 1), nil, Color3.new())
-	edges.ZIndex = 1
-	local shade = Instance.new("UIGradient")
-	shade.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, MS.rowEdgeShade[1]),
-		NumberSequenceKeypoint.new(0.5, MS.rowEdgeShade[2]),
-		NumberSequenceKeypoint.new(1, MS.rowEdgeShade[3]),
-	})
-	shade.Parent = edges
-	local band = Widgets.frame(
-		frame,
-		"BottomBand",
-		UDim2.fromScale(1, MS.rowBandRatio),
-		UDim2.fromScale(0, 1),
-		Color.fromHex(MP.RowBand)
-	)
-	band.AnchorPoint = Vector2.new(0, 1)
-	band.ZIndex = 1
-	ConfirmDialog.rowRim(frame)
-end
 
 type Row = {
 	kind: string, -- "cycle" | "glossary" | "keys"
@@ -316,17 +268,17 @@ local function setValue(row: Row, value: any)
 	refreshRows()
 end
 
--- A row strip like the quests.png rows (Look.row): the row name on the left, sized like the
--- reference row titles (UI.MenuScreens.rowTitleRatio of a toggle row).
+-- A row strip like the quests.png rows (the kit's ListRow): the row name on the left, sized like the
+-- reference row titles (UI.Arcade.Row.titleRatio of a toggle row).
 local function rowFrame(parent: Instance, order: number, height: number, name: string): (Frame, TextLabel)
 	local frame = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -12, 0, height))
 	frame.LayoutOrder = order
-	Look.row(frame)
+	ListRow.apply(frame)
 	local label = Widgets.label(
 		frame,
 		"Name",
 		name,
-		math.floor(ROW_H * MS.rowTitleRatio + 0.5),
+		math.floor(ROW_H * UI.Arcade.Row.titleRatio + 0.5),
 		UDim2.new(0.55, -14, 0, ROW_H - 4),
 		UDim2.fromOffset(14, 2),
 		true
@@ -395,7 +347,7 @@ local function buildSteps(parent: Instance, order: number, row: Row): RowView
 
 	local track = Widgets.frame(frame, "Track", UDim2.new(1, -28, 0, TRACK_H), UDim2.new(0, 14, 1, -TRACK_H - 10))
 	track.ZIndex = 3
-	local gap = MS.stepGap
+	local gap = UI.Arcade.Row.stepGap
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
 	layout.Padding = UDim.new(0, gap)
@@ -474,16 +426,16 @@ local function newPage(name: string): Frame
 	return page
 end
 
--- An inner info panel like prestige.png's (ConfirmDialog.infoBox); the lines stack in a content
+-- An inner info panel like prestige.png's (the kit's InfoPanel); the lines stack in a content
 -- frame so the panel's rim stays out of the list layout.
 local function infoPanel(parent: Instance, name: string, order: number, padding: number): (Frame, Frame)
-	local box = ConfirmDialog.infoBox(parent, name, UDim2.new(1, -12, 0, 0))
+	local box = InfoPanel.new(parent, name, UDim2.new(1, -12, 0, 0))
 	box.AutomaticSize = Enum.AutomaticSize.Y
 	box.LayoutOrder = order
 	local content = Widgets.frame(box, "Content", UDim2.fromScale(1, 0))
 	content.AutomaticSize = Enum.AutomaticSize.Y
 	content.ZIndex = 3
-	Widgets.padding(content, UI.DialogPanels.infoRimPx + 9)
+	Widgets.padding(content, UI.Arcade.InfoPanel.tallRimPx + 6) -- clear of a tall panel's rim
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Padding = UDim.new(0, padding)

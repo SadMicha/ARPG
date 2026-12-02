@@ -145,7 +145,7 @@ Theme.Arcade = {
 
 -- Button / tab / bar variants and card variants: name -> { top, bottom } gradient colors.
 export type Variant = "green" | "yellow" | "grey" | "red" | "blue"
-export type CardVariant = "green" | "purple" | "red" | "slate" | "row"
+export type CardVariant = "green" | "purple" | "red" | "slate"
 export type Pair = { top: Color3, bottom: Color3 }
 -- The bottom band of a button / tab / banner / X variant (UI_STYLE §1.3 v3.2): the darker band
 -- and the 2 px lighter line between it and the face.
@@ -163,7 +163,6 @@ local CARD_KEYS: { [string]: string } = {
 	purple = "CardPurple",
 	red = "CardRed",
 	slate = "CardSlate",
-	row = "CardRow", -- blue-slate list rows (Daily Goals; quests reference)
 }
 local variantPairs: { [string]: Pair } = {}
 local variantBands: { [string]: Band } = {}
@@ -315,6 +314,55 @@ function Theme.onColorsChanged(fn: () -> ()): () -> ()
 			table.remove(colorListeners, i)
 		end
 	end
+end
+
+-- The measured kit (UI_STYLE §1.13, Palette.Arcade.CardFaces / Row / ...). Faces are multi-stop
+-- ColorSequences; the red-green color-blind presets turn the green card face teal. Components
+-- re-read these in their Widgets.onRepaint callback.
+local AK = A :: any
+
+function Theme.hex(h: string): Color3
+	return Color.fromHex(h)
+end
+
+-- A ColorSequence from hex stops at positions `at` (same length; at[1] = 0, at[#at] = 1).
+function Theme.stops(hexes: { string }, at: { number }): ColorSequence
+	local points = table.create(#hexes)
+	for i, h in hexes do
+		points[i] = ColorSequenceKeypoint.new(at[i], Color.fromHex(h))
+	end
+	return ColorSequence.new(points)
+end
+
+local function greenSwapped(): boolean
+	local swaps = (Palette.ColorBlind :: any)[currentPreset]
+	return swaps ~= nil and swaps.ArcadeCardGreenTop ~= nil
+end
+
+-- The CardFaces key of a variant: "green" turns "greenCB" under protanopia / deuteranopia; an
+-- unknown variant is "slate". "row" is the list row's blue face (Palette.Arcade.Row).
+function Theme.faceKey(variant: string): string
+	if variant == "row" then
+		return "row"
+	end
+	if variant == "green" and greenSwapped() then
+		return "greenCB"
+	end
+	return if AK.CardFaces.Stops[variant] then variant else "slate"
+end
+
+-- The measured face (middle column) and rim of a card variant, or of the list row ("row").
+function Theme.cardFace(variant: string): (ColorSequence, Color3)
+	local key = Theme.faceKey(variant)
+	if key == "row" then
+		return Theme.stops(AK.Row.Stops, UI.Arcade.Row.stopAt), Color.fromHex(AK.Row.Rim)
+	end
+	return Theme.stops(AK.CardFaces.Stops[key], UI.Arcade.CardFaces.stopAt), Color.fromHex(AK.CardFaces.Rims[key])
+end
+
+-- True while the red-green presets swap the Arcade greens (bars and chips pick their teal set).
+function Theme.greenSwapped(): boolean
+	return greenSwapped()
 end
 
 -- 06 §8 shape markers per rarity: color is never the only signal (05 §7).
