@@ -39,6 +39,7 @@ local IconTile = require(UIFolder.IconTile)
 local RewardCard = require(UIFolder.RewardCard)
 local InfoPanel = require(UIFolder.InfoPanel)
 local NamePlate = require(UIFolder.NamePlate)
+local CardFace = require(UIFolder.CardFace)
 
 -- Local layout constants (not in Config/UI; reported as contract gaps).
 local VIEW_W = 220
@@ -47,6 +48,16 @@ local SECTION_H = 28
 local TILE_H = 104 -- square IconTile per skill button
 local SPARK_BTN_H = 56 -- touch minimum (UI.Arcade.minTouchPx)
 local HERO_CARD_H = 150
+-- The playing hero's yellow frame reaches CardFace.highlightReach outside its card: the card holder
+-- keeps that much room on every side (no scroll frame clips it) and the card gap keeps the frame
+-- clear of the next card's outline.
+local REACH = CardFace.highlightReach
+local HERO_GAP = REACH + UI.Arcade.outlinePx + 2
+-- Wide windows: "Switch hero" and the hero cards stacked in their own column right of the buttons,
+-- so every part of the screen shows at once (the 540 pt window pushed them below the fold).
+local PANE_W = 200
+local MENU_W = 880 + PANE_W + GAP
+local MENU_H = 640
 local HERO_ICON_SCALE = 0.3
 local NARROW = 640 -- below this panel width the hero viewport hides to give the buttons room
 local SKILL_SLOTS = { "attack", "skill1", "skill2", "super" }
@@ -75,6 +86,9 @@ local stage: Frame -- the gear-panel-style stage behind the viewport (backpack.p
 local plateCaption: TextLabel -- the hero's title on the name plate under the hero ("LEADER")
 local plateName: TextLabel -- the hero's name on it
 local column: ScrollingFrame
+local heroPane: Frame -- wide windows: the right column holding the hero section
+local heroTitle: TextLabel -- "Switch hero"
+local heroRow: Frame -- the hero cards' holder
 local tiles: { SkillTile } = {}
 local detail: TextLabel
 local specialLabel: TextLabel
@@ -211,7 +225,8 @@ local function buildTiles(order: number)
 	for i, slot in SKILL_SLOTS do
 		local x = (i - 1) * 0.25
 		local cell = Widgets.frame(row, slot, UDim2.new(0.25, -GAP, 1, 0), UDim2.new(x, GAP / 2, 0, 0))
-		local tile = IconTile.new(cell, { name = "Tile", icon = "", label = "", size = TILE_H })
+		-- Long skill names ("Hammer Swing") wrap onto a second line instead of being cut off.
+		local tile = IconTile.new(cell, { name = "Tile", icon = "", label = "", size = TILE_H, labelLines = 2 })
 		tile.button.AnchorPoint = Vector2.new(0.5, 0)
 		tile.button.Position = UDim2.new(0.5, 0, 0, 4)
 		local spark = Widgets.label(tile.face, "Spark", "", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -30, 0, 2), true)
@@ -356,15 +371,13 @@ end
 -- you can play it, slate with a lock chip when you cannot yet; the yellow highlight frame marks the
 -- hero you are playing.
 local function buildHeroCards(order: number)
-	local row = Widgets.frame(column, "HeroCards", UDim2.new(1, -8, 0, HERO_CARD_H + 8))
-	row.LayoutOrder = order
-	local count = #Heroes.Order
+	heroRow = Widgets.frame(column, "HeroCards", UDim2.new(1, -8, 0, HERO_CARD_H + 2 * REACH))
+	heroRow.LayoutOrder = order
 	for i, heroId in Heroes.Order do
 		local def = heroDef(heroId)
-		local card = RewardCard.new(row, {
+		local card = RewardCard.new(heroRow, {
 			name = heroId,
-			size = UDim2.new(1 / count, -GAP, 0, HERO_CARD_H),
-			position = UDim2.new((i - 1) / count, GAP / 2, 0, 6),
+			size = UDim2.fromOffset(HERO_CARD_H, HERO_CARD_H),
 			variant = "red",
 			label = if def then def.name else heroId,
 			icon = Glyphs.skillIcon(heroId, "attack"),
@@ -382,6 +395,25 @@ local function buildHeroCards(order: number)
 		trove:Connect(card.hit.Activated, function()
 			onHeroCard(view)
 		end)
+	end
+end
+
+-- Side by side under the buttons (full-screen windows), or stacked in the right column (wide).
+local function placeHeroCards(stacked: boolean)
+	local n = #heroCards
+	if stacked then
+		heroRow.Size = UDim2.new(1, 0, 0, n * HERO_CARD_H + (n - 1) * HERO_GAP + 2 * REACH)
+		for i, view in heroCards do
+			view.card.root.Size = UDim2.new(1, -2 * REACH, 0, HERO_CARD_H)
+			view.card.root.Position = UDim2.fromOffset(REACH, REACH + (i - 1) * (HERO_CARD_H + HERO_GAP))
+		end
+	else
+		heroRow.Size = UDim2.new(1, -8, 0, HERO_CARD_H + 2 * REACH)
+		local trim = (2 * REACH + (n - 1) * HERO_GAP) / n -- each card's share of the edges and gaps
+		for i, view in heroCards do
+			view.card.root.Size = UDim2.new(1 / n, -trim, 0, HERO_CARD_H)
+			view.card.root.Position = UDim2.new((i - 1) / n, REACH + (i - 1) * (HERO_GAP - trim), 0, REACH)
+		end
 	end
 end
 
@@ -527,15 +559,21 @@ local function layout(compact: boolean)
 	local showView = not compact or width >= NARROW
 	viewport.frame.Visible = showView
 	stage.Visible = showView
+	-- Wide: the hero section has its own column; full-screen: it scrolls at the end of the column.
+	local paneW = if compact then 0 else PANE_W + GAP
+	heroPane.Visible = not compact
+	heroTitle.Parent = if compact then column else heroPane
+	heroRow.Parent = if compact then column else heroPane
+	placeHeroCards(not compact)
 	if showView then
-		column.Size = UDim2.new(1, -(VIEW_W + GAP), 1, 0)
+		column.Size = UDim2.new(1, -(VIEW_W + GAP) - paneW, 1, 0)
 		column.Position = UDim2.fromOffset(VIEW_W + GAP, 0)
 		if menu.isOpen() then
 			showViewport()
 		end
 	else
 		viewport.hide()
-		column.Size = UDim2.fromScale(1, 1)
+		column.Size = UDim2.new(1, -paneW, 1, 0)
 		column.Position = UDim2.new()
 	end
 end
@@ -603,8 +641,8 @@ function HeroPickerController.Init(reg: Types.Registry)
 		name = "HeroScreen",
 		title = Text.get("actHero"),
 		displayOrder = 12,
-		width = 880,
-		height = 540,
+		width = MENU_W,
+		height = MENU_H,
 		controller = controller,
 		icon = "hero",
 	}, trove)
@@ -636,7 +674,7 @@ function HeroPickerController.Init(reg: Types.Registry)
 	column.ScrollingDirection = Enum.ScrollingDirection.Y
 	column.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	column.CanvasSize = UDim2.new()
-	column.Size = UDim2.new(1, -(VIEW_W + GAP), 1, 0)
+	column.Size = UDim2.new(1, -(VIEW_W + GAP) - (PANE_W + GAP), 1, 0)
 	column.Position = UDim2.fromOffset(VIEW_W + GAP, 0)
 	column.Parent = menu.body
 	local list = Instance.new("UIListLayout")
@@ -649,8 +687,14 @@ function HeroPickerController.Init(reg: Types.Registry)
 	buildDetail(3)
 	buildSpecial(4)
 	buildRespec(5)
-	sectionLabel(Text.get("switchHero"), 6)
+	heroTitle = sectionLabel(Text.get("switchHero"), 6)
 	buildHeroCards(7)
+	heroPane = Widgets.frame(menu.body, "HeroPane", UDim2.new(0, PANE_W, 1, 0), UDim2.new(1, -PANE_W, 0, 0))
+	local paneList = Instance.new("UIListLayout")
+	paneList.SortOrder = Enum.SortOrder.LayoutOrder
+	paneList.Padding = UDim.new(0, 6)
+	paneList.Parent = heroPane
+	layout(false)
 
 	trove:Add(menu.onLayout(layout))
 end

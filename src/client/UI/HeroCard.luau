@@ -3,8 +3,9 @@
 -- difficulty stars, the "Good first pick" ribbon and a big Play button. Heroes that are not
 -- playable yet show "Coming soon!" instead of Play. Only TutorialController uses it. [v3] All three
 -- launch heroes are playable; Vela shows ★★ and no "Good first pick" ribbon (data-driven).
--- "Chunky Arcade" look (docs/tech/UI_STYLE.md): a red striped hero card (CardRed) with an Ink
--- outline, the hero's icon tilted over the top-left corner, a red square X and one yellow Play.
+-- "Chunky Arcade" look (docs/tech/UI_STYLE.md): the kit's measured red card face (CardFace: face
+-- gradient, soft stripes, darker sides, bottom band and light rim inside an Ink outline), the hero's
+-- icon tilted over the top-left corner, a red square X and one yellow Play.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -18,6 +19,7 @@ local CloseButton = require(script.Parent.CloseButton)
 local Glyphs = require(script.Parent.Glyphs)
 local ArcadeButton = require(script.Parent.ArcadeButton)
 local Text = require(script.Parent.Text)
+local CardFace = require(script.Parent.CardFace)
 
 local A = UI.Arcade
 local MAX_STARS = 3
@@ -43,12 +45,7 @@ function HeroCard.build(canvas: Frame): View
 	frame.Position = UDim2.fromScale(0.5, 0.5)
 	frame.Active = true
 	frame.Visible = false
-	Widgets.outline(frame)
-	local fill = Widgets.fill(frame, Theme.card("red"))
-	Widgets.stripes(frame, A.stripeTransparencyBright)
-	Widgets.onRepaint(frame, function()
-		fill.Color = Theme.sequence(Theme.card("red"))
-	end)
+	CardFace.apply(frame, "red", "card") -- repaints itself on a color-blind change
 
 	-- The hero's icon overlaps the top-left corner, tilted like a sticker (UI_STYLE §1.4).
 	local icon = Widgets.icon(
@@ -104,10 +101,10 @@ function HeroCard.build(canvas: Frame): View
 	local inset =
 		Widgets.frame(frame, "Fantasy", UDim2.new(1, -32, 0, 92), UDim2.fromOffset(16, 130), Theme.Arcade.Trough)
 	inset.BackgroundTransparency = 0.25
-	inset.ZIndex = 2
+	inset.ZIndex = 3 -- content sits over the card face's layers (UI_STYLE §0 layering)
 	Widgets.outline(inset, true)
 	local fantasy = Widgets.label(inset, "Text", "", 22, UDim2.new(1, -20, 1, -8), UDim2.fromOffset(10, 4), false)
-	fantasy.ZIndex = 3
+	fantasy.ZIndex = 4
 
 	local play = ArcadeButton.new(frame, {
 		name = "Play",
@@ -117,6 +114,7 @@ function HeroCard.build(canvas: Frame): View
 		text = Text.get("play"),
 		textPx = 36,
 	})
+	play.button.ZIndex = 3
 
 	-- The same measured red X as every window (CloseButton).
 	local closeToy = CloseButton.new(frame, { size = CLOSE_PX }).toy

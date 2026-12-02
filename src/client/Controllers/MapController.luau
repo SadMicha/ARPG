@@ -50,10 +50,12 @@ local Tabs = require(UIFolder.Tabs)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 820
-local MENU_H = 580
+-- The hub view's scroll area (MENU_H - 102 - BOTTOM_H - GAP = 422 pt) holds the pins, the island
+-- title, the zone cards and the info panel (48 + 30 + 210 + 92 + 3 gaps = 410 pt, plus the outline).
+local MENU_H = 610
 local PIN_H = UI.Arcade.tabs.height
 local ZONE_H = 210
-local INFO_H = 86
+local INFO_H = 92
 local BOTTOM_H = 76
 local GAP = 10
 local REFETCH_DEBOUNCE = 0.6 -- Request is limited to 2/s for the whole client
@@ -990,7 +992,7 @@ local function buildHubView()
 	end
 	zoneList.VerticalAlignment = Enum.VerticalAlignment.Center
 	local zonePad = Instance.new("UIPadding")
-	zonePad.PaddingLeft = UDim.new(0, 6)
+	zonePad.PaddingLeft = UDim.new(0, CardFace.highlightReach) -- the selected frame stays inside the scroll
 	zonePad.Parent = zoneRow
 
 	-- Info strip: an inner info panel like prestige.png's ("+2 Trinkets": grey rim, dark face) with
@@ -1001,10 +1003,16 @@ local function buildHubView()
 	local inset = InfoPanel.rimFor(INFO_H) + 9
 	infoName = Widgets.label(info, "Name", "", 26, UDim2.new(1, -2 * inset, 0, 32), UDim2.fromOffset(inset, 4), true)
 	infoName.TextXAlignment = Enum.TextXAlignment.Left
-	infoLine = Widgets.label(info, "Line", "", 20, UDim2.new(1, -2 * inset, 0, 24), UDim2.fromOffset(inset, 36), false)
+	-- One line each: the stat line and the note shrink to fit (never under the text floor), so
+	-- neither wraps into the line below.
+	infoLine = Widgets.label(info, "Line", "", 20, UDim2.new(1, -2 * inset, 0, 26), UDim2.fromOffset(inset, 36), false)
 	infoLine.TextXAlignment = Enum.TextXAlignment.Left
-	infoNote = Widgets.label(info, "Note", "", 18, UDim2.new(1, -2 * inset, 0, 22), UDim2.fromOffset(inset, 60), false)
+	infoLine.TextWrapped = false
+	Widgets.fit(infoLine, infoLine.TextSize)
+	infoNote = Widgets.label(info, "Note", "", 18, UDim2.new(1, -2 * inset, 0, 24), UDim2.fromOffset(inset, 62), false)
 	infoNote.TextXAlignment = Enum.TextXAlignment.Left
+	infoNote.TextWrapped = false
+	Widgets.fit(infoNote, infoNote.TextSize)
 	infoNote.TextColor3 = Theme.Arcade.GoldText
 	for _, l in { infoName, infoLine, infoNote } do
 		l.ZIndex = 3

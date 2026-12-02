@@ -40,16 +40,23 @@ local RewardCard = require(UIFolder.RewardCard)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local ValueBox = require(UIFolder.ValueBox)
 local InfoPanel = require(UIFolder.InfoPanel)
+local CardFace = require(UIFolder.CardFace)
+local Scale = require(UIFolder.Scale)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 860
 local MENU_H = 580
-local CARD_W = 172
+local CARD_W = 172 -- the narrowest card; cards widen to fill the list's width
 local CARD_H = 244
 local BUY_H = 62
 local LOOK_H = 72 -- the Wear button inside is LOOK_H - 16 = 56 (touch minimum), clear of the rim
 local GAP = 10
 local SECTION_H = 30
+-- The selected card's frame reaches CardFace.highlightReach outside the card: the grids keep that
+-- much room on every side (so the scroll frame never clips it) and between cards.
+local REACH = CardFace.highlightReach
+local CELL_GAP = math.max(GAP + 4, 2 * REACH)
+local GRID_TRIM = 12 -- each grid is this much narrower than the list (room for the scroll bar)
 local DETAIL_PAD = UI.Arcade.InfoPanel.tallRimPx + 4 -- preview inset from the detail panel's edge (inside its rim)
 local SPIN_SPEED = 0.6 -- rad/s of the preview turntable
 local EMOTE_SPIN_SPEED = 5 -- the Happy Spin preview
@@ -791,20 +798,39 @@ local function applyLayout(compact: boolean)
 end
 
 local function grid(name: string, order: number): Frame
-	local f = Widgets.frame(listScroll, name, UDim2.new(1, -12, 0, 0))
+	local f = Widgets.frame(listScroll, name, UDim2.new(1, -GRID_TRIM, 0, 0))
 	f.AutomaticSize = Enum.AutomaticSize.Y
 	f.LayoutOrder = order
 	local g = Instance.new("UIGridLayout")
 	g.CellSize = UDim2.fromOffset(CARD_W, CARD_H)
-	g.CellPadding = UDim2.fromOffset(GAP + 4, GAP + 4) -- room for the yellow highlight frame
+	g.CellPadding = UDim2.fromOffset(CELL_GAP, CELL_GAP) -- room for the yellow highlight frame
 	g.SortOrder = Enum.SortOrder.LayoutOrder
 	g.Parent = f
 	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 6)
-	pad.PaddingLeft = UDim.new(0, 6)
-	pad.PaddingBottom = UDim.new(0, 6)
+	pad.PaddingTop = UDim.new(0, REACH)
+	pad.PaddingLeft = UDim.new(0, REACH)
+	pad.PaddingRight = UDim.new(0, REACH)
+	pad.PaddingBottom = UDim.new(0, REACH)
 	pad.Parent = f
 	return f
+end
+
+-- Cards fill the list's width: as many columns of at least CARD_W as fit, sharing what is left
+-- (2 columns of about 220 pt in the PC window, so long names like "Supporter of the Light" fit).
+local function fitCells()
+	local scale = math.max(Scale.get(), 0.01)
+	local inner = listScroll.AbsoluteSize.X / scale - GRID_TRIM - 2 * REACH
+	if inner <= 0 then
+		return
+	end
+	local cols = math.max(1, math.floor((inner + CELL_GAP) / (CARD_W + CELL_GAP)))
+	local w = math.max(CARD_W, math.floor((inner - (cols - 1) * CELL_GAP) / cols))
+	for _, f in { itemsGrid, looksGrid } do
+		local g = f:FindFirstChildOfClass("UIGridLayout")
+		if g then
+			g.CellSize = UDim2.fromOffset(w, CARD_H)
+		end
+	end
 end
 
 local function build()
@@ -843,6 +869,8 @@ local function build()
 	looksTitle.Visible = false
 	looksGrid = grid("Looks", 3)
 	looksGrid.Visible = false
+	trove:Connect(scroll:GetPropertyChangedSignal("AbsoluteSize"), fitCells)
+	fitCells()
 
 	detail = Widgets.frame(menu.body, "Detail", UDim2.fromScale(0.4, 1), nil, Theme.Arcade.Trough)
 	InfoPanel.apply(detail)

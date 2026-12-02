@@ -35,8 +35,12 @@ local NamePlate = require(UIFolder.NamePlate)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 760
-local MENU_H = 520
-local CARD_H = 92
+-- Wide windows list the six gear cards in one column (6 × CARD_H + 5 × GAP + the outline room =
+-- 540 pt of body), so each name and its stat line get the card's full width.
+local MENU_H = 642
+local CARD_H = 82 -- the 72 pt slot inside the row rims; the stat line gets two 18 pt lines
+local GEAR_EDGE = UI.Arcade.outlinePx -- room for the cards' Ink outline inside the scroll frame
+local SCROLL_BAR = 6
 local GAP = 8
 local SPIN_SPEED = 0.5
 local TILE = 72 -- the ItemSlot on each gear card
@@ -292,9 +296,28 @@ local function build()
 	nameLabel.ZIndex = 3
 	titleLabel.ZIndex = 3
 
-	local right = Widgets.frame(menu.body, "Gear", UDim2.fromScale(0.64, 1), UDim2.fromScale(0.36, 0))
+	-- The gear list scrolls when it does not fit (full-screen phone windows).
+	local right = Instance.new("ScrollingFrame")
+	right.Name = "Gear"
+	right.BackgroundTransparency = 1
+	right.BorderSizePixel = 0
+	right.Size = UDim2.fromScale(0.64, 1)
+	right.Position = UDim2.fromScale(0.36, 0)
+	right.CanvasSize = UDim2.new()
+	right.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	right.ScrollingDirection = Enum.ScrollingDirection.Y
+	right.ScrollBarThickness = SCROLL_BAR
+	right.ScrollBarImageColor3 = Theme.Arcade.SlateTop
+	right.Selectable = false
+	right.Parent = menu.body
+	local edge = Instance.new("UIPadding")
+	edge.PaddingTop = UDim.new(0, GEAR_EDGE)
+	edge.PaddingBottom = UDim.new(0, GEAR_EDGE)
+	edge.PaddingLeft = UDim.new(0, GEAR_EDGE)
+	edge.Parent = right
 	local grid = Instance.new("UIGridLayout")
-	grid.CellSize = UDim2.new(0.5, -GAP, 0, CARD_H)
+	local oneColumn = UDim2.new(1, -2 * GEAR_EDGE - SCROLL_BAR, 0, CARD_H)
+	grid.CellSize = oneColumn
 	grid.CellPadding = UDim2.fromOffset(GAP, GAP)
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
 	grid.Parent = right
@@ -333,13 +356,15 @@ local function build()
 			card,
 			"Line",
 			"",
-			15,
-			UDim2.new(1, -x - ROW_RIM - 4, 1, -36),
-			UDim2.fromOffset(x, ROW_RIM + 30),
+			18,
+			UDim2.new(1, -x - ROW_RIM - 4, 1, -ROW_RIM - 32),
+			UDim2.fromOffset(x, ROW_RIM + 28),
 			false
 		)
 		line.TextXAlignment = Enum.TextXAlignment.Left
 		line.TextYAlignment = Enum.TextYAlignment.Top
+		-- Two lines at the text floor; a longer stat list is cut with "…" inside the card.
+		Widgets.fit(line, line.TextSize)
 		line.ZIndex = 3
 		gearCards[slot] = { frame = card, tile = tile, name = name, power = power, line = line }
 	end
@@ -350,12 +375,12 @@ local function build()
 			left.Size = UDim2.new(1, 0, 0.42, -GAP)
 			right.Size = UDim2.fromScale(1, 0.58)
 			right.Position = UDim2.fromScale(0, 0.42)
-			grid.CellSize = UDim2.new(0.5, -GAP, 0, CARD_H - 16)
+			grid.CellSize = UDim2.new(0.5, -GAP - GEAR_EDGE - SCROLL_BAR / 2, 0, CARD_H)
 		else
 			left.Size = UDim2.new(0.36, -GAP, 1, 0)
 			right.Size = UDim2.fromScale(0.64, 1)
 			right.Position = UDim2.fromScale(0.36, 0)
-			grid.CellSize = UDim2.new(0.5, -GAP, 0, CARD_H)
+			grid.CellSize = oneColumn
 		end
 	end))
 	trove:Add(menu.onClosed(function()

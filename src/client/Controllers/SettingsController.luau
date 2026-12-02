@@ -47,6 +47,11 @@ local STEP_ROW_H = 84 -- step-track rows (name + value line, then the track)
 local TOGGLE_W = 140
 local ROW_INSET = 4 -- row edge to its toggle (inside the 3 pt rim)
 local TRACK_H = 34
+local TRACK_BOTTOM = 10 -- row bottom to the track
+-- Step rows: the name and value line sits above the track and clear of its Ink outline
+-- (4 .. 34 pt over a track from 40 pt down).
+local STEP_LABEL_Y = 4
+local STEP_LABEL_H = STEP_ROW_H - TRACK_H - TRACK_BOTTOM - UI.Arcade.outlinePx - 2 - STEP_LABEL_Y
 local TAB_H = UI.Arcade.tabs.height
 local FOOTER_H = 26
 local GAP = 8
@@ -270,7 +275,14 @@ end
 
 -- A row strip like the quests.png rows (the kit's ListRow): the row name on the left, sized like the
 -- reference row titles (UI.Arcade.Row.titleRatio of a toggle row).
-local function rowFrame(parent: Instance, order: number, height: number, name: string): (Frame, TextLabel)
+local function rowFrame(
+	parent: Instance,
+	order: number,
+	height: number,
+	name: string,
+	labelY: number?,
+	labelH: number?
+): (Frame, TextLabel)
 	local frame = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -12, 0, height))
 	frame.LayoutOrder = order
 	ListRow.apply(frame)
@@ -279,8 +291,8 @@ local function rowFrame(parent: Instance, order: number, height: number, name: s
 		"Name",
 		name,
 		math.floor(ROW_H * UI.Arcade.Row.titleRatio + 0.5),
-		UDim2.new(0.55, -14, 0, ROW_H - 4),
-		UDim2.fromOffset(14, 2),
+		UDim2.new(0.55, -14, 0, labelH or ROW_H - 4),
+		UDim2.fromOffset(14, labelY or 2),
 		true
 	)
 	label.TextXAlignment = Enum.TextXAlignment.Left
@@ -325,15 +337,15 @@ end
 -- (color help, shake) light only the chosen block. Tapping the value word cycles, so the row still
 -- works as one big button.
 local function buildSteps(parent: Instance, order: number, row: Row): RowView
-	local frame = rowFrame(parent, order, STEP_ROW_H, Text.get(row.label))
+	local frame = rowFrame(parent, order, STEP_ROW_H, Text.get(row.label), STEP_LABEL_Y, STEP_LABEL_H)
 	local choiceList = row.choices :: { any }
 	local ordered = type(choiceList[1]) == "number" or row.key == "buttonSize"
 	local value = Instance.new("TextButton")
 	value.Name = "Value"
 	value.Text = ""
 	value.BackgroundTransparency = 1
-	value.Size = UDim2.new(0.45, -8, 0, ROW_H - 26)
-	value.Position = UDim2.new(0.55, 0, 0, 4)
+	value.Size = UDim2.new(0.45, -8, 0, STEP_LABEL_H)
+	value.Position = UDim2.new(0.55, 0, 0, STEP_LABEL_Y)
 	value.ZIndex = 3
 	value.Parent = frame
 	local valueLabel = Widgets.label(value, "Text", "", 22, UDim2.fromScale(1, 1), nil, true)
@@ -345,7 +357,8 @@ local function buildSteps(parent: Instance, order: number, row: Row): RowView
 		setValue(row, nextChoice(row))
 	end)
 
-	local track = Widgets.frame(frame, "Track", UDim2.new(1, -28, 0, TRACK_H), UDim2.new(0, 14, 1, -TRACK_H - 10))
+	local track =
+		Widgets.frame(frame, "Track", UDim2.new(1, -28, 0, TRACK_H), UDim2.new(0, 14, 1, -TRACK_H - TRACK_BOTTOM))
 	track.ZIndex = 3
 	local gap = UI.Arcade.Row.stepGap
 	local layout = Instance.new("UIListLayout")

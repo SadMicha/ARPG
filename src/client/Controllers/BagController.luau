@@ -58,6 +58,7 @@ local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local Tabs = require(UIFolder.Tabs)
+local CardFace = require(UIFolder.CardFace)
 local HeroViewport = require(UIFolder.HeroViewport)
 
 type Item = Types.Item
@@ -142,7 +143,7 @@ type UiRefs = {
 	grid: ScrollingFrame,
 	emptyHint: TextLabel,
 	card: Frame,
-	cardFill: UIGradient,
+	cardFace: CardFace.CardFace, -- the kit's measured card face: purple, slate for worn gear
 	cardName: TextLabel,
 	cardRarity: TextLabel,
 	deltaBox: Frame,
@@ -298,14 +299,6 @@ local function stopGlows()
 end
 
 -- A striped Arcade surface: Ink outline, square corners, exact gradient and thin stripes.
-local function surface(parent: Instance, name: string, pair: Theme.Pair, bright: boolean): (Frame, UIGradient)
-	local f = Widgets.frame(parent, name, UDim2.fromScale(1, 1), nil, Theme.White)
-	Widgets.outline(f)
-	local g = Widgets.fill(f, pair)
-	Widgets.stripes(f, if bright then A.stripeTransparencyBright else nil)
-	return f, g
-end
-
 -- Dark inset box (stats, ▲/▼) so white text reads on the stripes.
 local function inset(parent: Instance, name: string): Frame
 	local f = Widgets.frame(parent, name, UDim2.fromScale(1, 1), nil, Theme.Arcade.Trough)
@@ -590,7 +583,7 @@ local function stackCardLines()
 end
 
 local function cardButton(name: string, variant: string, text: string, icon: string?, price: string?)
-	return ArcadeButton.new(Ui.card, {
+	local b = ArcadeButton.new(Ui.card, {
 		name = name,
 		size = UDim2.fromOffset(100, BTN_H),
 		variant = variant :: any,
@@ -599,15 +592,19 @@ local function cardButton(name: string, variant: string, text: string, icon: str
 		icon = icon,
 		price = price,
 	})
+	b.button.ZIndex = 3 -- over the card face's band and rim
+	return b
 end
 
 -- The compare card: a square purple item card (slate for worn gear) over the gear panel (phones:
 -- over the grid) with the name, the rarity line, a big ▲/▼ box, Power, the stat lines and
 -- Equip / Lock / Sell.
 local function buildCard(body: Frame)
-	local card, fill = surface(body, "Compare", Theme.card("purple"), true)
+	-- The kit's measured CardFace (UI_STYLE §1.13): face gradient, soft stripes, darker sides,
+	-- the bottom band and the light rim inside one Ink outline.
+	local card = Widgets.frame(body, "Compare", UDim2.fromScale(1, 1), nil, Theme.White)
 	Ui.card = card
-	Ui.cardFill = fill
+	Ui.cardFace = CardFace.apply(card, "purple", "card")
 	card.Size = UDim2.fromOffset(CARD_W, 300)
 	card.ZIndex = 5
 	card.Active = true -- taps on the card never fall through to the grid under it
@@ -998,7 +995,7 @@ refreshCard = function()
 		return
 	end
 	Ui.card.Visible = true
-	Ui.cardFill.Color = Theme.sequence(Theme.card(if selectedWorn then "slate" else "purple"))
+	Ui.cardFace.setVariant(if selectedWorn then "slate" else "purple")
 	local taught = ItemInfo.equipTaught()
 	Ui.cardName.Text = ItemInfo.name(item)
 	local rarityDef = Items.Rarities[item.r]

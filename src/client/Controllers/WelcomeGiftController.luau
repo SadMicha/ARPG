@@ -36,7 +36,9 @@ local ItemSlot = require(UIFolder.ItemSlot)
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 820
 local MENU_H = 560
-local GAP = 12
+-- Wider than two "today" frames (each reaches CardFace.highlightReach outside its card), so the
+-- frames of neighbouring cards (today and Day 7) never overlap.
+local GAP = 2 * CardFace.highlightReach + 4
 local COMPACT_CARD_W = 136 -- phones: one scrolling row of cards, each the full body height
 local COMPACT_LAST_W = 176
 local CLAIM_TIMEOUT = 4

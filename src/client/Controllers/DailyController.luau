@@ -42,7 +42,9 @@ local RewardChip = require(UIFolder.RewardChip)
 -- CLAIM 248 × 109 px, 14 px from the right; 32 px between bar, chips and button.
 local L = {
 	MENU_W = 820,
-	MENU_H = 580,
+	-- 4 rows (3 goals + the bonus) need 4 + 4 × 96 + 3 × 16 + 4 = 440 pt of list; the window's
+	-- scroll area is MENU_H - 102 (banner, padding) - 58 (tabs) = 450 pt. More rows scroll.
+	MENU_H = 610,
 	TAB_W = 220, -- per tab
 	ROW_H = 96,
 	ICON = 74, -- inside its 3 pt Ink edge
@@ -512,6 +514,7 @@ local function build()
 	local pad = Instance.new("UIPadding")
 	pad.PaddingTop = UDim.new(0, 4)
 	pad.PaddingLeft = UDim.new(0, 4)
+	pad.PaddingBottom = UDim.new(0, 4) -- the last row's Ink outline stays inside the canvas
 	pad.Parent = list
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder

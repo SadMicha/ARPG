@@ -40,14 +40,20 @@ local ListRow = require(UIFolder.ListRow)
 local WindowBody = require(UIFolder.WindowBody)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local RewardCard = require(UIFolder.RewardCard)
+local CardFace = require(UIFolder.CardFace)
 local Tabs = require(UIFolder.Tabs)
 local Text = require(UIFolder.Text)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 820
-local MENU_H = 600
+local MENU_H = 680 -- tall enough that the "Players here" rows show without scrolling first
 local TAB_H = UI.Arcade.tabs.height
-local CARD_H = 200
+local CARD_H = 184
+-- Your card's yellow frame reaches CardFace.highlightReach outside it: the card row keeps that much
+-- room on every side (the scroll frame never clips it), and the card gap keeps the frame clear of
+-- the next card's outline.
+local REACH = CardFace.highlightReach
+local CARD_GAP = REACH + UI.Arcade.outlinePx + 2
 local ROW_H = 72 -- quests.png rows: the CLAIM button is about 70% of the row (56 pt here)
 local ROW_INSET = 8 -- row edge to its button (13 px inside the reference row)
 local ROW_BUTTON_W = 140
@@ -393,7 +399,7 @@ local function memberView(i: number): MemberView
 	end
 	local card = RewardCard.new(cardRow, {
 		name = "Member" .. i,
-		size = UDim2.new(1 / Social.Party.MaxSize, -GAP, 1, -10),
+		size = UDim2.new(1 / Social.Party.MaxSize, -CARD_GAP * (Social.Party.MaxSize - 1) / Social.Party.MaxSize, 1, 0),
 		iconScale = 0.4,
 	})
 	card.root.LayoutOrder = i
@@ -938,11 +944,12 @@ local function buildPanel()
 	vlist(scroll, GAP)
 
 	sectionTitle(scroll, "PartyTitle", "Your party", 1)
-	cardRow = Widgets.frame(scroll, "Members", UDim2.new(1, -8, 0, CARD_H))
+	cardRow = Widgets.frame(scroll, "Members", UDim2.new(1, -8, 0, CARD_H + 2 * REACH))
 	cardRow.LayoutOrder = 2
-	hlist(cardRow, GAP)
+	hlist(cardRow, CARD_GAP)
 	local cardPad = Instance.new("UIPadding")
-	cardPad.PaddingLeft, cardPad.PaddingTop = UDim.new(0, 6), UDim.new(0, 6)
+	cardPad.PaddingLeft, cardPad.PaddingTop = UDim.new(0, REACH), UDim.new(0, REACH)
+	cardPad.PaddingRight, cardPad.PaddingBottom = UDim.new(0, REACH), UDim.new(0, REACH)
 	cardPad.Parent = cardRow
 	for i = 1, Social.Party.MaxSize do
 		memberView(i)
