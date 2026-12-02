@@ -1,7 +1,7 @@
 --!strict
 -- A slowly turning hero in a ViewportFrame (Hero screen, 05 §5.2). Clones
 -- ReplicatedStorage.HeroModels.<Name> (HeroRigService) and renders only while shown: the clone is
--- parented to the viewport on show() and removed on hide() (05 §9).
+-- parented to the viewport on show() and removed on hide() (05 §9). Reduced Motion stops the turn.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -9,6 +9,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Heroes = require(Shared.Config.Heroes)
 local Shop = require(Shared.Config.Shop)
 local Color = require(Shared.Util.Color)
+
+local Widgets = require(script.Parent.Widgets)
 
 local SPIN_SPEED = 0.4 -- rad/s
 -- Placeholder skins recolor the outfit parts of the rig (no skin meshes exist yet).
@@ -115,7 +117,7 @@ function HeroViewport.new(parent: Instance, size: UDim2, position: UDim2): View
 
 	local function step(dt: number)
 		local m = current
-		if m == nil then
+		if m == nil or Widgets.isReducedMotion() then
 			return
 		end
 		angle = (angle + dt * SPIN_SPEED) % (2 * math.pi)

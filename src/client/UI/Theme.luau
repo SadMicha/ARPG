@@ -29,9 +29,12 @@ end
 Theme.TitleFont = fontFace(UI.Fonts.title, Enum.Font.FredokaOne)
 Theme.BodyFont = fontFace(UI.Fonts.body, Enum.Font.GothamMedium, Enum.FontWeight.Bold)
 
-Theme.Ink = Color.fromHex(Palette.Ink)
-Theme.Panel = Color.fromHex(Palette.NightPanel)
-Theme.PanelTransparency = Palette.NightPanelTransparency
+-- "Chunky Arcade" (docs/tech/UI_STYLE.md): every outline is the near-black Arcade Ink, windows are
+-- slate, banners blue. The world keeps Palette.Ink; only the 2D UI moves.
+local A = Palette.Arcade
+Theme.Ink = Color.fromHex(A.Ink)
+Theme.Panel = Color.fromHex(A.SlateTop)
+Theme.PanelTransparency = 0
 Theme.Parchment = Color.fromHex(Palette.Parchment)
 Theme.Text = Color.fromHex(Palette.Text)
 Theme.TextOnParchment = Color.fromHex(Palette.TextOnParchment)
@@ -46,13 +49,117 @@ Theme.Elite = Color.fromHex(Palette.ElitePurple)
 Theme.Health = Color.fromHex(Palette.MintGreen)
 Theme.Xp = Color.fromHex(Palette.PlayerCyan)
 Theme.Boss = Color.fromHex(Palette.WeakSpotMagenta)
-Theme.Header = Color.fromHex(Palette.MenuHeader)
-Theme.Pill = Color.fromHex(Palette.Pill)
+Theme.Header = Color.fromHex(A.BannerBottom)
+Theme.Pill = Color.fromHex(A.Trough)
 
--- Vertical light-to-dark shading for buttons and panels: the glossy, "toy plastic" look of popular
--- Roblox games without image assets. It multiplies the BackgroundColor3, so setColor keeps working.
+-- Arcade kit colors (Color3). Theme.variant / Theme.card return fresh pairs after setColorBlind,
+-- so components re-read them in their Widgets.onRepaint callback.
+export type ArcadeColors = {
+	Ink: Color3,
+	SlateTop: Color3,
+	SlateBottom: Color3,
+	Stripe: Color3,
+	BannerTop: Color3,
+	BannerBottom: Color3,
+	Highlight: Color3,
+	Badge: Color3,
+	GoldText: Color3,
+	Trough: Color3,
+	ChipGold: Color3,
+	ChipItem: Color3,
+	BossFill: Color3,
+	BossText: Color3,
+	Dim: Color3,
+}
+Theme.Arcade = {
+	Ink = Color.fromHex(A.Ink),
+	SlateTop = Color.fromHex(A.SlateTop),
+	SlateBottom = Color.fromHex(A.SlateBottom),
+	Stripe = Color.fromHex(A.Stripe),
+	BannerTop = Color.fromHex(A.BannerTop),
+	BannerBottom = Color.fromHex(A.BannerBottom),
+	Highlight = Color.fromHex(A.Highlight),
+	Badge = Color.fromHex(A.Badge),
+	GoldText = Color.fromHex(A.GoldText),
+	Trough = Color.fromHex(A.Trough),
+	ChipGold = Color.fromHex(A.ChipGold),
+	ChipItem = Color.fromHex(A.ChipItem),
+	BossFill = Color.fromHex(A.BossFill),
+	BossText = Color.fromHex(A.BossText),
+	Dim = Color.fromHex(A.Dim),
+} :: ArcadeColors
+
+-- Button / tab / bar variants and card variants: name -> { top, bottom } gradient colors.
+export type Variant = "green" | "yellow" | "grey" | "red" | "blue"
+export type CardVariant = "green" | "purple" | "red" | "slate"
+export type Pair = { top: Color3, bottom: Color3 }
+
+local VARIANT_KEYS: { [string]: string } = {
+	green = "Green",
+	yellow = "Yellow",
+	grey = "Grey",
+	red = "Close",
+	blue = "Banner",
+}
+local CARD_KEYS: { [string]: string } = {
+	green = "CardGreen",
+	purple = "CardPurple",
+	red = "CardRed",
+	slate = "CardSlate",
+}
+local variantPairs: { [string]: Pair } = {}
+local cardPairs: { [string]: Pair } = {}
+
+-- Arcade colors with the color-blind swaps (Palette.ColorBlind keys are "Arcade" .. name).
+local function arcadeHex(name: string, preset: string): string
+	local swaps = (Palette.ColorBlind :: any)[preset]
+	local swapped = swaps and swaps["Arcade" .. name]
+	return swapped or (A :: any)[name]
+end
+
+local function refreshArcade(preset: string)
+	for variant, key in VARIANT_KEYS do
+		variantPairs[variant] = {
+			top = Color.fromHex(arcadeHex(key .. "Top", preset)),
+			bottom = Color.fromHex(arcadeHex(key .. "Bottom", preset)),
+		}
+	end
+	for variant, key in CARD_KEYS do
+		cardPairs[variant] = {
+			top = Color.fromHex(arcadeHex(key .. "Top", preset)),
+			bottom = Color.fromHex(arcadeHex(key .. "Bottom", preset)),
+		}
+	end
+end
+refreshArcade("off")
+
+-- Gradient colors of a button/tab/bar variant (unknown names fall back to grey).
+function Theme.variant(name: string): Pair
+	return variantPairs[name] or variantPairs.grey
+end
+
+-- Gradient colors of a reward card variant (unknown names fall back to slate).
+function Theme.card(name: string): Pair
+	return cardPairs[name] or cardPairs.slate
+end
+
+-- Vertical gradient from `top` to `bottom` on a white surface (sets the exact colors).
+function Theme.sequence(pair: Pair): ColorSequence
+	return ColorSequence.new(pair.top, pair.bottom)
+end
+
+-- Text stroke for a size (UI_STYLE §3): titles 8% of the size, at least 2 px; body 1.5 px.
+function Theme.strokeFor(textPx: number, title: boolean): number
+	if not title then
+		return UI.Arcade.bodyStrokePx
+	end
+	return math.max(UI.Arcade.textStrokeMinPx, textPx * UI.Arcade.textStrokeRatio)
+end
+
+-- Vertical light-to-dark shading for tinted buttons and panels (the glossy arcade look without
+-- image assets). It multiplies the BackgroundColor3, so setColor keeps working.
 Theme.ShadeTop = Color3.new(1, 1, 1)
-Theme.ShadeBottom = Color3.fromRGB(196, 198, 214)
+Theme.ShadeBottom = Color3.fromRGB(176, 178, 190)
 
 Theme.ButtonCorner = UI.ButtonCorner
 Theme.StrokePx = UI.ButtonStrokePx
@@ -79,6 +186,7 @@ function Theme.setColorBlind(preset: string)
 	currentPreset = if (Palette.ColorBlind :: any)[preset] then preset else "off"
 	Theme.Better = paletteColor("MintGreen", currentPreset)
 	Theme.Health = Theme.Better
+	refreshArcade(currentPreset)
 	for _, fn in table.clone(colorListeners) do
 		task.spawn(fn)
 	end

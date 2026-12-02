@@ -14,9 +14,8 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UI = require(Shared.Config.UI)
 
--- Local tuning (not in Config/UI yet; reported as a contract gap).
-local REFERENCE_HEIGHT = 720 -- viewport height (px) where scale = 1 on PC/console
-local TEN_FOOT_BOOST = 1.15 -- TVs are read from the couch
+local REFERENCE_HEIGHT = UI.ScaleTuning.referenceHeight -- viewport height (px) where scale = 1 on PC/console
+local TEN_FOOT_BOOST = UI.ScaleTuning.tenFootBoost -- TVs are read from the couch
 
 local Scale = {}
 
@@ -112,6 +111,16 @@ function Scale.attach(canvas: Frame): () -> ()
 	end
 	apply(Scale.get())
 	return Scale.onChanged(apply)
+end
+
+-- Phone-sized touch device (no keyboard): windows go full-screen and tiles keep 56 pt targets.
+function Scale.isPhone(): boolean
+	return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+end
+
+-- The canvas size in phone points (what layout code should compare against).
+function Scale.canvasPoints(canvas: GuiObject): Vector2
+	return canvas.AbsoluteSize / Scale.get()
 end
 
 -- Converts a point in screen (AbsolutePosition) space to canvas offset space.

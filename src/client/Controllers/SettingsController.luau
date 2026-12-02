@@ -1,16 +1,19 @@
 --!strict
 -- Settings (05 §5.5, §7; ARCHITECTURE §6.12) and the run "Leave" button.
 --
---   * A gear next to the Bag opens the Settings menu (UI/Menu: full screen on phones). Max 4 tabs
---     (UI.Settings.Tabs): Controls, Display, Accessibility ("Easy Play"), Loot. Every row is one
---     big button that cycles through its choices (kid-friendly: no sliders). A change applies
+--   * The gear in the HUD's top-right row (HUDController owns the row) opens the Settings menu
+--     (UI/Menu: full screen on phones). Max 4 tabs
+--     (UI.Settings.Tabs): Controls, Display, Accessibility ("Easy Play"), Loot. On/off rows are a
+--     chunky On/Off toggle; every other row is a chunky step track (tap a step, or the value to
+--     cycle). Each tab's rows are built once and only re-set afterwards. A change applies
 --     locally at once and goes to the server through ClientState.setSetting, which validates and
 --     saves it (values from UI.Settings.Choices / Ranges / opacitySteps).
 --   * Accessibility holds the color-blind preset, fewer flashes (also calms UI motion), slow motion,
 --     text size and the ⓘ word list (UI.Glossary, GDD §8). Controls lists the PC/console keys.
 --   * Footer: the Beta label + the LiveConfig version when the server sends one.
---   * [v2] In any run (ClientState.zone() ~= nil) a "Leave" button invokes Request ReturnToHub: you
---     keep all loot and XP, the run goes on for the others (04 §7.1).
+--   * [v2] In any run (ClientState.zone() ~= nil) the HUD row's red Leave tile calls requestLeave:
+--     one confirm (never a one-tap exit next to the thumbstick), then Request ReturnToHub: you keep
+--     all loot and XP, the run goes on for the others (04 §7.1).
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,13 +35,16 @@ local Scale = require(UIFolder.Scale)
 local Menu = require(UIFolder.Menu)
 local Glyphs = require(UIFolder.Glyphs)
 local Text = require(UIFolder.Text)
+local ArcadeButton = require(UIFolder.ArcadeButton)
+local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local Tabs = require(UIFolder.Tabs)
 
 -- Layout (phone points; UIScale adapts them). Local constants, reported as contract gaps.
-local EDGE = 16
-local GEAR = 56
-local BAG_SIZE = 72 -- the HUD Bag button sits in the top-right corner; the gear goes left of it
-local ROW_H = 54
-local TAB_H = 48
+local ROW_H = 64 -- toggle rows
+local STEP_ROW_H = 84 -- step-track rows (name + value line, then the track)
+local TOGGLE_W = 140
+local TRACK_H = 34
+local TAB_H = UI.Arcade.tabs.height
 local FOOTER_H = 26
 local GAP = 8
 local ALLY_VFX_STEPS = { 1, 0.6, 0.3, 0 }
@@ -137,17 +143,19 @@ local ROWS: { [string]: { Row } } = {
 
 local SettingsController = {}
 
+-- One built row: `refresh` re-reads the setting; `visible` hides rows a kill switch removed.
+type RowView = { row: Row, frame: GuiObject, refresh: () -> () }
+
 local registry: Types.Registry
 local trove = Trove.new()
 local menu: Menu.Menu
-local tabBar: Frame
+local tabs: Tabs.Tabs
 local list: ScrollingFrame
 local footer: TextLabel
-local leaveToy: Widgets.ToyButton
-local gearToy: Widgets.ToyButton
-local tabToys: { [string]: Widgets.ToyButton } = {}
-local rowToys: { { row: Row, toy: Widgets.ToyButton } } = {}
-local contentTrove: Trove.Trove
+local leaveConfirm: ConfirmDialog.Dialog
+local pages: { [string]: Frame } = {}
+local rowViews: { RowView } = {}
+local glossaryPage: Frame? = nil
 local currentTab = UI.Settings.Tabs[1]
 local showingGlossary = false
 local leaving = false
@@ -204,157 +212,326 @@ local function applyLocal(key: string, value: any)
 	end
 end
 
-local function rowText(row: Row): string
-	local label = Text.get(row.label)
-	if row.kind ~= "cycle" or row.key == nil or row.text == nil then
-		return label
-	end
+-- The value words of a row ("75%", "Red weak", "Auto (On)").
+local function valueWord(row: Row): string
 	local key = row.key :: string
 	local valueFn = row.text :: (any) -> string
-	local shown = if key == "batterySaver"
-		then (if current(key) == nil
+	if key == "batterySaver" then
+		return if current(key) == nil
 			then string.format("%s (%s)", Text.get("auto"), onOff(batteryOn()))
-			else onOff(batteryOn()))
-		else valueFn(current(key))
-	return Text.f("rowValue", label, shown)
+			else onOff(batteryOn())
+	end
+	return valueFn(current(key))
 end
 
 local function refreshRows()
-	for _, entry in rowToys do
-		entry.toy.setText(rowText(entry.row))
+	for _, view in rowViews do
+		view.refresh()
 	end
 end
 
--- Next choice after the current value (numbers match the nearest step).
-local function nextChoice(row: Row): any
+-- Index of the current value in the row's choices (numbers match the nearest step).
+local function currentIndex(row: Row): number?
 	local key = row.key :: string
-	local list = row.choices :: { any }
-	if key == "batterySaver" then
-		return not batteryOn()
-	end
+	local choiceList = row.choices :: { any }
 	local value = current(key)
-	local index = table.find(list, value)
+	local index = table.find(choiceList, value)
 	if index == nil and type(value) == "number" then
 		local best = math.huge
-		for i, c in list do
+		for i, c in choiceList do
 			local d = math.abs((c :: number) - value)
 			if d < best then
 				best, index = d, i
 			end
 		end
 	end
-	return list[((index or 0) % #list) + 1]
+	return index
 end
 
-local function addRowButton(order: number, row: Row, color: Color3): Widgets.ToyButton
-	local toy = Widgets.toyButton(list, "Row" .. order, UDim2.new(1, -12, 0, ROW_H), nil, color, rowText(row), 22)
-	toy.button.LayoutOrder = order
-	toy.label.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(toy.label)
-	contentTrove:Add(toy.button)
-	return toy
+-- Next choice after the current value.
+local function nextChoice(row: Row): any
+	local choiceList = row.choices :: { any }
+	if row.key == "batterySaver" then
+		return not batteryOn()
+	end
+	return choiceList[((currentIndex(row) or 0) % #choiceList) + 1]
 end
 
-local function addLine(order: number, text: string, textPx: number, color: Color3?): TextLabel
-	local l = Widgets.label(list, "Line" .. order, text, textPx, UDim2.new(1, -12, 0, 0), nil, false)
+local function setValue(row: Row, value: any)
+	local key = row.key :: string
+	playSound("UIClick")
+	ClientState.setSetting(key, value)
+	applyLocal(key, value)
+	refreshRows()
+end
+
+-- A row strip: dark trough, Ink outline, the row name on the left.
+local function rowFrame(parent: Instance, order: number, height: number, name: string): (Frame, TextLabel)
+	local frame = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -12, 0, height), nil, Theme.Arcade.Trough)
+	frame.LayoutOrder = order
+	Widgets.cornerPx(frame, UI.Arcade.corner.card)
+	Widgets.outline(frame, true)
+	local label =
+		Widgets.label(frame, "Name", name, 22, UDim2.new(0.55, -14, 0, ROW_H - 4), UDim2.fromOffset(14, 2), true)
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextWrapped = false
+	Widgets.fit(label, label.TextSize)
+	return frame, label
+end
+
+local function isToggle(row: Row): boolean
+	local c = row.choices
+	return c ~= nil and #c == 2 and type(c[1]) == "boolean" and type(c[2]) == "boolean"
+end
+
+-- Chunky On/Off toggle: green "On" / grey "Off" (Auto (On) for an undecided Battery Saver).
+local function buildToggle(parent: Instance, order: number, row: Row): RowView
+	local frame = rowFrame(parent, order, ROW_H, Text.get(row.label))
+	local toggle = ArcadeButton.new(frame, {
+		name = "Toggle",
+		size = UDim2.fromOffset(TOGGLE_W, ROW_H - 8),
+		position = UDim2.new(1, -TOGGLE_W - 6, 0, 2),
+		variant = "grey",
+		text = "",
+		textPx = 22,
+	})
+	trove:Connect(toggle.button.Activated, function()
+		setValue(row, nextChoice(row))
+	end)
+	local function refresh()
+		local on = if row.key == "batterySaver" then batteryOn() else current(row.key :: string) == true
+		toggle.setText(valueWord(row))
+		toggle.setVariant(if on then "green" else "grey")
+	end
+	refresh()
+	return { row = row, frame = frame, refresh = refresh }
+end
+
+-- Chunky step track: one block per choice. Ordered choices (numbers, S/M/L) fill up to the value
+-- like a slider; named choices (color help, shake) light only the chosen block. Tapping the value
+-- word cycles, so the row still works as one big button.
+local function buildSteps(parent: Instance, order: number, row: Row): RowView
+	local frame = rowFrame(parent, order, STEP_ROW_H, Text.get(row.label))
+	local choiceList = row.choices :: { any }
+	local ordered = type(choiceList[1]) == "number" or row.key == "buttonSize"
+	local value = Instance.new("TextButton")
+	value.Name = "Value"
+	value.Text = ""
+	value.BackgroundTransparency = 1
+	value.Size = UDim2.new(0.45, -8, 0, ROW_H - 26)
+	value.Position = UDim2.new(0.55, 0, 0, 4)
+	value.Parent = frame
+	local valueLabel = Widgets.label(value, "Text", "", 22, UDim2.fromScale(1, 1), nil, true)
+	valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+	valueLabel.TextColor3 = Theme.Arcade.GoldText
+	valueLabel.TextWrapped = false
+	Widgets.fit(valueLabel, valueLabel.TextSize)
+	trove:Connect(value.Activated, function()
+		setValue(row, nextChoice(row))
+	end)
+
+	local track = Widgets.frame(frame, "Track", UDim2.new(1, -28, 0, TRACK_H), UDim2.new(0, 14, 1, -TRACK_H - 10))
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.Padding = UDim.new(0, 6)
+	layout.Parent = track
+	local n = #choiceList
+	local steps: { { button: TextButton, fill: UIGradient } } = {}
+	for i, choice in choiceList do
+		local step = Instance.new("TextButton")
+		step.Name = "Step" .. i
+		step.Text = ""
+		step.AutoButtonColor = false
+		step.Size = UDim2.new(1 / n, -6 + 6 / n, 1, 0)
+		step.LayoutOrder = i
+		step.BackgroundColor3 = Color3.new(1, 1, 1)
+		step.BorderSizePixel = 0
+		Widgets.cornerPx(step, UI.Arcade.corner.chip)
+		Widgets.outline(step, true)
+		local fill = Widgets.fill(step, Theme.variant("grey"))
+		step.Parent = track
+		steps[i] = { button = step, fill = fill }
+		trove:Connect(step.Activated, function()
+			setValue(row, choice)
+		end)
+	end
+
+	local function refresh()
+		valueLabel.Text = valueWord(row)
+		local index = currentIndex(row) or 0
+		local on, off = Theme.variant("green"), Theme.Arcade.Trough
+		for i, step in steps do
+			local lit = if ordered then i <= index else i == index
+			if lit then
+				step.button.BackgroundColor3 = Color3.new(1, 1, 1)
+				step.fill.Color = Theme.sequence(on)
+			else
+				step.button.BackgroundColor3 = off
+				step.fill.Color = ColorSequence.new(Color3.new(1, 1, 1))
+			end
+		end
+	end
+	refresh()
+	-- Color-blind presets swap the green: repaint the lit blocks.
+	Widgets.onRepaint(frame, refresh)
+	return { row = row, frame = frame, refresh = refresh }
+end
+
+-- A big full-width ArcadeButton row (the ⓘ word list, ◀ Back).
+local function buildLinkButton(
+	parent: Instance,
+	order: number,
+	text: string,
+	variant: string
+): ArcadeButton.ArcadeButton
+	local b = ArcadeButton.new(parent, {
+		name = "Row" .. order,
+		size = UDim2.new(1, -12, 0, ROW_H),
+		variant = variant,
+		text = text,
+		textPx = 22,
+	})
+	b.button.LayoutOrder = order
+	return b
+end
+
+local function addLine(parent: Instance, order: number, text: string, textPx: number, color: Color3?): TextLabel
+	local l = Widgets.label(parent, "Line" .. order, text, textPx, UDim2.new(1, -12, 0, 0), nil, false)
 	l.AutomaticSize = Enum.AutomaticSize.Y
 	l.TextXAlignment = Enum.TextXAlignment.Left
 	l.LayoutOrder = order
 	if color then
 		l.TextColor3 = color
 	end
-	contentTrove:Add(l)
 	return l
+end
+
+local function newPage(name: string): Frame
+	local page = Widgets.frame(list, name, UDim2.fromScale(1, 0))
+	page.AutomaticSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, GAP)
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.Parent = page
+	return page
 end
 
 local showTab: (tab: string) -> ()
 
 -- ⓘ word list (GDD §8): every player-facing word with one short line, never scrolls sideways.
+-- Built once on first open; slate cards with a gold word and a white line.
 local function showGlossary()
 	showingGlossary = true
-	contentTrove:Clean()
-	table.clear(rowToys)
-	local back = addRowButton(0, { kind = "back", label = "back" }, Theme.Parchment)
-	back.setText("◀ " .. Text.get("back"))
-	contentTrove:Connect(back.button.Activated, function()
-		playSound("UIClick")
-		showTab(currentTab)
-	end)
-	for i, entry in UI.Glossary do
-		local card = Widgets.frame(list, "Word" .. i, UDim2.new(1, -12, 0, 0), nil, Theme.Parchment)
-		card.AutomaticSize = Enum.AutomaticSize.Y
-		card.LayoutOrder = i
-		Widgets.corner(card, 0.15)
-		Widgets.padding(card, 8)
-		local stack = Instance.new("UIListLayout")
-		stack.SortOrder = Enum.SortOrder.LayoutOrder
-		stack.Parent = card
-		local word = Widgets.label(card, "Word", Text.tr(entry.word), 22, UDim2.fromScale(1, 0), nil, true)
-		word.AutomaticSize = Enum.AutomaticSize.Y
-		word.TextXAlignment = Enum.TextXAlignment.Left
-		word.TextColor3 = Theme.TextOnParchment
-		Widgets.noStroke(word)
-		local line = Widgets.label(card, "Text", Text.tr(entry.text), 18, UDim2.fromScale(1, 0), nil, false)
-		line.AutomaticSize = Enum.AutomaticSize.Y
-		line.TextXAlignment = Enum.TextXAlignment.Left
-		line.TextColor3 = Theme.TextOnParchment
-		line.LayoutOrder = 1
-		Widgets.noStroke(line)
-		contentTrove:Add(card)
+	for _, page in pages do
+		page.Visible = false
 	end
+	local page = glossaryPage
+	if page == nil then
+		local made = newPage("Glossary")
+		local back = buildLinkButton(made, 0, "◀ " .. Text.get("back"), "grey")
+		trove:Connect(back.button.Activated, function()
+			playSound("UIClick")
+			showTab(currentTab)
+		end)
+		for i, entry in UI.Glossary do
+			local card = Widgets.panel(made, "Word" .. i, UDim2.new(1, -12, 0, 0))
+			card.AutomaticSize = Enum.AutomaticSize.Y
+			card.LayoutOrder = i
+			Widgets.padding(card, 10)
+			local stack = Instance.new("UIListLayout")
+			stack.SortOrder = Enum.SortOrder.LayoutOrder
+			stack.Parent = card
+			local word = Widgets.label(card, "Word", Text.tr(entry.word), 22, UDim2.fromScale(1, 0), nil, true)
+			word.AutomaticSize = Enum.AutomaticSize.Y
+			word.TextXAlignment = Enum.TextXAlignment.Left
+			word.TextColor3 = Theme.Arcade.GoldText
+			word.ZIndex = 2
+			local line = Widgets.label(card, "Text", Text.tr(entry.text), 18, UDim2.fromScale(1, 0), nil, false)
+			line.AutomaticSize = Enum.AutomaticSize.Y
+			line.TextXAlignment = Enum.TextXAlignment.Left
+			line.LayoutOrder = 1
+			line.ZIndex = 2
+		end
+		glossaryPage = made
+		page = made
+	end
+	assert(page ~= nil, "unreachable")
+	page.Visible = true
 	list.CanvasPosition = Vector2.zero
 end
 
 -- Read-only list: the keys live in InputController (rebinding is not exposed yet; contract gap).
-local function addKeys(order: number): number
-	addLine(order, Text.get("keysHeader"), 20, Theme.Cyan)
+local function addKeys(parent: Instance, order: number): number
+	local box = Widgets.frame(parent, "Keys", UDim2.new(1, -12, 0, 0), nil, Theme.Arcade.Trough)
+	box.AutomaticSize = Enum.AutomaticSize.Y
+	box.LayoutOrder = order
+	Widgets.cornerPx(box, UI.Arcade.corner.card)
+	Widgets.outline(box, true)
+	Widgets.padding(box, 12)
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 4)
+	layout.Parent = box
+	addLine(box, 0, Text.get("keysHeader"), 20, Theme.Arcade.GoldText)
 	for i, action in KEY_ACTIONS do
 		local pc = Glyphs.keyFor(action, "KeyboardMouse") or "-"
 		local pad = Glyphs.keyFor(action, "Gamepad") or "-"
-		addLine(order + i, Text.f("keyRow", Text.get(KEY_NAMES[action]), pc, pad), 18)
+		addLine(box, i, Text.f("keyRow", Text.get(KEY_NAMES[action]), pc, pad), 18)
 	end
-	return order + #KEY_ACTIONS + 1
+	return order + 1
 end
 
-showTab = function(tab: string)
-	currentTab = tab
-	showingGlossary = false
-	contentTrove:Clean()
-	table.clear(rowToys)
-	for id, toy in tabToys do
-		local active = id == tab
-		toy.setColor(if active then Theme.Cyan else Theme.Parchment)
-		toy.stroke.Thickness = if active then 4 else Theme.StrokePx
-	end
+-- Builds a tab's page once (rows, toggles, tracks); later visits only re-set it.
+local function buildPage(tab: string): Frame
+	local page = newPage(tab)
 	local order = 1
 	local rows: { Row } = ROWS[tab] or {}
 	for _, row in rows do
-		if row.hidden and (row.hidden :: () -> boolean)() then
-			continue
-		end
 		if row.kind == "keys" then
-			order = addKeys(order)
+			order = addKeys(page, order)
 		elseif row.kind == "glossary" then
-			local toy = addRowButton(order, row, Theme.Gold)
-			contentTrove:Connect(toy.button.Activated, function()
+			local b = buildLinkButton(page, order, Text.get(row.label), "blue")
+			trove:Connect(b.button.Activated, function()
 				playSound("UIClick")
 				showGlossary()
 			end)
 			order += 1
 		else
-			local toy = addRowButton(order, row, Theme.Parchment)
-			table.insert(rowToys, { row = row, toy = toy })
-			contentTrove:Connect(toy.button.Activated, function()
-				local key = row.key :: string
-				local value = nextChoice(row)
-				playSound("UIClick")
-				ClientState.setSetting(key, value)
-				applyLocal(key, value)
-				refreshRows()
-			end)
+			local view = if isToggle(row) or row.key == "batterySaver"
+				then buildToggle(page, order, row)
+				else buildSteps(page, order, row)
+			table.insert(rowViews, view)
 			order += 1
 		end
 	end
+	pages[tab] = page
+	return page
+end
+
+-- Rows a kill switch removed (Loot Sweep) stay built but hidden.
+local function refreshHidden()
+	for _, view in rowViews do
+		local hidden = view.row.hidden
+		view.frame.Visible = not (hidden and hidden())
+	end
+end
+
+showTab = function(tab: string)
+	currentTab = tab
+	showingGlossary = false
+	tabs.select(tab)
+	if glossaryPage then
+		glossaryPage.Visible = false
+	end
+	local page = pages[tab] or buildPage(tab)
+	for id, p in pages do
+		p.Visible = id == tab
+	end
+	page.Visible = true
+	refreshHidden()
+	refreshRows()
 	list.CanvasPosition = Vector2.zero
 end
 
@@ -368,34 +545,25 @@ end
 local function buildMenu()
 	menu = Menu.new({
 		name = "Settings",
-		title = "⚙️ " .. Text.get("settings"),
+		title = Text.get("settings"),
 		displayOrder = 13,
-		width = 560,
-		height = 560,
+		width = 620,
+		height = 580,
 		controller = controller,
+		icon = "settings",
 	}, trove)
-	contentTrove = trove:Extend()
 
-	tabBar = Widgets.frame(menu.body, "Tabs", UDim2.new(1, 0, 0, TAB_H))
-	local tabs = UI.Settings.Tabs
-	for i, id in tabs do
-		local toy = Widgets.toyButton(
-			tabBar,
-			id,
-			UDim2.new(1 / #tabs, -GAP, 1, 0),
-			UDim2.new((i - 1) / #tabs, GAP / 2, 0, 0),
-			Theme.Parchment,
-			Text.get("tab" .. id),
-			20
-		)
-		toy.label.TextColor3 = Theme.Ink
-		Widgets.noStroke(toy.label)
-		tabToys[id] = toy
-		trove:Connect(toy.button.Activated, function()
+	local defs: { Tabs.TabDef } = {}
+	for _, id in UI.Settings.Tabs do
+		table.insert(defs, { id = id, text = Text.get("tab" .. id) })
+	end
+	tabs = Tabs.new(menu.body, { name = "Tabs", tabs = defs, size = UDim2.new(1, 0, 0, TAB_H) })
+	trove:Add(tabs.onChanged(function(id: string)
+		if id ~= currentTab or showingGlossary then
 			playSound("UIClick")
 			showTab(id)
-		end)
-	end
+		end
+	end))
 
 	list = Instance.new("ScrollingFrame")
 	list.Name = "Rows"
@@ -410,7 +578,6 @@ local function buildMenu()
 	list.Parent = menu.body
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, GAP)
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	layout.Parent = list
 	local pad = Instance.new("UIPadding")
@@ -423,66 +590,32 @@ local function buildMenu()
 	footer.TextXAlignment = Enum.TextXAlignment.Right
 end
 
-local function buildGear(canvas: Frame)
-	gearToy = Widgets.toyButton(
-		canvas,
-		"SettingsGear",
-		UDim2.fromOffset(GEAR, GEAR),
-		UDim2.new(1, -EDGE - BAG_SIZE - 12 - GEAR, 0, EDGE + 8),
-		Theme.Parchment,
-		"⚙️",
-		30,
-		true
-	)
-	trove:Connect(gearToy.button.Activated, function()
-		if menu.isOpen() then
-			menu.close()
-		else
-			SettingsController.open()
+-- Leaving a run: Request ReturnToHub (the TravelFailed "Try again" re-sends it).
+local function leave()
+	if leaving then
+		return
+	end
+	leaving = true
+	local HUD = controller("HUDController")
+	if HUD and HUD.setTravelRetry then
+		HUD.setTravelRetry(leave)
+	end
+	task.spawn(function()
+		local ok, result = pcall(function()
+			return Remotes.wait().Request:InvokeServer(Protocol.RequestKind.ReturnToHub, nil)
+		end)
+		leaving = false
+		if not ok or type(result) ~= "table" or not result.ok then
+			local err = if ok and type(result) == "table" then result.err else nil
+			if HUD and HUD.toast then
+				HUD.toast(Text.tr((UI.Errors :: any)[err] or UI.Toasts.teleportFail))
+			end
 		end
 	end)
 end
 
-local function buildLeave(canvas: Frame)
-	leaveToy = Widgets.toyButton(
-		canvas,
-		"Leave",
-		UDim2.fromOffset(150, ROW_H),
-		UDim2.new(0, EDGE, 1, -EDGE - ROW_H - 4),
-		Theme.Parchment,
-		Text.get("leave"),
-		24
-	)
-	leaveToy.label.TextColor3 = Theme.TextOnParchment
-	leaveToy.button.Visible = false
-	local function leave()
-		if leaving then
-			return
-		end
-		leaving = true
-		local HUD = controller("HUDController")
-		if HUD and HUD.setTravelRetry then
-			HUD.setTravelRetry(leave) -- TravelFailed "Try again" re-sends this
-		end
-		task.spawn(function()
-			local ok, result = pcall(function()
-				return Remotes.wait().Request:InvokeServer(Protocol.RequestKind.ReturnToHub, nil)
-			end)
-			leaving = false
-			if not ok or type(result) ~= "table" or not result.ok then
-				local err = if ok and type(result) == "table" then result.err else nil
-				if HUD and HUD.toast then
-					HUD.toast(Text.tr((UI.Errors :: any)[err] or UI.Toasts.teleportFail))
-				end
-			end
-		end)
-	end
-	trove:Connect(leaveToy.button.Activated, leave)
-end
-
--- The Leave button belongs to runs only (never the hub, the prologue or the ending scene).
-local function refreshLeave()
-	leaveToy.button.Visible = ClientState.zone() ~= nil and not ClientState.inHub()
+local function inRun(): boolean
+	return ClientState.zone() ~= nil and not ClientState.inHub()
 end
 
 -- Settings that act outside this screen are applied once the profile arrives.
@@ -505,7 +638,7 @@ function SettingsController.open(tab: string?)
 	refreshFooter()
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = tabToys[currentTab].button
+		GuiService.SelectedObject = tabs.buttons[currentTab].button
 	end
 end
 
@@ -517,25 +650,39 @@ function SettingsController.isOpen(): boolean
 	return menu ~= nil and menu.isOpen()
 end
 
+-- Extension (contract gap): the HUD's red Leave tile. Asks once, then returns to the hub.
+function SettingsController.requestLeave()
+	if not inRun() or leaving then
+		return
+	end
+	playSound("UIClick")
+	leaveConfirm.show({
+		text = Glyphs.ActionIcon.portal .. " " .. Text.get("leaveConfirm"),
+		yes = Text.get("leave"),
+		no = Text.get("stay"),
+		yesVariant = "red",
+	}, leave)
+end
+
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
 
 function SettingsController.Init(reg: Types.Registry)
 	registry = reg
-	local gui, canvas, stopScale = Widgets.screenGui("Settings", 12)
+	-- Only the Leave confirm lives on this canvas: above the HUD, overlays and menus.
+	local gui, canvas, stopScale = Widgets.screenGui("Settings", 17)
 	trove:Add(stopScale)
 	trove:Add(gui)
 	buildMenu()
-	buildGear(canvas)
-	buildLeave(canvas)
+	leaveConfirm = ConfirmDialog.new(canvas, trove)
 end
 
 function SettingsController.Start()
 	trove:Add(ClientState.onChanged(function(what: string)
 		if what == "profile" then
 			syncFromProfile()
-		elseif what == "room" or what == "zone" then
-			refreshLeave()
+		elseif (what == "room" or what == "zone") and not inRun() then
+			leaveConfirm.hide()
 		elseif what == "live" then
 			refreshFooter()
 			if menu.isOpen() and not showingGlossary then
@@ -548,7 +695,6 @@ function SettingsController.Start()
 	if ClientState.get() then
 		syncFromProfile()
 	end
-	refreshLeave()
 	if RunService:IsStudio() then
 		for _, problem in Text.check() do
 			warn("[Text] may not fit in DE/PT/ES:", problem)

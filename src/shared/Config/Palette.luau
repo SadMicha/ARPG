@@ -40,6 +40,42 @@ local Palette = {
 	MenuHeader = "#4A5BE0",
 	Pill = "#1B1F3B", -- currency pill body (Ink), with the coin overlapping its left edge
 
+	-- "Chunky Arcade" 2D UI (docs/tech/UI_STYLE.md §2). Client UI reads these through Theme.Arcade;
+	-- the 3D world keeps the Ink / Parchment neutrals above. Top/Bottom pairs are vertical gradients.
+	Arcade = {
+		Ink = "#14161C", -- every outline and text stroke
+		SlateTop = "#3A3F4D", -- window body
+		SlateBottom = "#262A34",
+		Stripe = "#FFFFFF", -- stripe overlay (UI.Arcade.stripeTransparency)
+		BannerTop = "#4DB5FF", -- title banner
+		BannerBottom = "#1F6FE6",
+		CloseTop = "#FF4A55", -- red square X, danger buttons
+		CloseBottom = "#C2182B",
+		GreenTop = "#8BEA3A", -- claimable, active tab, progress fill
+		GreenBottom = "#3DAA17",
+		YellowTop = "#FFE65C", -- the one big main action
+		YellowBottom = "#F5B400",
+		GreyTop = "#6B7180", -- inactive tab, locked, disabled
+		GreyBottom = "#454A57",
+		CardGreenTop = "#4CC23A", -- Gold and currency rewards
+		CardGreenBottom = "#2A8A1E",
+		CardPurpleTop = "#8E4DFF", -- items, Sparks
+		CardPurpleBottom = "#5A23C4",
+		CardRedTop = "#F0414B", -- hero, boss and "big" rewards
+		CardRedBottom = "#A3101F",
+		CardSlateTop = "#4A5060", -- plain or locked rewards
+		CardSlateBottom = "#30343F",
+		Highlight = "#FFD23F", -- frame on the "today" / "next" / "best" card
+		Badge = "#F2283A", -- the ! badge
+		GoldText = "#FFD23F", -- currency numbers, times
+		Trough = "#15171D", -- empty part of bars, pill bodies
+		ChipGold = "#FF9A1F", -- RewardChip frame for Gold
+		ChipItem = "#B04DFF", -- RewardChip frame for items
+		BossFill = "#F0414B", -- BossBar fill
+		BossText = "#FF4A55", -- "BOSS FIGHT!"
+		Dim = "#0B0C10", -- claimed / locked overlays (UI.Arcade.dimTransparency)
+	},
+
 	-- 7.1 Hero accents
 	HeroAccent = {
 		brann = "#FFF3E0",
@@ -109,8 +145,23 @@ local Palette = {
 	-- Red stays red (danger also has its hatch); "better/heal" green moves away from red for red-green
 	-- presets, and Slow moves off blue-green for tritanopia.
 	ColorBlind = {
-		protanopia = { MintGreen = "#3DA5FF" },
-		deuteranopia = { MintGreen = "#3DA5FF" },
+		-- The Arcade greens ("claimable", active tab, progress) move to a light teal-white: away from
+		-- the red X and ! badges, and clearly apart from the Banner / "blue" variant in hue and
+		-- lightness (UI_STYLE §1.5). Active tabs also get a thick white stroke as a shape cue.
+		protanopia = {
+			MintGreen = "#3DA5FF",
+			ArcadeGreenTop = "#BFF7FF",
+			ArcadeGreenBottom = "#3FC6D9",
+			ArcadeCardGreenTop = "#5FD6E0",
+			ArcadeCardGreenBottom = "#1E8C99",
+		},
+		deuteranopia = {
+			MintGreen = "#3DA5FF",
+			ArcadeGreenTop = "#BFF7FF",
+			ArcadeGreenBottom = "#3FC6D9",
+			ArcadeCardGreenTop = "#5FD6E0",
+			ArcadeCardGreenBottom = "#1E8C99",
+		},
 		tritanopia = { FrostBlue = "#C9A9E8" },
 	},
 

@@ -28,6 +28,7 @@ local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
 local ItemInfo = require(UIFolder.ItemInfo)
+local Text = require(UIFolder.Text)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 760
@@ -35,12 +36,13 @@ local MENU_H = 520
 local CARD_H = 92
 local GAP = 8
 local SPIN_SPEED = 0.5
+local TILE = 64 -- outlined rarity tile on each gear card
 
 local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
 
 local InspectController = {}
 
-type GearCard = { frame: Frame, stroke: UIStroke, icon: TextLabel, name: TextLabel, power: TextLabel, line: TextLabel }
+type GearCard = { frame: Frame, tile: ItemInfo.ItemTile, name: TextLabel, power: TextLabel, line: TextLabel }
 
 local registry: Types.Registry
 local trove = Trove.new()
@@ -131,18 +133,17 @@ local function drawGear(gear: { [string]: any })
 		local card = gearCards[slot]
 		local item = cleanItem(gear[slot])
 		if item == nil then
-			card.icon.Text = Glyphs.SlotIcon[slot] or "?"
-			card.icon.TextTransparency = 0.6
+			card.tile.placeholder(Glyphs.SlotIcon[slot] or "?", nil, false)
+			card.tile.button.Selectable = false
 			card.name.Text = "Empty"
 			card.name.TextColor3 = Theme.Disabled
 			card.power.Text = ""
 			card.line.Text = ""
-			card.stroke.Color = Theme.Ink
 			continue
 		end
 		local rarityColor = Theme.rarityColor(item.r)
-		card.icon.Text = Glyphs.SlotIcon[slot] or "?"
-		card.icon.TextTransparency = 0
+		card.tile.paint(item, false)
+		card.tile.button.Selectable = false
 		card.name.Text = (Theme.RarityMarkerText[item.r] or "") .. " " .. ItemInfo.name(item)
 		card.name.TextColor3 = rarityColor
 		card.power.Text = string.format("%s%d", Glyphs.ActionIcon.power, ItemInfo.power(item))
@@ -154,7 +155,6 @@ local function drawGear(gear: { [string]: any })
 			card.line.Text = table.concat(ItemInfo.statLines(item), "  ")
 			card.line.TextColor3 = Theme.Text
 		end
-		card.stroke.Color = rarityColor
 	end
 end
 
@@ -195,7 +195,7 @@ local function drawView(view: { [string]: any })
 		then Color.fromHex(Palette.Nameplate.supporter)
 		elseif view.founder == true then Color.fromHex(Palette.Nameplate.founder)
 		else Theme.Ink
-	frameStroke.Thickness = if view.supporter == true or view.founder == true then 5 else 3
+	frameStroke.Thickness = if view.supporter == true or view.founder == true then 6 else UI.Arcade.outlinePx
 	drawGear(if type(view.gear) == "table" then view.gear else {})
 	showModel(heroId, equipped)
 end
@@ -205,6 +205,7 @@ local function clearView()
 	infoLabel.Text = ""
 	titleLabel.Text = ""
 	frameStroke.Color = Theme.Ink
+	frameStroke.Thickness = UI.Arcade.outlinePx
 	drawGear({})
 	viewTrove:Clean()
 	model = nil
@@ -214,7 +215,7 @@ end
 
 local function step(dt: number)
 	local m = model
-	if m == nil then
+	if m == nil or Widgets.isReducedMotion() then
 		return
 	end
 	angle = (angle + dt * SPIN_SPEED) % (2 * math.pi)
@@ -227,17 +228,27 @@ end
 local function build()
 	menu = Menu.new({
 		name = "Inspect",
-		title = "HERO",
+		title = Text.get("actHero"),
 		displayOrder = 14,
 		width = MENU_W,
 		height = MENU_H,
 		controller = controller,
+		icon = "hero",
 	}, trove)
 
-	local left = Widgets.frame(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, Theme.Ink)
-	left.BackgroundTransparency = 0.5
-	Widgets.corner(left, 0.08)
-	frameStroke = Widgets.stroke(left, 3)
+	-- The hero stands on a red striped hero card (CardRed); its outline turns Founder / Supporter.
+	local left = Widgets.frame(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, Theme.White)
+	Widgets.cornerPx(left, UI.Arcade.corner.card)
+	frameStroke = Widgets.outline(left)
+	local leftFill = Widgets.fill(left, Theme.card("red"))
+	Widgets.stripes(left, UI.Arcade.stripeTransparencyBright)
+	Widgets.onRepaint(left, function()
+		leftFill.Color = Theme.sequence(Theme.card("red"))
+	end)
+	local plate = Widgets.frame(left, "Plate", UDim2.new(1, -12, 0, 90), UDim2.new(0, 6, 1, -96), Theme.Arcade.Trough)
+	plate.BackgroundTransparency = 0.2
+	plate.ZIndex = 2
+	Widgets.cornerPx(plate, UI.Arcade.corner.chip)
 
 	local vp = Instance.new("ViewportFrame")
 	vp.Name = "Viewport"
@@ -252,14 +263,18 @@ local function build()
 	cam.Parent = vp
 	vp.CurrentCamera = cam
 	viewCamera = cam
+	vp.ZIndex = 2
 	waitLabel = Widgets.label(vp, "Wait", "…", 60, UDim2.fromScale(1, 1), nil, true)
 
 	nameLabel = Widgets.label(left, "Name", "", 24, UDim2.new(1, -12, 0, 30), UDim2.new(0, 6, 1, -94), true)
 	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	nameLabel.TextWrapped = false
+	nameLabel.ZIndex = 3
 	infoLabel = Widgets.label(left, "Info", "", 18, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -62), false)
 	titleLabel = Widgets.label(left, "Title", "", 16, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -34), false)
-	titleLabel.TextColor3 = Theme.Gold
+	titleLabel.TextColor3 = Theme.Arcade.GoldText
+	infoLabel.ZIndex = 3
+	titleLabel.ZIndex = 3
 
 	local right = Widgets.frame(menu.body, "Gear", UDim2.fromScale(0.64, 1), UDim2.fromScale(0.36, 0))
 	local grid = Instance.new("UIGridLayout")
@@ -268,20 +283,31 @@ local function build()
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
 	grid.Parent = right
 	for i, slot in Protocol.GearSlots do
-		local card = Widgets.frame(right, "Gear_" .. slot, UDim2.new(), nil, Theme.Panel)
+		local card = Widgets.frame(right, "Gear_" .. slot, UDim2.new(), nil, Theme.White)
 		card.LayoutOrder = i
-		Widgets.corner(card, 0.12)
-		local stroke = Widgets.stroke(card, 3)
-		local icon = Widgets.label(card, "Icon", "", 28, UDim2.fromOffset(40, 40), UDim2.fromOffset(4, 4), true)
-		local name = Widgets.label(card, "Name", "", 18, UDim2.new(1, -96, 0, 26), UDim2.fromOffset(46, 4), true)
+		Widgets.cornerPx(card, UI.Arcade.corner.card)
+		Widgets.outline(card, true)
+		Widgets.fill(card, Theme.card("slate"))
+		Widgets.stripes(card)
+		local tile = ItemInfo.tile(card, "Tile", 30)
+		tile.button.Size = UDim2.fromOffset(TILE, TILE)
+		tile.button.AnchorPoint = Vector2.new(0, 0.5)
+		tile.button.Position = UDim2.new(0, 6, 0.5, 0)
+		tile.button.ZIndex = 2
+		local x = TILE + 14
+		local name = Widgets.label(card, "Name", "", 18, UDim2.new(1, -x - 64, 0, 26), UDim2.fromOffset(x, 4), true)
 		name.TextXAlignment = Enum.TextXAlignment.Left
 		name.TextTruncate = Enum.TextTruncate.AtEnd
 		name.TextWrapped = false
+		name.ZIndex = 3
 		local power = Widgets.label(card, "Power", "", 18, UDim2.fromOffset(60, 26), UDim2.new(1, -64, 0, 4), true)
-		local line = Widgets.label(card, "Line", "", 15, UDim2.new(1, -12, 0, 44), UDim2.fromOffset(6, 44), false)
+		power.TextColor3 = Theme.Arcade.GoldText
+		power.ZIndex = 3
+		local line = Widgets.label(card, "Line", "", 15, UDim2.new(1, -x - 6, 1, -36), UDim2.fromOffset(x, 32), false)
 		line.TextXAlignment = Enum.TextXAlignment.Left
 		line.TextYAlignment = Enum.TextYAlignment.Top
-		gearCards[slot] = { frame = card, stroke = stroke, icon = icon, name = name, power = power, line = line }
+		line.ZIndex = 3
+		gearCards[slot] = { frame = card, tile = tile, name = name, power = power, line = line }
 	end
 
 	-- Phones: stack the hero above the gear.

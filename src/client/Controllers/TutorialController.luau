@@ -55,6 +55,7 @@ local TRAIL_HIDE_WITHIN = 4 -- studs from the target
 local TRAIL_HZ = 10
 local GHOST_BOB_PX = 10
 local GHOST_BIG = 1.5 -- re-hint scale
+local PROMPT_DISC = 72 -- round icon disc over the prompt banner's left end
 local SKILL_LOOP_SECONDS = 2.5 -- hero card skill preview cadence
 local DONE_FLASH_SECONDS = 0.6
 local TOAST_DEFER_MAX = 10 -- seconds an unlock toast may wait for combat to end (05 §1.6)
@@ -237,36 +238,58 @@ local function buildGhost()
 	ghostChip.ZIndex = 21
 	ghostChipText.ZIndex = 22
 
-	-- Touch "move" hint: a joystick ring the ghost thumb circles in.
-	moveRing = Widgets.frame(canvas, "MoveRing", UDim2.fromOffset(130, 130))
+	-- Touch "move" hint: a joystick ring the ghost thumb circles in (a dark disc, white ring, Ink edge).
+	moveRing = Widgets.frame(canvas, "MoveRing", UDim2.fromOffset(130, 130), nil, Theme.Arcade.Trough)
+	moveRing.BackgroundTransparency = 0.6
 	moveRing.AnchorPoint = Vector2.new(0.5, 0.5)
 	moveRing.Position = UDim2.fromScale(0.16, 0.72)
 	Widgets.corner(moveRing, 0.5)
-	Widgets.stroke(moveRing, 4, Theme.White, 0.3)
+	Widgets.outline(moveRing)
+	local inner = Widgets.frame(moveRing, "Ring", UDim2.new(1, -10, 1, -10), UDim2.fromOffset(5, 5))
+	Widgets.corner(inner, 0.5)
+	Widgets.stroke(inner, 4, Theme.White, 0.15)
 	moveRing.Visible = false
 end
 
 local function buildBubble()
-	bubble = Widgets.panel(canvas, "StillThere", UDim2.fromOffset(220, 56))
+	-- "Still there?": a slate chip with white stroked text (UI_STYLE §1).
+	bubble = Widgets.panel(canvas, "StillThere", UDim2.fromOffset(240, 60))
 	bubble.AnchorPoint = Vector2.new(0.5, 1)
 	bubble.Position = UDim2.fromScale(0.5, 0.42)
-	bubble.BackgroundColor3 = Theme.Parchment
-	bubble.BackgroundTransparency = 0
 	local text = Widgets.label(bubble, "Text", Text.get("stillThere"), 24, UDim2.fromScale(1, 1), nil, true)
-	text.TextColor3 = Theme.TextOnParchment
-	local st = text:FindFirstChildOfClass("UIStroke")
-	if st then
-		st.Enabled = false
-	end
+	text.ZIndex = 3
+	Widgets.fit(text, 24)
 	bubble.Visible = false
 end
 
+-- The prompt (UI_STYLE §6 "Toasts and unlocks"): a slate striped banner with a big round blue
+-- icon disc tilted over its left end and one white stroked line (≤ 8 words).
 local function buildPrompt(anchor: GuiObject)
 	promptChip = Widgets.panel(anchor, "Prompt", UDim2.fromScale(1, 1))
 	promptChip.Visible = false
-	promptIcon = Widgets.label(promptChip, "Icon", "", 34, UDim2.fromOffset(64, 64), UDim2.fromOffset(4, 0), true)
-	promptText = Widgets.label(promptChip, "Text", "", 30, UDim2.new(1, -80, 1, 0), UDim2.fromOffset(68, 0), true)
+	local disc = Widgets.frame(
+		promptChip,
+		"IconDisc",
+		UDim2.fromOffset(PROMPT_DISC, PROMPT_DISC),
+		UDim2.new(0, -PROMPT_DISC / 4, 0.5, -PROMPT_DISC / 2),
+		Color3.new(1, 1, 1)
+	)
+	disc.ZIndex = 4
+	disc.Rotation = UI.Arcade.window.iconTilt
+	Widgets.corner(disc, 0.5)
+	Widgets.outline(disc)
+	local fill = Widgets.fill(disc, Theme.variant("blue"))
+	Widgets.onRepaint(disc, function()
+		fill.Color = Theme.sequence(Theme.variant("blue"))
+	end)
+	promptIcon = Widgets.label(disc, "Icon", "", 36, UDim2.fromScale(1, 1), nil, true)
+	promptIcon.ZIndex = 5
+	local left = PROMPT_DISC * 3 / 4 + 10
+	promptText =
+		Widgets.label(promptChip, "Text", "", 30, UDim2.new(1, -left - 12, 1, 0), UDim2.fromOffset(left, 0), true)
 	promptText.TextXAlignment = Enum.TextXAlignment.Left
+	promptText.ZIndex = 3
+	Widgets.fit(promptText, 30)
 end
 
 local function newTrailPart(): Part
@@ -501,12 +524,14 @@ local function updateGhost(now: number)
 		return
 	end
 	local started = ghostStartedAt()
-	local bob = math.abs(math.sin((now - started) * 4)) * GHOST_BOB_PX
+	-- Reduced Motion: the ghost holds still on its target (it still points; it just does not bob).
+	local calm = Widgets.isReducedMotion()
+	local bob = if calm then 0 else math.abs(math.sin((now - started) * 4)) * GHOST_BOB_PX
 	if kind == "move" then
 		local touch = inputKind() == "Touch"
 		moveRing.Visible = touch
 		-- Thumb circles inside the joystick ring; keys sit bottom-left on PC/pad.
-		local a = (now - started) * 2
+		local a = if calm then math.pi / 2 else (now - started) * 2
 		local center = moveRing.Position
 		ghost.Position = center + UDim2.fromOffset(math.cos(a) * 28, math.sin(a) * 28 - 30)
 		ghost.Visible = true
@@ -631,7 +656,7 @@ end
 local function showPrompt(text: string, icon: string)
 	promptToken += 1
 	promptIcon.Text = icon
-	promptIcon.TextColor3 = Theme.Text
+	promptIcon.TextColor3 = Theme.White
 	promptText.Text = text
 	promptChip.Visible = true
 	Widgets.pop(promptChip, 0.2)

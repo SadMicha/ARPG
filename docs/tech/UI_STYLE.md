@@ -70,14 +70,16 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 - **Bottom-left:** `CurrencyPill` (Gold).
 - **Left column:** a 2-wide grid of `IconTile`s: Hero, Bag, Map, Forge, Board (Daily Goals), Party. Each tile appears only once unlocked (unlock ladder `05` §3) and pops in with a toast.
 - **Bottom center dock:** big icon buttons with labels: Bag · Shop · **ADVENTURE!** (the largest, yellow, center) · Hero · Map.
-- **Top-right row:** square icon buttons: Welcome Gift (with a countdown or "Ready!" line), Leaderboard, Settings.
+- **Top-right row:** square icon buttons with one gap: Leaderboard, Settings, Welcome Gift (with a countdown or "Ready!" line). The hero chip shrinks to stay clear of it.
+- Forge, Board and Hero tiles walk the hero to that station and open the screen on arrival (the server checks the station range).
 - **Top center:** hero portrait + name + level.
 
 **Runs (zones, Prism Climb)**
 - Combat stays clean (`05` §4.1). The joystick and the 5 action buttons (Attack, Skill, Skill, Super, Dodge) keep their places bottom-right, restyled as round chunky buttons with Ink outlines, a gloss and cooldown sweeps.
 - **Top center:** the `StageTrack` for rooms (or Floors in the Climb). During a boss it is swapped for the `BossBar`.
-- **Top-left:** Health and XP bars (chunky, stroked numbers), then a compact column of 3 small `IconTile`s (Bag, Map, Party).
-- **Bottom-left:** `CurrencyPill`.
+- **Top-left:** Health and XP bars (chunky, stroked numbers), then a compact column of 3 small `IconTile`s (Bag, Map, Party), the `CurrencyPill` under them, then the allies (side by side on short phone canvases).
+- **Top-right:** the gear and a small red **Leave** tile that asks once before leaving. The bottom-left stays free for the thumbstick.
+- On narrow canvases the `BossBar` shrinks (to 260 pt) to fit between the Health bar and the top-right row.
 
 ## 6. Screen mapping
 

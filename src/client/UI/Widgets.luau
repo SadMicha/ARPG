@@ -1,13 +1,24 @@
 --!strict
--- Small builders for the chunky toy UI (06 §8): rounded panels, Ink outlines, buttons with a
--- darker 4 px base that drop 3 px when pressed, bars and rarity markers. All UI is built in code
--- because no image assets exist yet; icons are emoji/text glyphs until AssetIds.Images are set.
+-- Small builders for the "Chunky Arcade" UI (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md): Ink
+-- outlines on everything, soft 45° stripes, glossy buttons that drop into a darker lip, chunky
+-- bars and stroked FredokaOne text. All UI is built in code (no image assets); icons are emoji
+-- or Glyphs until Assets/AssetIds.Icons get real ids. The bigger components (ArcadeButton,
+-- RewardCard, IconTile, Tabs, ...) live in their own files next to this one and build on these.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local UI = require(Shared.Config.UI)
+local AssetIds = require(Shared.Assets.AssetIds)
+local Damage = require(Shared.Logic.Damage)
 
 local Theme = require(script.Parent.Theme)
 local Scale = require(script.Parent.Scale)
+local Glyphs = require(script.Parent.Glyphs)
+
+local ARCADE = UI.Arcade
 
 local Widgets = {}
 
@@ -20,17 +31,51 @@ export type ToyButton = {
 	setColor: (Color3) -> (),
 	setText: (string) -> (),
 	setPressed: (boolean) -> (),
+	gradient: UIGradient, -- the face's vertical gradient (tint mode or an exact variant)
+	setVariant: (variant: string) -> (), -- paint with a Theme.variant pair (green/yellow/grey/red/blue)
 }
 
 local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local WHITE = Color3.new(1, 1, 1)
 local FIT_MIN_RATIO = 0.6 -- a long translation may shrink to 60% of the designed size, never below
-local FIT_MIN_PX = 10
+-- the UI.MinTextPx floor (Theme.textSize)
 
 -- Settings "Fewer flashes" also calms the UI (05 §7 motion): no bounces, wiggles or pulsing rings.
 local reducedMotion = false
 
+local motionListeners: { (boolean) -> () } = {}
+
 function Widgets.setReducedMotion(on: boolean)
-	reducedMotion = on == true
+	local value = on == true
+	if value == reducedMotion then
+		return
+	end
+	reducedMotion = value
+	for _, fn in table.clone(motionListeners) do
+		task.spawn(fn, value)
+	end
+end
+
+-- Looping effects (badge bob, pulses) listen so they stop or start when the setting changes.
+function Widgets.onReducedMotionChanged(fn: (boolean) -> ()): () -> ()
+	table.insert(motionListeners, fn)
+	return function()
+		local i = table.find(motionListeners, fn)
+		if i then
+			table.remove(motionListeners, i)
+		end
+	end
+end
+
+-- Runs `fn` whenever the color-blind preset changes, until `root` is destroyed. Components use it
+-- to repaint their green/blue variants without leaking a listener.
+function Widgets.onRepaint(root: Instance, fn: () -> ()): () -> ()
+	local stop = Theme.onColorsChanged(fn)
+	local conn = root.Destroying:Connect(stop)
+	return function()
+		stop()
+		conn:Disconnect()
+	end
 end
 
 function Widgets.isReducedMotion(): boolean
@@ -49,7 +94,10 @@ function Widgets.fit(label: TextLabel, maxPx: number?)
 	end
 	assert(constraint, "unreachable")
 	constraint.MaxTextSize = cap
-	constraint.MinTextSize = math.min(cap, math.max(FIT_MIN_PX, math.floor(cap * FIT_MIN_RATIO)))
+	-- Never below the phone / TV text floor (05 §7, UI_STYLE §1.7): what still does not fit at the
+	-- floor is truncated, not shrunk further.
+	constraint.MinTextSize = math.min(cap, math.max(Theme.textSize(0), math.floor(cap * FIT_MIN_RATIO)))
+	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.TextScaled = true
 end
 
@@ -60,34 +108,111 @@ function Widgets.corner(parent: Instance, radius: number?): UICorner
 	return c
 end
 
+-- Fixed pixel corner (the Arcade kit is boxy: windows 10, cards 8, buttons 10).
+function Widgets.cornerPx(parent: Instance, px: number): UICorner
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = parent
+	return c
+end
+
 function Widgets.stroke(parent: Instance, thickness: number?, color: Color3?, transparency: number?): UIStroke
 	local s = Instance.new("UIStroke")
 	s.Thickness = thickness or Theme.StrokePx
 	s.Color = color or Theme.Ink
 	s.Transparency = transparency or 0
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.LineJoinMode = Enum.LineJoinMode.Round
 	s.Parent = parent
 	return s
 end
 
+-- The thick Arcade Ink outline (UI_STYLE §1.1): 4 px on panels and cards, 3 px on small parts.
+function Widgets.outline(parent: Instance, small: boolean?): UIStroke
+	return Widgets.stroke(parent, if small then ARCADE.outlineSmallPx else ARCADE.outlinePx, Theme.Arcade.Ink)
+end
+
 -- Top-to-bottom shading (Theme.ShadeTop -> ShadeBottom). Safe inside layouts (not a GuiObject).
+-- It multiplies BackgroundColor3, so a later color change keeps the shading.
 function Widgets.shade(parent: Instance, bottom: Color3?): UIGradient
 	local g = Instance.new("UIGradient")
+	g.Name = "Shade"
 	g.Color = ColorSequence.new(Theme.ShadeTop, bottom or Theme.ShadeBottom)
 	g.Rotation = 90
 	g.Parent = parent
 	return g
 end
 
--- Glossy highlight across the top of a button face (the shine on top Roblox buttons).
+-- Exact vertical gradient (pair.top -> pair.bottom): the surface turns white and the gradient
+-- carries the color. Returns the UIGradient so a repaint only swaps its Color.
+function Widgets.fill(surface: GuiObject, pair: Theme.Pair): UIGradient
+	surface.BackgroundColor3 = WHITE
+	surface.BackgroundTransparency = 0
+	local g = surface:FindFirstChild("Shade")
+	local gradient: UIGradient
+	if g and g:IsA("UIGradient") then
+		gradient = g
+	else
+		gradient = Instance.new("UIGradient")
+		gradient.Name = "Shade"
+		gradient.Rotation = 90
+		gradient.Parent = surface
+	end
+	gradient.Color = Theme.sequence(pair)
+	return gradient
+end
+
+-- Soft 45° diagonal stripes (UI_STYLE §1.2) as an overlay frame under `parent`'s content: a white
+-- frame whose UIGradient alternates transparency. ZIndex 0 keeps it under siblings at ZIndex 1+.
+local stripeCache: { [number]: NumberSequence } = {}
+local function stripeSequence(transparency: number): NumberSequence
+	local cached = stripeCache[transparency]
+	if cached then
+		return cached
+	end
+	local periods = math.clamp(ARCADE.stripePeriods, 1, 9)
+	local points = {}
+	local steps = periods * 2
+	for i = 0, steps do
+		local value = if i % 2 == 0 then transparency else 1
+		table.insert(points, NumberSequenceKeypoint.new(i / steps, value))
+	end
+	local seq = NumberSequence.new(points)
+	stripeCache[transparency] = seq
+	return seq
+end
+
+function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: number?): Frame
+	local overlay = Widgets.frame(parent, "Stripes", UDim2.fromScale(1, 1), nil, Theme.Arcade.Stripe)
+	overlay.BackgroundTransparency = 0
+	overlay.ZIndex = 0
+	overlay.Active = false
+	local parentCorner = parent:FindFirstChildOfClass("UICorner")
+	if cornerPx then
+		Widgets.cornerPx(overlay, cornerPx)
+	elseif parentCorner then
+		Widgets.corner(overlay, 0).CornerRadius = parentCorner.CornerRadius
+	end
+	local g = Instance.new("UIGradient")
+	g.Rotation = 45
+	g.Transparency = stripeSequence(transparency or ARCADE.stripeTransparency)
+	g.Parent = overlay
+	return overlay
+end
+
+-- Glossy highlight across the top half of a button face (the shine on arcade buttons).
 function Widgets.gloss(parent: GuiObject, radius: number, zIndex: number): Frame
-	local gloss = Widgets.frame(parent, "Gloss", UDim2.new(1, -8, 0.42, 0), UDim2.fromOffset(4, 3), Theme.ShadeTop)
-	gloss.BackgroundTransparency = 0.72
+	local gloss = Widgets.frame(parent, "Gloss", UDim2.new(1, -8, 0.45, 0), UDim2.fromOffset(4, 3), WHITE)
+	gloss.BackgroundTransparency = ARCADE.glossTransparency
 	gloss.ZIndex = zIndex
-	Widgets.corner(gloss, radius)
+	if radius <= 1 then
+		Widgets.corner(gloss, radius)
+	else
+		Widgets.cornerPx(gloss, math.max(2, radius - 3))
+	end
 	local fade = Instance.new("UIGradient")
 	fade.Rotation = 90
-	fade.Transparency = NumberSequence.new(0, 0.6)
+	fade.Transparency = NumberSequence.new(0, 0.7)
 	fade.Parent = gloss
 	return gloss
 end
@@ -114,36 +239,58 @@ function Widgets.frame(parent: Instance?, name: string, size: UDim2, position: U
 	return f
 end
 
--- Rounded dark panel with an Ink outline (menus, prompt chip, toasts).
+-- Slate panel (menus, prompt chips, toasts): slate gradient, soft stripes, 4 px Ink outline and
+-- the 10 px window corner. Callers may recolor BackgroundColor3; the shade multiplies it.
+local SLATE_RATIO = Color3.new(
+	Theme.Arcade.SlateBottom.R / math.max(Theme.Arcade.SlateTop.R, 0.01),
+	Theme.Arcade.SlateBottom.G / math.max(Theme.Arcade.SlateTop.G, 0.01),
+	Theme.Arcade.SlateBottom.B / math.max(Theme.Arcade.SlateTop.B, 0.01)
+)
+
 function Widgets.panel(parent: Instance?, name: string, size: UDim2, position: UDim2?): Frame
 	local f = Widgets.frame(parent, name, size, position, Theme.Panel)
 	f.BackgroundTransparency = Theme.PanelTransparency
-	Widgets.corner(f, 0.12)
-	Widgets.stroke(f, 4)
-	Widgets.shade(f)
+	Widgets.cornerPx(f, ARCADE.corner.window)
+	Widgets.outline(f)
+	Widgets.shade(f, SLATE_RATIO)
+	Widgets.stripes(f)
 	return f
 end
 
--- Window look for a big panel (menus, the Bag): a fixed pixel corner, a header banner in
--- Theme.Header with an Ink line under it, and a faint inner light edge (the "double outline" of
--- popular Roblox windows). Header and bevel sit at ZIndex 1/3: put header content at ZIndex 2+.
+-- Window look for a big panel (menus, the Bag): a blue striped title banner with an Ink line
+-- under it and a faint inner light edge. Header and bevel sit at ZIndex 1/3: put header content
+-- at ZIndex 2+. Corners are capped at the Arcade window corner (boxy, never pill-shaped).
 function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number): Frame
+	local radius = math.min(cornerPx, ARCADE.corner.window)
 	local panelCorner = panel:FindFirstChildOfClass("UICorner")
 	if panelCorner then
-		panelCorner.CornerRadius = UDim.new(0, cornerPx)
+		panelCorner.CornerRadius = UDim.new(0, radius)
 	end
-	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, Theme.Header)
-	Widgets.corner(header, 0).CornerRadius = UDim.new(0, cornerPx)
-	Widgets.shade(header)
-	-- Squares off the banner's bottom corners where it meets the body.
-	local fill =
-		Widgets.frame(header, "Fill", UDim2.new(1, 0, 0, cornerPx), UDim2.new(0, 0, 1, -cornerPx), Theme.Header)
-	Widgets.shade(fill, Theme.ShadeBottom)
-	local line = Widgets.frame(panel, "HeaderLine", UDim2.new(1, 0, 0, 3), UDim2.fromOffset(0, headerPx), Theme.Ink)
+	local blue = Theme.variant("blue")
+	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, WHITE)
+	Widgets.cornerPx(header, radius)
+	local headerGradient = Widgets.fill(header, blue)
+	-- Squares off the banner's bottom corners where it meets the body (under the stripes).
+	local fill = Widgets.frame(header, "Fill", UDim2.new(1, 0, 0, radius), UDim2.new(0, 0, 1, -radius), blue.bottom)
+	fill.ZIndex = 0
+	local stripes = Widgets.stripes(header, ARCADE.stripeTransparencyBright)
+	stripes.ZIndex = 1
+	Widgets.onRepaint(header, function()
+		local pair = Theme.variant("blue")
+		headerGradient.Color = Theme.sequence(pair)
+		fill.BackgroundColor3 = pair.bottom
+	end)
+	local line = Widgets.frame(
+		panel,
+		"HeaderLine",
+		UDim2.new(1, 0, 0, ARCADE.outlinePx),
+		UDim2.fromOffset(0, headerPx),
+		Theme.Ink
+	)
 	line.ZIndex = 2
 	local bevel = Widgets.frame(panel, "Bevel", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3))
-	Widgets.corner(bevel, 0).CornerRadius = UDim.new(0, cornerPx - 3)
-	Widgets.stroke(bevel, 2, Theme.ShadeTop, 0.82)
+	Widgets.cornerPx(bevel, math.max(2, radius - 3))
+	Widgets.stroke(bevel, 2, WHITE, 0.88)
 	bevel.ZIndex = 3
 	return header
 end
@@ -171,9 +318,8 @@ function Widgets.label(
 	l.TextWrapped = true
 	l.RichText = false
 	local s = Instance.new("UIStroke")
-	-- Thicker outline on big text (the bold, outlined lettering of popular Roblox games), thin on
-	-- small text so it never turns into a blob.
-	s.Thickness = math.clamp(textPx / 10, 1.5, 3.5)
+	-- UI_STYLE §3: titles stroke at 8% of the size (min 2 px), body text at 1.5 px.
+	s.Thickness = Theme.strokeFor(textPx, title ~= false)
 	s.Color = Theme.Ink
 	s.LineJoinMode = Enum.LineJoinMode.Round
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
@@ -199,8 +345,10 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 	return gui, canvas, stopScale
 end
 
--- A toy button: darker base, colored face, Ink outline, press drop + bounce (06 §8, 05 §8).
--- `round` makes it a circle (HUD action buttons); menus use the 0.25 corner.
+-- An arcade button: a glossy face over a darker lip it drops into when pressed, Ink outline, a
+-- slight grow on PC hover (UI_STYLE §1.3). `round` makes it a circle (HUD action buttons); others
+-- use the 10 px button corner. `color` tints the face (setColor keeps working); setVariant paints an
+-- exact Arcade variant gradient instead. ArcadeButton.new adds price rows and badges on top.
 function Widgets.toyButton(
 	parent: Instance?,
 	name: string,
@@ -211,7 +359,14 @@ function Widgets.toyButton(
 	textPx: number,
 	round: boolean?
 ): ToyButton
-	local radius = if round then 0.5 else Theme.ButtonCorner
+	local radius: number = if round then 0.5 else ARCADE.corner.button
+	local function rounded(target: Instance)
+		if round then
+			Widgets.corner(target, 0.5)
+		else
+			Widgets.cornerPx(target, ARCADE.corner.button)
+		end
+	end
 	local button = Instance.new("TextButton")
 	button.Name = name
 	button.Size = size
@@ -224,15 +379,15 @@ function Widgets.toyButton(
 
 	local base = Widgets.frame(button, "Base", UDim2.new(1, 0, 1, -Theme.BasePx), UDim2.fromOffset(0, Theme.BasePx))
 	base.BackgroundTransparency = 0
-	base.BackgroundColor3 = Theme.darken(color, 0.35)
-	Widgets.corner(base, radius)
+	base.BackgroundColor3 = Theme.darken(color, 0.45)
+	rounded(base)
 	Widgets.stroke(base)
 
 	local face = Widgets.frame(button, "Face", UDim2.new(1, 0, 1, -Theme.BasePx), UDim2.new(), color)
 	face.ZIndex = 2
-	Widgets.corner(face, radius)
+	rounded(face)
 	local stroke = Widgets.stroke(face)
-	Widgets.shade(face)
+	local gradient = Widgets.shade(face)
 	Widgets.gloss(face, radius, 2)
 	local bounce = Instance.new("UIScale")
 	bounce.Parent = face
@@ -242,7 +397,7 @@ function Widgets.toyButton(
 	-- Buttons have a fixed size, so a long translation shrinks instead of spilling out.
 	Widgets.fit(label, label.TextSize)
 	local inset = Instance.new("UIPadding")
-	inset.PaddingLeft, inset.PaddingRight = UDim.new(0, 4), UDim.new(0, 4)
+	inset.PaddingLeft, inset.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
 	inset.Parent = label
 
 	local pressed = false
@@ -268,7 +423,7 @@ function Widgets.toyButton(
 	-- PC hover: the button grows a little, so it feels alive under the mouse.
 	button.MouseEnter:Connect(function()
 		if not pressed and not reducedMotion then
-			TweenService:Create(bounce, QUICK, { Scale = 1.06 }):Play()
+			TweenService:Create(bounce, QUICK, { Scale = ARCADE.hoverGrow }):Play()
 		end
 	end)
 	button.MouseLeave:Connect(function()
@@ -284,6 +439,19 @@ function Widgets.toyButton(
 		stroke.Thickness = Theme.StrokePx
 	end)
 
+	local variantName: string? = nil
+	local function paintVariant()
+		local name = variantName
+		if name == nil then
+			return
+		end
+		local pair = Theme.variant(name)
+		face.BackgroundColor3 = WHITE
+		gradient.Color = Theme.sequence(pair)
+		base.BackgroundColor3 = Theme.darken(pair.bottom, 0.35)
+	end
+	local stopRepaint: (() -> ())? = nil
+
 	button.Parent = parent
 	return {
 		button = button,
@@ -291,14 +459,24 @@ function Widgets.toyButton(
 		base = base,
 		label = label,
 		stroke = stroke,
+		gradient = gradient,
 		setColor = function(c: Color3)
+			variantName = nil
 			face.BackgroundColor3 = c
-			base.BackgroundColor3 = Theme.darken(c, 0.35)
+			gradient.Color = ColorSequence.new(Theme.ShadeTop, Theme.ShadeBottom)
+			base.BackgroundColor3 = Theme.darken(c, 0.45)
 		end,
 		setText = function(t: string)
 			label.Text = t
 		end,
 		setPressed = setPressed,
+		setVariant = function(v: string)
+			variantName = v
+			if stopRepaint == nil then
+				stopRepaint = Widgets.onRepaint(button, paintVariant)
+			end
+			paintVariant()
+		end,
 	}
 end
 
@@ -310,16 +488,22 @@ export type Bar = {
 	set: (fraction: number, text: string?) -> (),
 }
 
--- Rounded progress bar with a white "trail" that catches up (shows chunks of damage).
+-- Chunky bar (Health, XP, timers): dark trough, Ink outline, glossy striped fill and a white
+-- "trail" that catches up (shows chunks of damage). Text is a stroked FredokaOne number.
 function Widgets.bar(parent: Instance?, name: string, size: UDim2, position: UDim2?, color: Color3, textPx: number): Bar
-	local frame = Widgets.frame(parent, name, size, position, Theme.Ink)
-	frame.BackgroundTransparency = 0.25
-	Widgets.corner(frame, 0.5)
-	Widgets.stroke(frame)
+	local frame = Widgets.frame(parent, name, size, position, Theme.Arcade.Trough)
+	frame.BackgroundTransparency = 0
+	Widgets.cornerPx(frame, ARCADE.corner.card)
+	Widgets.outline(frame, true)
 	local trail = Widgets.frame(frame, "Trail", UDim2.fromScale(1, 1), nil, Theme.White)
-	Widgets.corner(trail, 0.5)
+	Widgets.cornerPx(trail, ARCADE.corner.card)
 	local fill = Widgets.frame(frame, "Fill", UDim2.fromScale(1, 1), nil, color)
-	Widgets.corner(fill, 0.5)
+	Widgets.cornerPx(fill, ARCADE.corner.card)
+	Widgets.shade(fill)
+	Widgets.stripes(fill, ARCADE.stripeTransparencyBright)
+	local shine = Widgets.frame(fill, "Shine", UDim2.new(1, -6, 0.35, 0), UDim2.fromOffset(3, 2), WHITE)
+	shine.BackgroundTransparency = 0.75
+	Widgets.cornerPx(shine, 4)
 	local text = Widgets.label(frame, "Text", "", textPx, UDim2.fromScale(1, 1), nil, true)
 	text.ZIndex = 3
 	local lastFraction = 1
@@ -327,7 +511,7 @@ function Widgets.bar(parent: Instance?, name: string, size: UDim2, position: UDi
 		local f = math.clamp(fraction, 0, 1)
 		fill.Size = UDim2.fromScale(f, 1)
 		fill.Visible = f > 0.001
-		if f < lastFraction then
+		if f < lastFraction and not reducedMotion then
 			TweenService
 				:Create(trail, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 0.15), {
 					Size = UDim2.fromScale(f, 1),
@@ -434,45 +618,86 @@ end
 -- Pulsing cyan outline that says "press this" (Simple Mode, 05 §3.1 step 3). Returns a stop fn
 -- that restores the original outline; calling it twice is harmless.
 function Widgets.glow(target: GuiObject, color: Color3?): () -> ()
-	local ring = Instance.new("UIStroke")
-	ring.Name = "Glow"
-	ring.Color = color or Theme.Cyan
-	ring.Thickness = 5
-	ring.Transparency = 0
-	ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	ring.Parent = target
-	-- Reduced motion keeps a steady ring: still says "press this", without pulsing.
-	local tween = TweenService:Create(
-		ring,
-		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-		{ Thickness = 9, Transparency = 0.6 }
-	)
-	if not reducedMotion then
-		tween:Play()
+	-- Roblox draws one Border UIStroke per GuiObject, so the glow takes over the kit's Ink outline
+	-- when the target has one (restored on stop) and only adds its own ring when it has none.
+	local ring: UIStroke? = nil
+	for _, child in target:GetChildren() do
+		if child:IsA("UIStroke") and child.ApplyStrokeMode == Enum.ApplyStrokeMode.Border then
+			ring = child
+			break
+		end
 	end
+	local owned = ring == nil
+	if ring == nil then
+		local made = Instance.new("UIStroke")
+		made.Name = "Glow"
+		made.Thickness = 5
+		made.Transparency = 0
+		made.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		made.LineJoinMode = Enum.LineJoinMode.Round
+		made.Parent = target
+		ring = made
+	end
+	assert(ring, "unreachable")
+	local stroke: UIStroke = ring
+	local saved = { color = stroke.Color, thickness = stroke.Thickness, transparency = stroke.Transparency }
+	local glowColor = color or Theme.Cyan
+	local base = math.max(5, saved.thickness)
+	stroke.Color = glowColor
+	stroke.Thickness = base
+	stroke.Transparency = 0
+	-- Selection handlers (gamepad focus) repaint the outline; keep the glow color while it runs.
+	local colorConn = stroke:GetPropertyChangedSignal("Color"):Connect(function()
+		if stroke.Color ~= glowColor then
+			stroke.Color = glowColor
+		end
+	end)
+	local tween = TweenService:Create(
+		stroke,
+		TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Thickness = base + 4, Transparency = 0.6 }
+	)
+	-- Reduced motion keeps a steady ring: still says "press this", without pulsing.
+	local function applyMotion(reduced: boolean)
+		if reduced then
+			tween:Cancel()
+			stroke.Thickness = base
+			stroke.Transparency = 0
+		else
+			tween:Play()
+		end
+	end
+	applyMotion(reducedMotion)
+	local stopMotion = Widgets.onReducedMotionChanged(applyMotion)
 	local stopped = false
-	return function()
+	local function stop()
 		if stopped then
 			return
 		end
 		stopped = true
+		stopMotion()
+		colorConn:Disconnect()
 		tween:Cancel()
-		ring:Destroy()
+		if owned then
+			stroke:Destroy()
+		elseif stroke.Parent ~= nil then
+			stroke.Color = saved.color
+			stroke.Thickness = saved.thickness
+			stroke.Transparency = saved.transparency
+		end
 	end
+	target.Destroying:Once(stop)
+	return stop
 end
 
--- Key/button glyph chip ("Q", "Space", "RT") in the toy style.
+-- Key/button glyph chip ("Q", "Space", "RT"): a small dark Arcade chip with stroked white text.
 function Widgets.keyChip(parent: Instance?, name: string, text: string, textPx: number): (Frame, TextLabel)
 	local width = math.max(textPx + 12, #text * textPx * 0.6 + 16)
-	local chip = Widgets.frame(parent, name, UDim2.fromOffset(width, textPx + 12), nil, Theme.Parchment)
-	Widgets.corner(chip, 0.3)
+	local chip = Widgets.frame(parent, name, UDim2.fromOffset(width, textPx + 12), nil, Theme.Arcade.Trough)
+	Widgets.cornerPx(chip, ARCADE.corner.chip)
 	Widgets.stroke(chip, 2)
 	local l = Widgets.label(chip, "Glyph", text, textPx, UDim2.fromScale(1, 1), nil, true)
-	l.TextColor3 = Theme.TextOnParchment
-	local st = l:FindFirstChildOfClass("UIStroke")
-	if st then
-		st.Enabled = false
-	end
+	l.TextColor3 = Theme.Text
 	return chip, l
 end
 
@@ -515,6 +740,102 @@ function Widgets.sweep(parent: Instance, color: Color3, transparency: number): S
 	end
 	set(0)
 	return { frame = frame, set = set }
+end
+
+export type IconView = {
+	root: Frame, -- sized by the caller; holds the image and the emoji fallback
+	image: ImageLabel,
+	text: TextLabel,
+	set: (icon: string) -> (),
+}
+
+-- An icon slot (UI_STYLE §4): `icon` is a Glyphs key ("gold", "bag", ...) or a literal emoji/text.
+-- When Assets/AssetIds.Icons has an id for the key, the image shows; otherwise the emoji does.
+function Widgets.icon(
+	parent: Instance?,
+	name: string,
+	icon: string,
+	px: number,
+	size: UDim2?,
+	position: UDim2?
+): IconView
+	local root = Widgets.frame(parent, name, size or UDim2.fromOffset(px, px), position)
+	local image = Instance.new("ImageLabel")
+	image.Name = "Image"
+	image.BackgroundTransparency = 1
+	image.Size = UDim2.fromScale(1, 1)
+	image.ScaleType = Enum.ScaleType.Fit
+	image.Parent = root
+	local text = Widgets.label(root, "Emoji", "", px, UDim2.fromScale(1, 1), nil, true)
+	text.TextWrapped = false
+	Widgets.fit(text, px)
+	-- An emoji icon is a picture, not words: it may shrink below the text floor and never truncates.
+	local iconFit = text:FindFirstChildOfClass("UITextSizeConstraint")
+	if iconFit then
+		iconFit.MinTextSize = math.max(1, math.floor(px * FIT_MIN_RATIO))
+	end
+	text.TextTruncate = Enum.TextTruncate.None
+	local function set(key: string)
+		local content, emoji = Glyphs.resolve(key)
+		image.Image = content or ""
+		image.Visible = content ~= nil
+		text.Text = if content then "" else emoji
+		text.Visible = content == nil
+	end
+	set(icon)
+	return { root = root, image = image, text = text, set = set }
+end
+
+-- AssetIds lookup used by Widgets.icon (exposed for screens that build their own ImageLabels).
+function Widgets.iconContent(key: string): string?
+	local id = (AssetIds.Icons :: any)[key]
+	return AssetIds.content(if type(id) == "number" then id else nil)
+end
+
+-- Short numbers (UI_STYLE §3): 950, 1.2K, 3.4M (never rounds up).
+function Widgets.formatShort(n: number): string
+	return Damage.formatShort(n)
+end
+
+-- 1768 -> "1,768" (progress text such as "1,768/2,500").
+function Widgets.formatGrouped(n: number): string
+	local whole = tostring(math.floor(math.abs(n)))
+	local grouped = string.reverse((string.gsub(string.reverse(whole), "(%d%d%d)", "%1,")))
+	grouped = string.gsub(grouped, "^,", "")
+	return if n < 0 then "-" .. grouped else grouped
+end
+
+-- Timer text (UI_STYLE §3): "07:05" under an hour, "18h 26m" above.
+function Widgets.formatTime(seconds: number): string
+	local s = math.max(0, math.floor(seconds))
+	if s >= 3600 then
+		return string.format("%dh %02dm", s // 3600, (s % 3600) // 60)
+	end
+	return string.format("%02d:%02d", s // 60, s % 60)
+end
+
+-- Escapes text for RichText labels.
+function Widgets.escape(text: string): string
+	local out = string.gsub(text, "&", "&amp;")
+	out = string.gsub(out, "<", "&lt;")
+	out = string.gsub(out, ">", "&gt;")
+	return out
+end
+
+-- "Next in <gold>18h 26m</gold>": a RichText line with the value in GoldText (status lines).
+function Widgets.goldRich(prefix: string, value: string?): string
+	if value == nil or value == "" then
+		return Widgets.escape(prefix)
+	end
+	local c = Theme.Arcade.GoldText
+	local hex = string.format(
+		"#%02X%02X%02X",
+		math.floor(c.R * 255 + 0.5),
+		math.floor(c.G * 255 + 0.5),
+		math.floor(c.B * 255 + 0.5)
+	)
+	local spacer = if prefix == "" then "" else " "
+	return string.format('%s%s<font color="%s">%s</font>', Widgets.escape(prefix), spacer, hex, Widgets.escape(value))
 end
 
 return Widgets

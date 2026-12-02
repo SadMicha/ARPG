@@ -1,6 +1,7 @@
 --!strict
 -- Ground-loot labels (03 §5, 06 §7.4; ARCHITECTURE §6.9). Each LootDropped gets a pooled
--- BillboardGui (rarity color + shape marker + name + ▲/▼) that pops out from where the enemy died.
+-- BillboardGui that pops out from where the enemy died: a small dark "Chunky Arcade" chip with an
+-- Ink outline, a rarity-colored rim and tab, the shape marker, the name and ▲/▼ (UI_STYLE §1).
 -- Tap/click sends Intent Pickup; far labels make the hero walk over (the server's walk-over pickup
 -- does the rest). At most Budgets.LootLabels are visible; the lowest Power hides first.
 --
@@ -25,6 +26,7 @@ local Protocol = require(Shared.Net.Protocol)
 local Remotes = require(Shared.Net.Remotes)
 local StateEvents = require(Shared.Net.StateEvents)
 local Items = require(Shared.Config.Items)
+local UI = require(Shared.Config.UI)
 local Loot = require(Shared.Config.Loot)
 local Budgets = require(Shared.Config.Budgets)
 local Trove = require(Shared.Util.Trove)
@@ -43,7 +45,8 @@ type Item = Types.Item
 local POP_SECONDS = 0.5 -- arc from the enemy to the landing spot
 local POP_HEIGHT = 4 -- studs at the top of the arc
 local LABEL_HEIGHT = 2.2 -- studs above the ground
-local LABEL_SIZE = Vector2.new(240, 36)
+local LABEL_SIZE = Vector2.new(230, 34)
+local TAB_W = 8 -- rarity color tab on the chip's left end
 local MAX_DISTANCE = 140 -- studs; labels further away are not drawn
 local TAP_DEBOUNCE = 0.4
 local FLY_SECONDS = 0.4 -- picked loot flies to the Bag icon
@@ -57,6 +60,7 @@ type Label = {
 	anchor: Part,
 	button: TextButton,
 	stroke: UIStroke,
+	tab: Frame,
 	marker: TextLabel,
 	name: TextLabel,
 	delta: TextLabel,
@@ -135,38 +139,64 @@ local function newLabel(): Label
 	gui.Active = true
 	gui.Adornee = anchor
 
+	-- The chip: dark trough, 3 px Ink outline, a rarity rim just inside it and a rarity tab on the
+	-- left end. Shape markers keep rarity readable without color (05 §7).
 	local button = Instance.new("TextButton")
 	button.Name = "Tap"
 	button.Text = ""
 	button.AutoButtonColor = false
 	button.Size = UDim2.new(1, 0, 0, LABEL_SIZE.Y)
 	button.Position = UDim2.fromOffset(0, BUBBLE_H)
-	button.BackgroundColor3 = Theme.Ink
-	button.BackgroundTransparency = 0.15
+	button.BackgroundColor3 = Theme.Arcade.Trough
+	button.BackgroundTransparency = 0.05
 	button.BorderSizePixel = 0
+	button.ClipsDescendants = false
 	button.Parent = gui
-	Widgets.corner(button, 0.4)
-	local stroke = Widgets.stroke(button, 2)
+	Widgets.cornerPx(button, UI.Arcade.corner.chip)
+	Widgets.outline(button, true)
+	local rim = Widgets.frame(button, "Rim", UDim2.new(1, -4, 1, -4), UDim2.fromOffset(2, 2))
+	Widgets.cornerPx(rim, UI.Arcade.corner.chip - 2)
+	local stroke = Widgets.stroke(rim, 2)
+	local tab = Widgets.frame(button, "Tab", UDim2.new(0, TAB_W, 1, -8), UDim2.fromOffset(4, 4), Theme.White)
+	Widgets.cornerPx(tab, 3)
 
-	local marker =
-		Widgets.label(button, "Marker", "", 16, UDim2.fromOffset(30, LABEL_SIZE.Y), UDim2.fromOffset(6, 0), true)
+	local marker = Widgets.label(
+		button,
+		"Marker",
+		"",
+		16,
+		UDim2.fromOffset(28, LABEL_SIZE.Y),
+		UDim2.fromOffset(TAB_W + 8, 0),
+		true
+	)
 	marker.TextXAlignment = Enum.TextXAlignment.Left
-	local name = Widgets.label(button, "Name", "", 18, UDim2.new(1, -100, 1, 0), UDim2.fromOffset(32, 0), true)
+	marker.ZIndex = 2
+	local name = Widgets.label(
+		button,
+		"Name",
+		"",
+		18,
+		UDim2.new(1, -(TAB_W + 36) - 70, 1, 0),
+		UDim2.fromOffset(TAB_W + 34, 0),
+		true
+	)
 	name.TextXAlignment = Enum.TextXAlignment.Left
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextWrapped = false
+	name.ZIndex = 2
 	local delta =
-		Widgets.label(button, "Delta", "", 18, UDim2.fromOffset(64, LABEL_SIZE.Y), UDim2.new(1, -68, 0, 0), true)
+		Widgets.label(button, "Delta", "", 18, UDim2.fromOffset(64, LABEL_SIZE.Y), UDim2.new(1, -70, 0, 0), true)
 	delta.TextXAlignment = Enum.TextXAlignment.Right
+	delta.ZIndex = 2
 
+	-- "Bag full" bubble: a small slate chip with white stroked text above the label.
 	local bubble = Widgets.label(gui, "Bubble", "", 16, UDim2.fromOffset(110, BUBBLE_H - 4), nil, true)
 	bubble.AnchorPoint = Vector2.new(0.5, 0)
 	bubble.Position = UDim2.fromScale(0.5, 0)
-	bubble.BackgroundColor3 = Theme.Parchment
+	bubble.BackgroundColor3 = Theme.Arcade.SlateTop
 	bubble.BackgroundTransparency = 0
-	bubble.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(bubble)
-	Widgets.corner(bubble, 0.4)
+	Widgets.cornerPx(bubble, UI.Arcade.corner.chip)
+	Widgets.stroke(bubble, UI.Arcade.outlineSmallPx, Theme.Arcade.Ink)
 	Widgets.fit(bubble, 16)
 	bubble.Visible = false
 
@@ -175,6 +205,7 @@ local function newLabel(): Label
 		anchor = anchor,
 		button = button,
 		stroke = stroke,
+		tab = tab,
 		marker = marker,
 		name = name,
 		delta = delta,
@@ -356,9 +387,10 @@ local function onDropped(ev: any)
 	local color = Theme.rarityColor(label.rarity)
 	label.stroke.Color = color
 	label.stroke.Thickness = if label.rarity >= Protocol.Rarity.Legendary
-		then 4
-		elseif label.rarity >= Protocol.Rarity.Rare then 3
+		then 3
+		elseif label.rarity >= Protocol.Rarity.Rare then 2.5
 		else 2
+	label.tab.BackgroundColor3 = color
 	label.marker.Text = Theme.RarityMarkerText[label.rarity] or ""
 	label.marker.TextColor3 = color
 	-- ItemInfo.name gives a Legendary its power's name ("Thundernap Hammer").

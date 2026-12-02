@@ -24,9 +24,7 @@ local ClientState = require(Shared.Net.ClientState)
 local Heroes = require(Shared.Config.Heroes)
 local Skills = require(Shared.Config.Skills)
 local SparksConfig = require(Shared.Config.Sparks)
-local Palette = require(Shared.Config.Palette)
 local UI = require(Shared.Config.UI)
-local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
@@ -36,14 +34,18 @@ local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
 local HeroViewport = require(UIFolder.HeroViewport)
 local Text = require(UIFolder.Text)
+local ArcadeButton = require(UIFolder.ArcadeButton)
+local IconTile = require(UIFolder.IconTile)
+local RewardCard = require(UIFolder.RewardCard)
 
 -- Local layout constants (not in Config/UI; reported as contract gaps).
 local VIEW_W = 220
 local GAP = 12
 local SECTION_H = 28
-local TILE_H = 118
-local SPARK_BTN_H = 36
-local HERO_CARD_H = 96
+local TILE_H = 104 -- square IconTile per skill button
+local SPARK_BTN_H = 56 -- touch minimum (UI.Arcade.minTouchPx)
+local HERO_CARD_H = 150
+local HERO_ICON_SCALE = 0.3
 local NARROW = 640 -- below this panel width the hero viewport hides to give the buttons room
 local SKILL_SLOTS = { "attack", "skill1", "skill2", "super" }
 local MAX_STARS = 3
@@ -52,31 +54,28 @@ local HeroPickerController = {}
 
 type SkillTile = {
 	slot: string,
-	toy: Widgets.ToyButton,
-	icon: TextLabel,
-	name: TextLabel,
-	badge: TextLabel,
-	sparkToy: Widgets.ToyButton,
+	tile: IconTile.IconTile,
+	outline: UIStroke?, -- the tile face's Ink outline (yellow while selected)
+	spark: TextLabel, -- ✦ when a Spark is picked, 🔒 while the skill is locked
+	sparkButton: ArcadeButton.ArcadeButton, -- "! Spark" (green = something to claim)
 }
 
 type HeroCardView = {
 	heroId: string,
-	toy: Widgets.ToyButton,
-	icon: TextLabel,
-	name: TextLabel,
-	status: TextLabel,
+	card: RewardCard.RewardCard, -- red when you can play it, slate + lock when not yet
 }
 
 local registry: Types.Registry
 local trove = Trove.new()
 local menu: Menu.Menu
 local viewport: HeroViewport.View
+local stage: Frame -- red hero card behind the viewport
 local column: ScrollingFrame
 local tiles: { SkillTile } = {}
 local detail: TextLabel
 local specialLabel: TextLabel
-local specialSparkToy: Widgets.ToyButton
-local respecToy: Widgets.ToyButton
+local specialSparkButton: ArcadeButton.ArcadeButton
+local respecButton: ArcadeButton.ArcadeButton
 local heroCards: { HeroCardView } = {}
 
 local selectedSlot = "attack"
@@ -198,60 +197,45 @@ local function sectionLabel(text: string, order: number): TextLabel
 	local l = Widgets.label(column, "Section" .. order, text, 20, UDim2.new(1, -8, 0, SECTION_H), nil, true)
 	l.LayoutOrder = order
 	l.TextXAlignment = Enum.TextXAlignment.Left
-	l.TextColor3 = Theme.Cyan
+	l.TextColor3 = Theme.Arcade.GoldText
 	return l
 end
 
 local function buildTiles(order: number)
-	local row = Widgets.frame(column, "Buttons", UDim2.new(1, -8, 0, TILE_H + SPARK_BTN_H + 6))
+	local row = Widgets.frame(column, "Buttons", UDim2.new(1, -8, 0, TILE_H + SPARK_BTN_H + 14))
 	row.LayoutOrder = order
 	for i, slot in SKILL_SLOTS do
 		local x = (i - 1) * 0.25
-		local toy = Widgets.toyButton(
-			row,
-			slot,
-			UDim2.new(0.25, -GAP, 0, TILE_H),
-			UDim2.new(x, GAP / 2, 0, 0),
-			Theme.Parchment,
-			"",
-			18
-		)
-		toy.label.Visible = false
-		local icon = Widgets.label(toy.face, "Icon", "", 34, UDim2.new(1, 0, 0, 48), UDim2.fromOffset(0, 8), true)
-		icon.ZIndex = 3
-		local name = Widgets.label(toy.face, "Name", "", 18, UDim2.new(1, -8, 0, 44), UDim2.fromOffset(4, 58), true)
-		name.TextColor3 = Theme.TextOnParchment
-		name.ZIndex = 3
-		Widgets.noStroke(name)
-		local badge = Widgets.label(toy.face, "Spark", "", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -30, 0, 2), true)
-		badge.TextColor3 = Theme.Cyan
-		badge.ZIndex = 4
-		local sparkToy = Widgets.toyButton(
-			row,
-			slot .. "Spark",
-			UDim2.new(0.25, -GAP, 0, SPARK_BTN_H),
-			UDim2.new(x, GAP / 2, 0, TILE_H + 6),
-			Theme.Gold,
-			Text.get("sparkWaiting"),
-			18
-		)
-		sparkToy.label.TextColor3 = Theme.Ink
-		Widgets.noStroke(sparkToy.label)
-		local tile: SkillTile = {
+		local cell = Widgets.frame(row, slot, UDim2.new(0.25, -GAP, 1, 0), UDim2.new(x, GAP / 2, 0, 0))
+		local tile = IconTile.new(cell, { name = "Tile", icon = "", label = "", size = TILE_H })
+		tile.button.AnchorPoint = Vector2.new(0.5, 0)
+		tile.button.Position = UDim2.new(0.5, 0, 0, 4)
+		local spark = Widgets.label(tile.face, "Spark", "", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -30, 0, 2), true)
+		spark.TextColor3 = Theme.Arcade.GoldText
+		spark.ZIndex = 6
+		local sparkButton = ArcadeButton.new(cell, {
+			name = "Spark",
+			size = UDim2.new(1, 0, 0, SPARK_BTN_H),
+			position = UDim2.fromOffset(0, TILE_H + 12),
+			variant = "green",
+			text = Text.get("sparkWaiting"),
+			textPx = 20,
+			badge = true,
+		})
+		local view: SkillTile = {
 			slot = slot,
-			toy = toy,
-			icon = icon,
-			name = name,
-			badge = badge,
-			sparkToy = sparkToy,
+			tile = tile,
+			outline = tile.face:FindFirstChildOfClass("UIStroke"),
+			spark = spark,
+			sparkButton = sparkButton,
 		}
-		tiles[i] = tile
-		trove:Connect(toy.button.Activated, function()
+		tiles[i] = view
+		trove:Connect(tile.button.Activated, function()
 			playSound("UIClick")
 			selectedSlot = slot
 			refresh()
 		end)
-		trove:Connect(sparkToy.button.Activated, function()
+		trove:Connect(sparkButton.button.Activated, function()
 			playSound("UIClick")
 			stopGlow()
 			openSpark(slot)
@@ -260,29 +244,32 @@ local function buildTiles(order: number)
 end
 
 local function buildDetail(order: number)
-	detail = Widgets.label(column, "Detail", "", 19, UDim2.new(1, -8, 0, 52), nil, false)
-	detail.LayoutOrder = order
+	-- The skill sentence sits on a dark inset so it reads on the striped window.
+	local inset = Widgets.frame(column, "DetailBox", UDim2.new(1, -8, 0, 64), nil, Theme.Arcade.Trough)
+	inset.LayoutOrder = order
+	inset.BackgroundTransparency = 0.2
+	Widgets.cornerPx(inset, UI.Arcade.corner.card)
+	Widgets.outline(inset, true)
+	detail = Widgets.label(inset, "Detail", "", 19, UDim2.new(1, -16, 1, -8), UDim2.fromOffset(8, 4), false)
 	detail.TextXAlignment = Enum.TextXAlignment.Left
 	detail.TextYAlignment = Enum.TextYAlignment.Top
 end
 
 local function buildSpecial(order: number)
-	local row = Widgets.frame(column, "Special", UDim2.new(1, -8, 0, 54))
+	local row = Widgets.frame(column, "Special", UDim2.new(1, -8, 0, 62))
 	row.LayoutOrder = order
-	specialLabel = Widgets.label(row, "Text", "", 19, UDim2.new(1, -140, 1, 0), nil, false)
+	specialLabel = Widgets.label(row, "Text", "", 19, UDim2.new(1, -164, 1, 0), nil, false)
 	specialLabel.TextXAlignment = Enum.TextXAlignment.Left
-	specialSparkToy = Widgets.toyButton(
-		row,
-		"SpecialSpark",
-		UDim2.fromOffset(128, 44),
-		UDim2.new(1, -128, 0, 4),
-		Theme.Gold,
-		Text.get("sparkWaiting"),
-		18
-	)
-	specialSparkToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(specialSparkToy.label)
-	trove:Connect(specialSparkToy.button.Activated, function()
+	specialSparkButton = ArcadeButton.new(row, {
+		name = "SpecialSpark",
+		size = UDim2.fromOffset(150, SPARK_BTN_H),
+		position = UDim2.new(1, -154, 0, 2),
+		variant = "green",
+		text = Text.get("sparkWaiting"),
+		textPx = 20,
+		badge = true,
+	})
+	trove:Connect(specialSparkButton.button.Activated, function()
 		playSound("UIClick")
 		stopGlow()
 		openSpark("special")
@@ -290,23 +277,21 @@ local function buildSpecial(order: number)
 end
 
 local function buildRespec(order: number)
-	local row = Widgets.frame(column, "Respec", UDim2.new(1, -8, 0, 54))
+	local row = Widgets.frame(column, "Respec", UDim2.new(1, -8, 0, 64))
 	row.LayoutOrder = order
-	respecToy = Widgets.toyButton(
-		row,
-		"ChangeSparks",
-		UDim2.fromOffset(240, 48),
-		UDim2.fromOffset(0, 2),
-		Theme.Cyan,
-		Glyphs.ActionIcon.spark .. " " .. Text.get("changeSparks"),
-		20
-	)
-	respecToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(respecToy.label)
-	local note = Widgets.label(row, "Free", Text.get("freeInHub"), 18, UDim2.new(1, -256, 1, 0), nil, false)
-	note.Position = UDim2.fromOffset(252, 0)
+	respecButton = ArcadeButton.new(row, {
+		name = "ChangeSparks",
+		size = UDim2.fromOffset(260, 58),
+		position = UDim2.fromOffset(0, 2),
+		variant = "blue",
+		text = Text.get("changeSparks"),
+		textPx = 22,
+		icon = "spark",
+	})
+	local note = Widgets.label(row, "Free", Text.get("freeInHub"), 18, UDim2.new(1, -276, 1, 0), nil, false)
+	note.Position = UDim2.fromOffset(272, 0)
 	note.TextXAlignment = Enum.TextXAlignment.Left
-	trove:Connect(respecToy.button.Activated, function()
+	trove:Connect(respecButton.button.Activated, function()
 		if not ClientState.inHub() then
 			playSound("UIInvalid")
 			toast(Text.tr(UI.Toasts.sparkHubOnly), "info")
@@ -340,7 +325,7 @@ local function onHeroCard(card: HeroCardView)
 	local hasSave = profile ~= nil and profile.heroes[heroId] ~= nil
 	if not hasSave and highestHeroLevel() < Heroes.SecondHeroStartLevel then
 		playSound("UIInvalid")
-		Widgets.wiggle(card.toy.button)
+		Widgets.wiggle(card.card.root)
 		toast(Text.f("reachLevel", Heroes.SecondHeroStartLevel) .. "!", "lock")
 		return
 	end
@@ -353,7 +338,7 @@ local function onHeroCard(card: HeroCardView)
 	playSound("UIConfirm")
 	switchingTo = heroId
 	switchingIsNew = not hasSave
-	card.status.Text = "…"
+	card.card.setSubtitle("…")
 	fireIntent(Protocol.IntentAction.SwitchHero, heroId)
 	-- The server may refuse (too far from the station): never stay stuck on "…".
 	task.delay(3, function()
@@ -364,53 +349,34 @@ local function onHeroCard(card: HeroCardView)
 	end)
 end
 
+-- One card per hero (UI_STYLE §6 "Hero"): CardRed when you can play it, CardSlate with a lock chip
+-- when you cannot yet; the yellow highlight frame marks the hero you are playing.
 local function buildHeroCards(order: number)
-	local row = Widgets.frame(column, "HeroCards", UDim2.new(1, -8, 0, HERO_CARD_H))
+	local row = Widgets.frame(column, "HeroCards", UDim2.new(1, -8, 0, HERO_CARD_H + 8))
 	row.LayoutOrder = order
 	local count = #Heroes.Order
 	for i, heroId in Heroes.Order do
 		local def = heroDef(heroId)
-		local accent = Color.fromHex((Palette.HeroAccent :: any)[heroId] or Palette.PlayerCyan)
-		local toy = Widgets.toyButton(
-			row,
-			heroId,
-			UDim2.new(1 / count, -GAP, 1, 0),
-			UDim2.new((i - 1) / count, GAP / 2, 0, 0),
-			Theme.Panel,
-			"",
-			18
-		)
-		toy.label.Visible = false
-		local icon = Widgets.label(
-			toy.face,
-			"Icon",
-			Glyphs.skillIcon(heroId, "attack"),
-			28,
-			UDim2.fromOffset(44, 44),
-			UDim2.fromOffset(8, 8),
-			true
-		)
-		icon.ZIndex = 3
-		local name = Widgets.label(
-			toy.face,
-			"Name",
-			if def then def.name else heroId,
-			24,
-			UDim2.new(1, -60, 0, 32),
-			UDim2.fromOffset(56, 8),
-			true
-		)
-		name.TextXAlignment = Enum.TextXAlignment.Left
-		name.TextColor3 = accent
-		name.ZIndex = 3
-		local status =
-			Widgets.label(toy.face, "Status", "", 17, UDim2.new(1, -16, 0, 40), UDim2.fromOffset(8, 48), false)
-		status.TextXAlignment = Enum.TextXAlignment.Left
-		status.ZIndex = 3
-		local card: HeroCardView = { heroId = heroId, toy = toy, icon = icon, name = name, status = status }
-		heroCards[i] = card
-		trove:Connect(toy.button.Activated, function()
-			onHeroCard(card)
+		local card = RewardCard.new(row, {
+			name = heroId,
+			size = UDim2.new(1 / count, -GAP, 0, HERO_CARD_H),
+			position = UDim2.new((i - 1) / count, GAP / 2, 0, 6),
+			variant = "red",
+			label = if def then def.name else heroId,
+			icon = Glyphs.skillIcon(heroId, "attack"),
+			iconScale = HERO_ICON_SCALE,
+		})
+		card.label.TextSize = Theme.textSize(24)
+		Widgets.fit(card.label, card.label.TextSize)
+		card.icon.root.Position = UDim2.fromScale(0.5, 0.42)
+		-- The status line ("Playing · Lv 7", "Reach level 6 to unlock") takes the card's bottom.
+		card.subtitle.Size = UDim2.new(1, -12, 0, 40)
+		card.subtitle.Position = UDim2.new(0, 6, 1, -44)
+		card.subtitle.TextColor3 = Theme.Text
+		local view: HeroCardView = { heroId = heroId, card = card }
+		heroCards[i] = view
+		trove:Connect(card.hit.Activated, function()
+			onHeroCard(view)
 		end)
 	end
 end
@@ -420,20 +386,23 @@ end
 
 local function refreshTiles()
 	local heroId = activeHeroId()
-	for _, tile in tiles do
-		local skill = skillDef(tile.slot)
-		tile.icon.Text = Glyphs.skillIcon(heroId, tile.slot)
-		tile.name.Text = if skill then Text.tr(skill.name) else "?"
-		local unlocked = ClientState.isUnlocked(tile.slot)
-		tile.icon.TextTransparency = if unlocked then 0 else 0.6
-		tile.badge.Text = if pickOf(tile.slot)
+	for _, view in tiles do
+		local skill = skillDef(view.slot)
+		view.tile.setIcon(Glyphs.skillIcon(heroId, view.slot))
+		view.tile.setLabel(if skill then Text.tr(skill.name) else "?")
+		local unlocked = ClientState.isUnlocked(view.slot)
+		view.tile.setDim(not unlocked)
+		view.spark.Text = if pickOf(view.slot)
 			then Glyphs.ActionIcon.spark
 			elseif not unlocked then Glyphs.ActionIcon.lock
 			else ""
-		tile.sparkToy.button.Visible = isWaiting(tile.slot)
-		local selected = tile.slot == selectedSlot
-		tile.toy.stroke.Color = if selected then Theme.Cyan else Theme.Ink
-		tile.toy.stroke.Thickness = if selected then 4 else Theme.StrokePx
+		view.sparkButton.button.Visible = isWaiting(view.slot)
+		local outline = view.outline
+		if outline then
+			local selected = view.slot == selectedSlot
+			outline.Color = if selected then Theme.Arcade.Highlight else Theme.Arcade.Ink
+			outline.Thickness = if selected then UI.Arcade.outlinePx + 1 else UI.Arcade.outlinePx
+		end
 	end
 	-- One sentence + cooldown, then its Spark (05 §6 skill tooltip; ≤ 15 words, no formulas).
 	local skill = skillDef(selectedSlot)
@@ -461,39 +430,41 @@ local function refreshSpecial()
 		text ..= string.format("\n%s %s", Glyphs.ActionIcon.spark, Text.tr(option.name))
 	end
 	specialLabel.Text = text
-	specialSparkToy.button.Visible = isWaiting("special")
+	specialSparkButton.button.Visible = isWaiting("special")
 end
 
 local function refreshHeroCards()
 	local profile = ClientState.get()
 	local active = activeHeroId()
 	local highest = highestHeroLevel()
-	for _, card in heroCards do
-		local def = heroDef(card.heroId)
-		local save = profile and profile.heroes[card.heroId]
+	for _, view in heroCards do
+		local def = heroDef(view.heroId)
+		local save = profile and profile.heroes[view.heroId]
 		local status = ""
-		local color = Theme.Panel
+		local variant = "red"
+		local locked = false
 		if def == nil or def.playable ~= true then
 			status = Text.tr(Heroes.ComingSoonText)
-			color = Theme.Disabled
-		elseif switchingTo == card.heroId then
+			variant = "slate"
+		elseif switchingTo == view.heroId then
 			status = "…"
-		elseif card.heroId == active then
+		elseif view.heroId == active then
 			status = Text.f("playingLv", if save then save.level else ClientState.stats.level)
-			color = Theme.darken(Theme.Cyan, 0.45)
 		elseif save then
 			status = Text.f("tapToPlay", save.level)
 		elseif highest < Heroes.SecondHeroStartLevel then
 			-- A clear reason, not just a padlock (05 §6 station tooltip rule).
-			status = Glyphs.ActionIcon.lock .. " " .. Text.f("reachLevel", Heroes.SecondHeroStartLevel)
-			color = Theme.Disabled
+			status = Text.f("reachLevel", Heroes.SecondHeroStartLevel)
+			variant = "slate"
+			locked = true
 		else
-			status = Text.f("startsAt", Heroes.SecondHeroStartLevel) .. "  " .. stars(card.heroId)
+			status = Text.f("startsAt", Heroes.SecondHeroStartLevel) .. "  " .. stars(view.heroId)
 		end
-		card.status.Text = status
-		card.toy.setColor(color)
-		card.toy.stroke.Color = if card.heroId == active then Theme.Cyan else Theme.Ink
-		card.toy.stroke.Thickness = if card.heroId == active then 4 else Theme.StrokePx
+		view.card.setSubtitle(status)
+		view.card.setVariant(variant)
+		view.card.setCornerChip(if locked then Glyphs.ActionIcon.lock else nil)
+		view.card.setHighlight(view.heroId == active)
+		view.card.icon.text.TextTransparency = if variant == "slate" then 0.45 else 0
 	end
 end
 
@@ -512,8 +483,8 @@ refresh = function()
 	)
 	refreshTiles()
 	refreshSpecial()
-	respecToy.button.Visible = anyPick()
-	respecToy.setColor(if ClientState.inHub() then Theme.Cyan else Theme.Disabled)
+	respecButton.button.Visible = anyPick()
+	respecButton.setVariant(if ClientState.inHub() then "blue" else "grey")
 	refreshHeroCards()
 	if viewport.frame.Visible then
 		showViewport()
@@ -524,22 +495,22 @@ end
 -- the second hero once reachable.
 local function simpleModeGlow()
 	stopGlow()
-	for _, tile in tiles do
-		if tile.sparkToy.button.Visible then
-			stopSimpleGlow = Widgets.glow(tile.sparkToy.face)
+	for _, view in tiles do
+		if view.sparkButton.button.Visible then
+			stopSimpleGlow = Widgets.glow(view.sparkButton.toy.face)
 			return
 		end
 	end
-	if specialSparkToy.button.Visible then
-		stopSimpleGlow = Widgets.glow(specialSparkToy.face)
+	if specialSparkButton.button.Visible then
+		stopSimpleGlow = Widgets.glow(specialSparkButton.toy.face)
 		return
 	end
 	local profile = ClientState.get()
-	for _, card in heroCards do
-		local def = heroDef(card.heroId)
-		local hasSave = profile ~= nil and profile.heroes[card.heroId] ~= nil
+	for _, view in heroCards do
+		local def = heroDef(view.heroId)
+		local hasSave = profile ~= nil and profile.heroes[view.heroId] ~= nil
 		if def and def.playable == true and not hasSave and highestHeroLevel() >= Heroes.SecondHeroStartLevel then
-			stopSimpleGlow = Widgets.glow(card.toy.face)
+			stopSimpleGlow = Widgets.glow(view.card.root)
 			return
 		end
 	end
@@ -549,6 +520,7 @@ local function layout(compact: boolean)
 	local width = menu.panel.Size.X.Offset
 	local showView = not compact or width >= NARROW
 	viewport.frame.Visible = showView
+	stage.Visible = showView
 	if showView then
 		column.Size = UDim2.new(1, -(VIEW_W + GAP), 1, 0)
 		column.Position = UDim2.fromOffset(VIEW_W + GAP, 0)
@@ -604,7 +576,7 @@ function HeroPickerController.open()
 	end
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = tiles[1].toy.button
+		GuiService.SelectedObject = tiles[1].tile.button
 	end
 end
 
@@ -628,8 +600,19 @@ function HeroPickerController.Init(reg: Types.Registry)
 		width = 880,
 		height = 540,
 		controller = controller,
+		icon = "hero",
 	}, trove)
-	viewport = HeroViewport.new(menu.body, UDim2.new(0, VIEW_W, 1, 0), UDim2.new())
+	-- The turning hero stands on a red striped hero card (CardRed).
+	stage = Widgets.frame(menu.body, "Stage", UDim2.new(0, VIEW_W, 1, 0), nil, Theme.White)
+	Widgets.cornerPx(stage, UI.Arcade.corner.card)
+	Widgets.outline(stage)
+	local stageFill = Widgets.fill(stage, Theme.card("red"))
+	Widgets.stripes(stage, UI.Arcade.stripeTransparencyBright)
+	Widgets.onRepaint(stage, function()
+		stageFill.Color = Theme.sequence(Theme.card("red"))
+	end)
+	viewport = HeroViewport.new(stage, UDim2.fromScale(1, 1), UDim2.new())
+	viewport.frame.ZIndex = 2
 	trove:Add(viewport.destroy)
 
 	column = Instance.new("ScrollingFrame")

@@ -1,9 +1,12 @@
 --!strict
--- Welcome Gifts (07 §2.3, GDD 3.1 "Tomorrow's gift", ARCHITECTURE §6.26): from L11 a gift box sits on
--- the hub HUD (a "!" dot only when today's gift waits). Tap → a card with today's gift big and an
--- Open button (Request ClaimWelcomeGift), then a sparkle and what you got. Tomorrow's gift is always
--- there as a dark silhouette with "Tomorrow!". Counted by days played, never a timer, never a push;
--- after the 7th gift the box goes away for good. DailyService owns the truth (StateEvent WelcomeGift).
+-- Welcome Gifts (07 §2.3, GDD 3.1 "Tomorrow's gift", ARCHITECTURE §6.26), drawn like the Daily
+-- Rewards window of UI_STYLE §6: a 7-card grid (Days 1-6 in two rows, Day 7 as a tall highlighted
+-- card on the right). Opened gifts carry the dimmed "✓ CLAIMED!" overlay, today's card has the
+-- yellow frame and a CLAIM! button (Request ClaimWelcomeGift), tomorrow's gift is a silhouette with
+-- "Tomorrow!", later days stay a "?" surprise. The banner status line says "Ready!" or "Next in
+-- 18h 26m" (the HUD gift tile shows the same time). Counted by days played: a skipped day only
+-- pauses it; after the 7th gift the HUD tile goes away for good. DailyService owns the truth
+-- (StateEvent WelcomeGift). The HUD's top-right gift tile opens this window (UI_STYLE §5).
 
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -23,19 +26,19 @@ local AssetIds = require(Shared.Assets.AssetIds)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
-local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
+local RewardCard = require(UIFolder.RewardCard)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
-local MENU_W = 600
-local MENU_H = 470
-local EDGE = 16
-local BOX = 64
-local BOX_TOP = EDGE + 72 + 12 + 64 + 12 -- under the Bag button and the Quick Chat button
-local PIP = 30
-local GAP = 10
+local MENU_W = 820
+local MENU_H = 560
+local GAP = 12
+local COMPACT_CARD_W = 136 -- phones: one scrolling row of cards, each the full body height
+local COMPACT_LAST_W = 176
 local CLAIM_TIMEOUT = 4
+local STATUS_TICK = 1 -- seconds between "Next in" updates while the window is open
 
 local RARITY_NAME = { "Common", "Magic", "Rare", "Legendary" }
 local COSMETIC_GLYPH: { [string]: string } =
@@ -44,27 +47,20 @@ local COSMETIC_GLYPH: { [string]: string } =
 local WelcomeGiftController = {}
 
 type Gift = { kind: string, amount: number?, rarity: number?, ids: { string }?, icon: string }
-type GiftView = { frame: Frame, glyph: TextLabel, image: ImageLabel, text: TextLabel, caption: TextLabel }
 
 local registry: Types.Registry
 local trove = Trove.new()
 local menu: Menu.Menu
 
-local boxGui: ScreenGui
-local boxToy: Widgets.ToyButton
-local boxDot: TextLabel
-local boxBob: UIScale
-local pips: { TextLabel } = {}
-local header: TextLabel
-local todayView: GiftView
-local tomorrowView: GiftView
-local openToy: Widgets.ToyButton
+local cards: { RewardCard.RewardCard } = {}
 local sparkle: TextLabel
+local sparkleScale: UIScale
 
 local claimingAt = -math.huge
 local firstOpenSent = false
 local hinted = false
-local justGot: number? = nil -- the gift opened while this card is up (sparkle + "You got")
+local justGot: number? = nil -- the gift opened while this window is up (sparkle on its card)
+local lastStatus = ""
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -93,9 +89,9 @@ end
 
 local function giftGlyph(g: Gift): string
 	if g.kind == "gold" then
-		return "🪙"
+		return "gold"
 	elseif g.kind == "item" then
-		return "🎁"
+		return "gift"
 	end
 	local first = g.ids and (Shop.Cosmetics :: any)[g.ids[1]]
 	local base = if first then string.match(first.category, "^([^:]+)") else nil
@@ -104,19 +100,43 @@ end
 
 local function giftText(g: Gift): string
 	if g.kind == "gold" then
-		return string.format("%d Gold", g.amount or 0)
+		local n = Widgets.formatGrouped(g.amount or 0)
+		return Text.f("goldAmount", n)
 	elseif g.kind == "item" then
-		return string.format("%s item", RARITY_NAME[g.rarity or 3] or "Rare")
+		return Text.f("rarityItem", Text.tr(RARITY_NAME[g.rarity or 3] or "Rare"))
 	end
 	local names: { string } = {}
 	local ids: { string } = g.ids or {}
 	for _, id in ids do
 		local def = (Shop.Cosmetics :: any)[id]
 		if def then
-			table.insert(names, def.name)
+			table.insert(names, Text.tr(def.name))
 		end
 	end
 	return table.concat(names, " + ")
+end
+
+-- Card colors (UI_STYLE §2): Gold = green, items and looks = purple, the Day 7 gift = red.
+local function giftVariant(index: number, g: Gift): string
+	if index == WelcomeGifts.Days then
+		return "red"
+	end
+	return if g.kind == "gold" then "green" else "purple"
+end
+
+-- The gift's own art (AssetIds.Images) wins over the emoji once it is uploaded.
+local function setGiftIcon(card: RewardCard.RewardCard, g: Gift)
+	card.setIcon(giftGlyph(g))
+	local image = AssetIds.content((AssetIds.Images :: any)[g.icon])
+	if image then
+		card.icon.image.Image = image
+		card.icon.image.Visible = true
+		card.icon.text.Visible = false
+	end
+end
+
+local function dayText(i: number): string
+	return Text.f("dayN", i)
 end
 
 local function view(): { [string]: any }?
@@ -136,43 +156,81 @@ local function claiming(): boolean
 	return os.clock() - claimingAt < CLAIM_TIMEOUT
 end
 
+-- Seconds to the next UTC day (the next gift can be opened then).
+local function secondsToNextDay(): number
+	local day = WelcomeGifts.SecondsPerDay
+	return day - (os.time() % day)
+end
+
 ---------------------------------------------------------------------------------------------
 -- Drawing
 
-local function setGift(gv: GiftView, g: Gift?, silhouette: boolean)
-	if g == nil then
-		gv.glyph.Text = ""
-		gv.image.Visible = false
-		gv.text.Text = ""
+local function refreshStatus()
+	if not menu.isOpen() then
 		return
 	end
-	local image = AssetIds.content((AssetIds.Images :: any)[g.icon])
-	gv.image.Visible = image ~= nil
-	gv.image.Image = image or ""
-	gv.glyph.Visible = image == nil
-	gv.glyph.Text = giftGlyph(g)
-	-- The silhouette keeps the shape but hides what it is (07 §2.3: you can see that one is coming).
-	gv.glyph.TextColor3 = if silhouette then Theme.Ink else Theme.White
-	gv.glyph.TextTransparency = if silhouette then 0.15 else 0
-	gv.image.ImageColor3 = if silhouette then Theme.Ink else Color3.new(1, 1, 1)
-	gv.text.Text = if silhouette then "?" else giftText(g)
+	local v: { [string]: any } = view() or {}
+	local text: string
+	if v.done == true then
+		text = WelcomeGifts.DoneText
+		if text ~= lastStatus then
+			menu.setStatus(Text.tr(text), nil)
+		end
+	elseif v.canClaim == true then
+		text = "ready"
+		if text ~= lastStatus then
+			menu.setStatus(nil, Text.get("ready"))
+		end
+	else
+		text = Widgets.formatTime(secondsToNextDay())
+		if text ~= lastStatus then
+			menu.setStatus(Text.get("nextIn"), text)
+		end
+	end
+	lastStatus = text
 end
 
-local function refreshBox()
-	local show = boxShouldShow()
-	boxGui.Enabled = show
-	if not show then
+-- One card: opened (CLAIMED overlay), today (frame + CLAIM!), tomorrow (silhouette) or a surprise.
+local function drawCard(i: number, card: RewardCard.RewardCard, claimed: number, todayIndex: number?, tomorrow: number?)
+	local g = gift(i)
+	if g == nil then
+		card.root.Visible = false
 		return
 	end
-	local v = view()
-	local ready = v ~= nil and v.canClaim == true
-	boxDot.Visible = ready
-	if ready and not hinted then
-		hinted = true
-		local HUD = controller("HUDController")
-		if HUD and HUD.showLumi then
-			HUD.showLumi(Lumi.Hub.giftReady)
+	card.root.Visible = true
+	local isToday = i == todayIndex
+	local opened = i <= claimed
+	card.setHighlight(isToday or i == WelcomeGifts.Days)
+	card.badge.set(isToday and not claiming())
+	if opened or isToday then
+		card.setVariant(giftVariant(i, g))
+		card.setLabel(giftText(g))
+		setGiftIcon(card, g)
+		card.icon.text.TextTransparency = 0
+		card.icon.image.ImageTransparency = 0
+		card.setCornerChip(nil)
+	else
+		-- Tomorrow's gift is a silhouette you can already see (07 §2.3); later ones stay a surprise.
+		local isTomorrow = i == tomorrow
+		card.setVariant(if i == WelcomeGifts.Days then "red" else "slate")
+		card.setLabel(if isTomorrow then Text.tr(WelcomeGifts.TomorrowText) else "")
+		if isTomorrow then
+			setGiftIcon(card, g)
+		else
+			card.setIcon("?")
 		end
+		card.icon.text.TextTransparency = if isTomorrow then 0.55 else 0
+		card.icon.image.ImageTransparency = if isTomorrow then 0.55 else 0
+		card.setCornerChip(if isTomorrow then "?" else nil)
+	end
+	if opened then
+		card.setFooter("claimed", Text.get("claimed"))
+	elseif isToday then
+		local wait = claiming()
+		card.setFooter("claim", if wait then "…" else Text.get("claim"))
+		card.claim.setEnabled(not wait)
+	else
+		card.setFooter("label", dayText(i))
 	end
 end
 
@@ -183,54 +241,45 @@ local function refreshCard()
 	local v: { [string]: any } = view() or {}
 	local claimed = tonumber(v.claimed) or 0
 	local todayIndex = tonumber(v.today)
-	header.Text = string.format(
-		"Gift %d of %d",
-		math.min(claimed + (if todayIndex then 1 else 0), WelcomeGifts.Days),
-		WelcomeGifts.Days
-	)
-	for i, pip in pips do
-		if i <= claimed then
-			pip.Text = "✓"
-			pip.BackgroundColor3 = Theme.Better
-		elseif i == todayIndex then
-			pip.Text = "🎁"
-			pip.BackgroundColor3 = Theme.Gold
-		else
-			pip.Text = tostring(i)
-			pip.BackgroundColor3 = Theme.Disabled
-		end
+	local tomorrow = tonumber(v.tomorrow)
+	for i, card in cards do
+		drawCard(i, card, claimed, todayIndex, tomorrow)
 	end
-	if todayIndex then
-		todayView.caption.Text = "Today!"
-		setGift(todayView, gift(todayIndex), false)
-		local wait = claiming()
-		openToy.button.Visible = true
-		openToy.setText(if wait then "…" else "Open!")
-		openToy.setColor(if wait then Theme.Disabled else Theme.Better)
-	else
-		-- Already opened today (or every gift is opened): show what you got.
-		local last = justGot or (if claimed > 0 then claimed else nil)
-		todayView.caption.Text = if v.done == true then "All gifts opened!" else "Opened! ✓"
-		setGift(todayView, gift(last), false)
-		openToy.button.Visible = false
-	end
-	local tomorrowIndex = tonumber(v.tomorrow)
-	tomorrowView.frame.Visible = tomorrowIndex ~= nil
-	tomorrowView.caption.Text = WelcomeGifts.TomorrowText
-	setGift(tomorrowView, gift(tomorrowIndex), true)
+	lastStatus = ""
+	refreshStatus()
 end
 
-local function playSparkle()
+local function refreshBox()
+	if not boxShouldShow() then
+		return
+	end
+	local v = view()
+	if v ~= nil and v.canClaim == true and not hinted then
+		hinted = true
+		local HUD = controller("HUDController")
+		if HUD and HUD.showLumi then
+			HUD.showLumi(Lumi.Hub.giftReady)
+		end
+	end
+end
+
+local function playSparkle(index: number)
 	playSound("GiftOpen")
-	Widgets.pop(todayView.frame, 0.3)
+	local card = cards[index]
+	if card == nil then
+		return
+	end
+	Widgets.pop(card.root, 0.15)
+	if Widgets.isReducedMotion() then
+		return
+	end
+	sparkle.Parent = card.root
 	sparkle.Visible = true
 	sparkle.TextTransparency = 0
 	sparkle.Rotation = 0
-	local scale = sparkle:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
-	scale.Parent = sparkle
-	scale.Scale = 0.5
+	sparkleScale.Scale = 0.5
 	local info = TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	TweenService:Create(scale, info, { Scale = 2.2 }):Play()
+	TweenService:Create(sparkleScale, info, { Scale = 2.2 }):Play()
 	TweenService:Create(sparkle, info, { TextTransparency = 1, Rotation = 90 }):Play()
 	task.delay(0.95, function()
 		sparkle.Visible = false
@@ -260,13 +309,14 @@ local function claim()
 		if ok and type(result) == "table" and result.ok then
 			-- The WelcomeGift event (gotIndex) plays the sparkle; the data is a fallback.
 			local data = result.data
-			if type(data) == "table" and tonumber(data.index) and justGot == nil then
-				justGot = tonumber(data.index)
-				playSparkle()
+			local index = if type(data) == "table" then tonumber(data.index) else nil
+			if index and justGot == nil then
+				justGot = index
+				playSparkle(index)
 			end
 		else
 			local err = if ok and type(result) == "table" then result.err else nil
-			toast((err and (UI.Errors :: any)[err]) or "Try again")
+			toast((err and (UI.Errors :: any)[err]) or Text.get("tryAgain"))
 		end
 		refreshCard()
 	end)
@@ -275,129 +325,84 @@ end
 ---------------------------------------------------------------------------------------------
 -- Build
 
-local function giftCard(parent: Instance, name: string, size: UDim2, pos: UDim2, dark: boolean): GiftView
-	local frame = Widgets.frame(parent, name, size, pos, if dark then Theme.Ink else Theme.Parchment)
-	frame.BackgroundTransparency = if dark then 0.3 else 0
-	Widgets.corner(frame, 0.1)
-	Widgets.stroke(frame, 3, if dark then Theme.Disabled else Theme.Gold)
-	local caption = Widgets.label(frame, "Caption", "", 22, UDim2.new(1, -12, 0, 30), UDim2.fromOffset(6, 6), true)
-	caption.TextColor3 = if dark then Theme.Text else Theme.TextOnParchment
-	if not dark then
-		Widgets.noStroke(caption)
-	end
-	local glyph = Widgets.label(
-		frame,
-		"Glyph",
-		"",
-		if dark then 64 else 90,
-		UDim2.fromScale(1, 0.55),
-		UDim2.fromScale(0, 0.18),
-		true
-	)
-	local image = Instance.new("ImageLabel")
-	image.Name = "Image"
-	image.BackgroundTransparency = 1
-	image.ScaleType = Enum.ScaleType.Fit
-	image.Size = UDim2.fromScale(0.6, 0.5)
-	image.Position = UDim2.fromScale(0.2, 0.2)
-	image.Visible = false
-	image.Parent = frame
-	local text = Widgets.label(frame, "Text", "", 22, UDim2.new(1, -12, 0, 52), UDim2.new(0, 6, 1, -58), true)
-	text.TextColor3 = if dark then Theme.Text else Theme.TextOnParchment
-	if not dark then
-		Widgets.noStroke(text)
-	end
-	return { frame = frame, glyph = glyph, image = image, text = text, caption = caption }
-end
-
 local function buildCard()
 	menu = Menu.new({
 		name = "WelcomeGifts",
-		title = "🎁 WELCOME GIFTS",
+		title = Text.get("welcomeGifts"),
 		displayOrder = 14,
 		width = MENU_W,
 		height = MENU_H,
 		controller = controller,
+		icon = "gift",
 	}, trove)
 
-	header = Widgets.label(menu.body, "Header", "", 22, UDim2.new(1, 0, 0, 28), nil, true)
-	header.TextXAlignment = Enum.TextXAlignment.Left
-	local pipRow = Widgets.frame(menu.body, "Pips", UDim2.new(1, 0, 0, PIP), UDim2.fromOffset(0, 32))
-	local pipList = Instance.new("UIListLayout")
-	pipList.FillDirection = Enum.FillDirection.Horizontal
-	pipList.Padding = UDim.new(0, 6)
-	pipList.SortOrder = Enum.SortOrder.LayoutOrder
-	pipList.Parent = pipRow
+	-- Wide windows: Days 1-6 in three columns × two rows, Day 7 the tall card in the fourth column.
+	-- Full-screen phone windows are too short for two rows of cards with a 56 pt CLAIM!, so the
+	-- seven cards sit in one horizontally scrolling row there, each the full body height.
+	local grid = Instance.new("ScrollingFrame")
+	grid.Name = "Days"
+	grid.BackgroundTransparency = 1
+	grid.BorderSizePixel = 0
+	grid.Size = UDim2.fromScale(1, 1)
+	grid.CanvasSize = UDim2.fromScale(1, 1)
+	grid.ScrollingDirection = Enum.ScrollingDirection.X
+	grid.ScrollBarThickness = 6
+	grid.Parent = menu.body
 	for i = 1, WelcomeGifts.Days do
-		local pip = Widgets.label(pipRow, "Pip" .. i, tostring(i), 16, UDim2.fromOffset(PIP + 6, PIP), nil, true)
-		pip.BackgroundTransparency = 0
-		pip.LayoutOrder = i
-		Widgets.corner(pip, 0.5)
-		pips[i] = pip
+		local card = RewardCard.new(grid, {
+			name = "Day" .. i,
+			size = UDim2.fromScale(0.25, 0.5),
+			variant = "slate",
+			icon = "?",
+			iconScale = if i == WelcomeGifts.Days then 0.7 else 0.5,
+			highlight = i == WelcomeGifts.Days,
+		})
+		card.hit.Selectable = false -- the CLAIM! button is the gamepad target
+		trove:Connect(card.claim.button.Activated, claim)
+		-- The whole claimable card is the tap target (UI_STYLE §1.7: 56 pt or more).
+		trove:Connect(card.hit.Activated, function()
+			if card.claim.button.Visible then
+				claim()
+			end
+		end)
+		cards[i] = card
 	end
+	local function placeCards(compact: boolean)
+		local x = 0
+		for i, card in cards do
+			local last = i == WelcomeGifts.Days
+			if compact then
+				local w = if last then COMPACT_LAST_W else COMPACT_CARD_W
+				card.root.Size = UDim2.new(0, w, 1, -10)
+				card.root.Position = UDim2.fromOffset(x, 0)
+				x += w + GAP
+			elseif last then
+				card.root.Size = UDim2.new(0.25, -GAP * 3 / 4, 1, 0)
+				card.root.Position = UDim2.new(0.75, GAP * 3 / 4, 0, 0)
+			else
+				local col = (i - 1) % 3
+				local row = (i - 1) // 3
+				card.root.Size = UDim2.new(0.25, -GAP * 3 / 4, 0.5, -GAP / 2)
+				card.root.Position = UDim2.new(col * 0.25, col * GAP / 4, row * 0.5, row * GAP / 2)
+			end
+		end
+		grid.CanvasSize = if compact then UDim2.new(0, x - GAP, 1, 0) else UDim2.fromScale(1, 1)
+		grid.ScrollBarThickness = if compact then 6 else 0
+	end
+	placeCards(menu.isCompact())
+	trove:Add(menu.onLayout(placeCards))
 
-	local top = 32 + PIP + GAP
-	local cards = Widgets.frame(menu.body, "Cards", UDim2.new(1, 0, 1, -top - 80), UDim2.fromOffset(0, top))
-	todayView = giftCard(cards, "Today", UDim2.new(0.6, -GAP / 2, 1, 0), UDim2.new(), false)
-	tomorrowView = giftCard(cards, "Tomorrow", UDim2.new(0.4, -GAP / 2, 1, 0), UDim2.new(0.6, GAP / 2, 0, 0), true)
-
-	sparkle = Widgets.label(todayView.frame, "Sparkle", "✨", 90, UDim2.fromScale(1, 1), nil, true)
-	sparkle.ZIndex = 6
+	-- One sparkle label, moved onto the card that was just opened.
+	sparkle = Widgets.label(nil, "Sparkle", "✨", 90, UDim2.fromScale(1, 1), nil, true)
+	sparkle.ZIndex = 14
 	sparkle.Visible = false
-
-	openToy =
-		Widgets.toyButton(menu.body, "Open", UDim2.new(1, 0, 0, 68), UDim2.new(0, 0, 1, -70), Theme.Better, "Open!", 30)
-	openToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(openToy.label)
-	trove:Connect(openToy.button.Activated, claim)
+	sparkleScale = Instance.new("UIScale")
+	sparkleScale.Parent = sparkle
+	trove:Add(sparkle)
 
 	trove:Add(menu.onClosed(function()
 		justGot = nil
-	end))
-end
-
-local function buildBox()
-	local gui, canvas, stopScale = Widgets.screenGui("GiftBox", 7)
-	boxGui = gui
-	gui.Enabled = false
-	trove:Add(stopScale)
-	trove:Add(gui)
-	boxToy = Widgets.toyButton(
-		canvas,
-		"GiftBox",
-		UDim2.fromOffset(BOX, BOX),
-		UDim2.new(1, -EDGE - BOX, 0, BOX_TOP),
-		Theme.Gold,
-		"🎁",
-		32,
-		true
-	)
-	boxToy.label.TextColor3 = Theme.Ink
-	boxBob = Instance.new("UIScale")
-	boxBob.Parent = boxToy.button
-	boxDot = Widgets.label(boxToy.button, "Dot", "!", 20, UDim2.fromOffset(24, 24), UDim2.new(1, -18, 0, -6), true)
-	boxDot.BackgroundColor3 = Theme.Danger
-	boxDot.BackgroundTransparency = 0
-	boxDot.ZIndex = 5
-	Widgets.corner(boxDot, 0.5)
-	boxDot.Visible = false
-	trove:Connect(boxToy.button.Activated, function()
-		if menu.isOpen() then
-			menu.close()
-		else
-			WelcomeGiftController.open()
-		end
-	end)
-	-- A gentle bob while a gift waits; the box never shakes or counts down.
-	trove:Add(task.spawn(function()
-		while true do
-			task.wait(0.05)
-			if boxGui.Enabled and boxDot.Visible then
-				boxBob.Scale = 1 + math.abs(math.sin(os.clock() * 3)) * 0.08
-			elseif boxBob.Scale ~= 1 then
-				boxBob.Scale = 1
-			end
-		end
+		sparkle.Visible = false
 	end))
 end
 
@@ -417,9 +422,21 @@ function WelcomeGiftController.open()
 	end
 	justGot = nil
 	refreshCard()
+	-- "Next in 18h 26m" ticks once a second while the window is open (no per-frame work).
+	menu.openTrove:Add(task.spawn(function()
+		while true do
+			task.wait(STATUS_TICK)
+			refreshStatus()
+		end
+	end))
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = if openToy.button.Visible then openToy.button else menu.closeToy.button
+		local v = view()
+		local today = if v then tonumber(v.today) else nil
+		local card = if today then cards[today] else nil
+		GuiService.SelectedObject = if card and card.claim.button.Visible
+			then card.claim.button
+			else menu.closeToy.button
 	end
 	if not firstOpenSent and not ClientState.firstOpenDone(Protocol.FirstOpen.Gifts) then
 		firstOpenSent = true
@@ -439,9 +456,14 @@ function WelcomeGiftController.isOpen(): boolean
 	return menu ~= nil and menu.isOpen()
 end
 
--- Extension (contract gap): the HUD gift box, e.g. for a tutorial pointer.
+-- Extension (contract gap): the HUD gift button, e.g. for a tutorial pointer. The gift box lives
+-- in the HUD's top-right tile row (UI_STYLE §5); nil while that tile is hidden.
 function WelcomeGiftController.getBoxButton(): GuiObject?
-	return if boxGui and boxGui.Enabled then boxToy.button else nil
+	local HUD = controller("HUDController")
+	if HUD and HUD.getTileButton then
+		return HUD.getTileButton("gift")
+	end
+	return nil
 end
 
 ---------------------------------------------------------------------------------------------
@@ -450,7 +472,6 @@ end
 function WelcomeGiftController.Init(reg: Types.Registry)
 	registry = reg
 	buildCard()
-	buildBox()
 end
 
 function WelcomeGiftController.Start()
@@ -458,7 +479,7 @@ function WelcomeGiftController.Start()
 		local got = tonumber(ev.gotIndex)
 		if got and menu.isOpen() and justGot == nil then
 			justGot = got
-			playSparkle()
+			playSparkle(got)
 		end
 	end))
 	trove:Add(ClientState.onChanged(function(what: string)

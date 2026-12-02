@@ -15,10 +15,14 @@
 -- (Logic/EquipBest, never swaps out a worn Legendary) and equips through the normal path. The
 -- first time it appears it glows once (TutorialAck "equipBestSeen"). The Stash grows with the
 -- profile's tabs (base + free L20 tab + bought tabs: ClientState.stashSize()).
+--
+-- "Chunky Arcade" (docs/tech/UI_STYLE.md): the Bag is a UI/Menu window (blue banner, red square X,
+-- Gold in the status line, full-screen on phones). Items are outlined rarity tiles (ItemInfo.tile),
+-- the compare card is a purple striped card with a big ▲/▼ box, Equip is the green button, and
+-- the Stash pages are green/grey tab buttons.
 
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -40,109 +44,108 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
-local Scale = require(UIFolder.Scale)
 local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
 local Text = require(UIFolder.Text)
+local Menu = require(UIFolder.Menu)
+local ArcadeButton = require(UIFolder.ArcadeButton)
+local HeroViewport = require(UIFolder.HeroViewport)
 
 type Item = Types.Item
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
-local PAD = 14
-local HEADER = 56
+local A = UI.Arcade
+local WIN = A.window
 local GAP = 10
-local CELL = { touch = 48, desktop = 60 }
-local CELL_GAP = { touch = 6, desktop = 8 }
+local TOOL_H = 56 -- row over the grid: Stash count and Sell junk (Bag count in the Stash)
+local CELL_MAX = 60
+local CELL_MIN = UI.TouchButtons.minHit
+local CELL_GAP = 6
+local CELL_PAD = 6 -- room inside the scrolling grid for outlines and the ▲/▼ chips
+local SCROLL_BAR = 6
+local ICON_PX = 28
 local DOLL_W = 250
 local CARD_W = 270
-local SLOT = 54
+local SLOT = 56
+local BEST_H = 62 -- Equip Best row under the hero
+local PAGE_TAB_W = 52
+local PAGE_TAB_MIN = 40
+local HINT_H = 30
+local BACK_PX = 48
 local DOUBLE_TAP = 0.35 -- seconds
 local LONG_PRESS = 0.5 -- seconds (touch Lock, 05 §5.1)
-local ENEMY_CHECK = 0.25 -- seconds between "enemy near" checks while open
-local SPIN_SPEED = 0.4 -- rad/s idle turn of the hero in the viewport
-local CLOSE_ACTION = "ShardfallBagClose"
 local LOCK_ACTION = "ShardfallBagLock"
-local TAB_W = 56
-local STASH_HINT_H = 30
-local BEST_H = 46 -- Equip Best row under the hero
 local MAX_STASH_TABS = Items.StashBaseTabs + 1 + Items.MaxBoughtStashTabs -- base + free + bought
+local GRID_W = UI.Bag.columns * CELL_MAX + (UI.Bag.columns - 1) * CELL_GAP + SCROLL_BAR + 2 * CELL_PAD
+local MENU_W = 2 * WIN.pad + DOLL_W + GAP + GRID_W + GAP + CARD_W
+local MENU_H = 560
 
 -- Paper-doll layout (05 §5.1 wireframe), centers in doll-frame scale.
 local DOLL_POS: { [string]: Vector2 } = {
-	Helmet = Vector2.new(0.5, 0.09),
-	Weapon = Vector2.new(0.14, 0.36),
-	Charm = Vector2.new(0.86, 0.36),
-	Gloves = Vector2.new(0.14, 0.66),
-	Armor = Vector2.new(0.86, 0.66),
+	Helmet = Vector2.new(0.5, 0.1),
+	Weapon = Vector2.new(0.15, 0.36),
+	Charm = Vector2.new(0.85, 0.36),
+	Gloves = Vector2.new(0.15, 0.66),
+	Armor = Vector2.new(0.85, 0.66),
 	Boots = Vector2.new(0.5, 0.86),
 }
 
 local BagController = {}
 
 type Cell = {
-	button: TextButton,
-	face: Frame,
-	stroke: UIStroke,
-	icon: TextLabel,
-	marker: TextLabel,
-	badge: TextLabel,
-	lockIcon: TextLabel,
+	tile: ItemInfo.ItemTile,
 	item: Item?,
 	pressedAt: number,
 }
 
 type SlotView = {
 	slot: string,
-	button: TextButton,
-	face: Frame,
-	icon: TextLabel,
-	marker: TextLabel,
-	lockText: TextLabel,
+	tile: ItemInfo.ItemTile,
+}
+
+-- Every screen part lives in one table (keeps this big file far below Luau's local limit).
+type UiRefs = {
+	menu: Menu.Menu,
+	confirm: ConfirmDialog.Dialog,
+	toolbar: Frame,
+	countLabel: TextLabel,
+	sellJunk: ArcadeButton.ArcadeButton,
+	doll: Frame,
+	viewport: HeroViewport.View,
+	equipRing: Frame,
+	ringStroke: UIStroke,
+	dollPower: TextLabel,
+	equipBest: ArcadeButton.ArcadeButton,
+	grid: ScrollingFrame,
+	emptyHint: TextLabel,
+	card: Frame,
+	cardFill: UIGradient,
+	cardName: TextLabel,
+	cardRarity: TextLabel,
+	deltaBox: Frame,
+	cardDelta: TextLabel,
+	cardPower: TextLabel,
+	statsBox: Frame,
+	cardStats: TextLabel,
+	cardLegend: TextLabel,
+	cardWorn: TextLabel,
+	equip: ArcadeButton.ArcadeButton,
+	equipHighlight: Frame, -- yellow "equip this" frame (its own stroke, so gamepad focus keeps it)
+	lock: ArcadeButton.ArcadeButton,
+	sell: ArcadeButton.ArcadeButton,
+	cardBack: Widgets.ToyButton,
+	stashFrame: Frame,
+	stashTitle: TextLabel,
+	stashGrid: ScrollingFrame,
+	stashEmpty: TextLabel,
+	stashHint: TextLabel,
+	pageTabs: { ArcadeButton.ArcadeButton },
 }
 
 local registry: Types.Registry
 local trove = Trove.new()
-local openTrove = trove:Extend()
-local localPlayer = Players.LocalPlayer
-
-local gui: ScreenGui
-local canvas: Frame
-local panel: Frame
-local panelStroke: UIStroke
-local goldLabel: TextLabel
-local sellJunkToy: Widgets.ToyButton
-local closeToy: Widgets.ToyButton
-local doll: Frame
-local viewport: ViewportFrame
-local viewportCamera: Camera
-local equipRing: Frame
-local dollPower: TextLabel
-local gridFrame: Frame
-local card: Frame
-local cardName: TextLabel
-local cardRarity: TextLabel
-local cardDelta: TextLabel
-local cardStats: TextLabel
-local cardPower: TextLabel
-local cardWorn: TextLabel
-local equipToy: Widgets.ToyButton
-local equipBestToy: Widgets.ToyButton
-local equipBestBusy = false
-local stopBestGlow: (() -> ())? = nil
-local lockToy: Widgets.ToyButton
-local sellToy: Widgets.ToyButton
-local cardBack: Widgets.ToyButton
-local emptyHint: TextLabel
-local stashCountLabel: TextLabel
-local titleLabel: TextLabel
-local cardLegend: TextLabel
-local stashFrame: Frame
-local stashTitle: TextLabel
-local stashEmpty: TextLabel
-local stashHint: TextLabel
-local stashTabs: { Widgets.ToyButton } = {}
-local confirm: ConfirmDialog.Dialog
+local Ui: UiRefs = {} :: any
 
 local cells: { Cell } = {}
 local stashCells: { Cell } = {}
@@ -152,23 +155,29 @@ local sorted: { Item } = {}
 local openListeners: { () -> () } = {}
 
 local isOpenFlag = false
-local compact = false
+local compact = false -- the compare card covers the doll (narrow screens)
+local stashHalf = 0 -- width of one grid column in Stash mode
 local selectedId = 0
 local selectedWorn = false
 local lastTapId, lastTapAt = 0, 0
 local firstEquipPending = false
+local openCount = 0 -- bumps on every open: the delayed first-equip close only closes its own window
 local sellConfirmId = 0
-local heroModel: Model? = nil
 local stashMode = false
 local stashTab = 1
+local equipBestBusy = false
 local stopSimpleGlow: (() -> ())? = nil
+local stopBestGlow: (() -> ())? = nil
+
+local statsRoom = true -- the card is tall enough for the stats box
 
 -- Forward declarations: build-time handlers call these before their definitions below.
-local closeBag: () -> ()
 local equipSelected: () -> ()
 local sellJunk: () -> ()
-local heroModelId = ""
-local spinAngle = 0
+local refreshAll: () -> ()
+local refreshCard: () -> ()
+local selectItem: (id: number, worn: boolean) -> ()
+local layout: () -> ()
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -197,13 +206,6 @@ local function simpleMode(): boolean
 	return not ClientState.isUnlocked("sellJunk")
 end
 
-local function noStroke(l: TextLabel)
-	local st = l:FindFirstChildOfClass("UIStroke")
-	if st then
-		st.Enabled = false
-	end
-end
-
 local function findBagItem(id: number): Item?
 	local profile = ClientState.get()
 	if profile == nil then
@@ -222,7 +224,7 @@ local function stashCapacity(): number
 end
 
 local function stashTabCount(): number
-	return math.max(1, math.ceil(stashCapacity() / Items.StashTabSize))
+	return math.clamp(math.ceil(stashCapacity() / Items.StashTabSize), 1, MAX_STASH_TABS)
 end
 
 local function equipBestShown(): boolean
@@ -251,102 +253,52 @@ local function selectedItem(): Item?
 	return findBagItem(selectedId)
 end
 
----------------------------------------------------------------------------------------------
--- Hero viewport (renders only while open: the model is parented only then)
-
-local function templateFor(heroId: string): Model?
-	local folder = ReplicatedStorage:FindFirstChild("HeroModels")
-	if folder == nil then
-		return nil
+local function stopGlows()
+	if stopSimpleGlow then
+		stopSimpleGlow()
+		stopSimpleGlow = nil
 	end
-	local def = (Heroes :: any)[heroId]
-	local found = folder:FindFirstChild(heroId) or (def and folder:FindFirstChild(def.name))
-	return if found and found:IsA("Model") then found else nil
+	if stopBestGlow then
+		stopBestGlow()
+		stopBestGlow = nil
+	end
 end
 
-local function mountHero()
-	local profile = ClientState.get()
-	local heroId = if profile then profile.activeHero else Heroes.Starting
-	if heroModel == nil or heroModelId ~= heroId then
-		if heroModel then
-			heroModel:Destroy()
-			heroModel = nil
-		end
-		local template = templateFor(heroId)
-		if template == nil then
-			return
-		end
-		local clone = template:Clone()
-		for _, d in clone:GetDescendants() do
-			if d:IsA("Script") or d:IsA("LocalScript") then
-				d:Destroy()
-			end
-		end
-		heroModel = clone
-		heroModelId = heroId
-	end
-	local model = heroModel :: Model
-	local _, size = model:GetBoundingBox()
-	model:PivotTo(CFrame.new(0, size.Y / 2, 0))
-	model.Parent = viewport
-	local dist = math.max(size.Y, size.X) * 1.6 + 2
-	viewportCamera.CFrame = CFrame.lookAt(Vector3.new(0, size.Y * 0.55, -dist), Vector3.new(0, size.Y * 0.5, 0))
+-- A striped Arcade surface: Ink outline, card corner, exact gradient and soft stripes.
+local function surface(parent: Instance, name: string, pair: Theme.Pair, bright: boolean): (Frame, UIGradient)
+	local f = Widgets.frame(parent, name, UDim2.fromScale(1, 1), nil, Theme.White)
+	Widgets.cornerPx(f, A.corner.card)
+	Widgets.outline(f)
+	local g = Widgets.fill(f, pair)
+	Widgets.stripes(f, if bright then A.stripeTransparencyBright else nil)
+	return f, g
 end
 
-local function unmountHero()
-	if heroModel then
-		heroModel.Parent = nil
-	end
+-- Dark inset box (stats, ▲/▼) so white text reads on the stripes.
+local function inset(parent: Instance, name: string): Frame
+	local f = Widgets.frame(parent, name, UDim2.fromScale(1, 1), nil, Theme.Arcade.Trough)
+	f.BackgroundTransparency = 0.2
+	f.ZIndex = 2
+	Widgets.cornerPx(f, A.corner.chip)
+	Widgets.outline(f, true)
+	return f
+end
+
+local function scrollGrid(parent: Instance, name: string): ScrollingFrame
+	local grid = Instance.new("ScrollingFrame")
+	grid.Name = name
+	grid.BackgroundTransparency = 1
+	grid.BorderSizePixel = 0
+	grid.ScrollBarThickness = SCROLL_BAR
+	grid.ScrollBarImageColor3 = Theme.Arcade.GoldText
+	grid.ScrollingDirection = Enum.ScrollingDirection.Y
+	grid.CanvasSize = UDim2.new()
+	grid.Parent = parent
+	return grid
 end
 
 ---------------------------------------------------------------------------------------------
 -- Build
-
-local function newCell(index: number): Cell
-	local button = Instance.new("TextButton")
-	button.Name = "Cell" .. index
-	button.Text = ""
-	button.AutoButtonColor = false
-	button.BackgroundTransparency = 1
-	button.Selectable = true
-	local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.Panel)
-	Widgets.corner(face, 0.2)
-	local stroke = Widgets.stroke(face, 2)
-	local icon = Widgets.label(face, "Icon", "", 26, UDim2.fromScale(1, 1), nil, true)
-	icon.ZIndex = 3
-	local marker = Widgets.label(face, "Marker", "", 14, UDim2.fromOffset(30, 16), UDim2.fromOffset(3, 1), true)
-	marker.TextXAlignment = Enum.TextXAlignment.Left
-	marker.ZIndex = 4
-	local badge = Widgets.label(face, "Badge", "", 16, UDim2.fromOffset(22, 20), UDim2.new(1, -22, 1, -20), true)
-	badge.ZIndex = 4
-	local lockIcon =
-		Widgets.label(face, "Lock", Glyphs.ActionIcon.lock, 12, UDim2.fromOffset(18, 18), UDim2.new(1, -18, 0, 0), true)
-	lockIcon.ZIndex = 4
-	lockIcon.Visible = false
-	button.SelectionGained:Connect(function()
-		stroke.Color = Theme.Cyan
-		stroke.Thickness = 4
-	end)
-	button.SelectionLost:Connect(function()
-		stroke.Color = Theme.Ink
-		stroke.Thickness = 2
-	end)
-	return {
-		button = button,
-		face = face,
-		stroke = stroke,
-		icon = icon,
-		marker = marker,
-		badge = badge,
-		lockIcon = lockIcon,
-		item = nil,
-		pressedAt = 0,
-	}
-end
-
-local refreshAll: () -> ()
-local selectItem: (id: number, worn: boolean) -> ()
-local stackCardLines: () -> ()
 
 -- Stash mode: a tap moves the item to the other side (05 §5.1 "tap moves an item across").
 local function moveAcross(item: Item, to: string)
@@ -402,7 +354,8 @@ local function toggleLockOf(item: Item)
 end
 
 local function wireCell(cell: Cell, inStash: boolean)
-	trove:Connect(cell.button.Activated, function()
+	local button = cell.tile.button
+	trove:Connect(button.Activated, function()
 		if inStash then
 			if cell.item then
 				moveAcross(cell.item, "bag")
@@ -411,12 +364,12 @@ local function wireCell(cell: Cell, inStash: boolean)
 			onCellActivated(cell)
 		end
 	end)
-	trove:Connect(cell.button.MouseButton2Click, function()
+	trove:Connect(button.MouseButton2Click, function()
 		if cell.item then
 			toggleLockOf(cell.item)
 		end
 	end)
-	trove:Connect(cell.button.InputBegan, function(input: InputObject)
+	trove:Connect(button.InputBegan, function(input: InputObject)
 		if input.UserInputType ~= Enum.UserInputType.Touch then
 			return
 		end
@@ -430,116 +383,68 @@ local function wireCell(cell: Cell, inStash: boolean)
 			end
 		end)
 	end)
-	trove:Connect(cell.button.InputEnded, function(input: InputObject)
+	trove:Connect(button.InputEnded, function(input: InputObject)
 		if input.UserInputType == Enum.UserInputType.Touch then
 			cell.pressedAt = 0
 		end
 	end)
 end
 
-local function buildHeader()
-	titleLabel = Widgets.label(
-		panel,
-		"Title",
-		Text.get("bagTitle"),
-		30,
-		UDim2.fromOffset(160, HEADER),
-		UDim2.fromOffset(PAD, 0),
-		true
-	)
-	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-	titleLabel.ZIndex = 4
-	goldLabel = Widgets.label(panel, "Gold", "", 24, UDim2.fromOffset(200, HEADER), UDim2.new(0.5, -100, 0, 0), true)
-	goldLabel.TextColor3 = Theme.Gold
-	-- Where "Bag full → Stash" items went, readable from anywhere (the Stash itself is hub-only).
-	stashCountLabel =
-		Widgets.label(panel, "StashCount", "", 18, UDim2.fromOffset(150, HEADER), UDim2.fromOffset(PAD + 110, 0), false)
-	stashCountLabel.TextXAlignment = Enum.TextXAlignment.Left
-	goldLabel.ZIndex = 4
-	stashCountLabel.ZIndex = 4
-	-- Same round red X over the corner as every other window (UI/Menu).
-	closeToy = Widgets.toyButton(
-		panel,
-		"Close",
-		UDim2.fromOffset(UI.MenuCloseButton, UI.MenuCloseButton + 4),
-		UDim2.new(1, -UI.MenuCloseButton + 14, 0, -14),
-		Theme.Danger,
-		"X",
-		30,
-		true
-	)
-	closeToy.button.ZIndex = 5
-	trove:Connect(closeToy.button.Activated, function()
-		playSound("UIClick")
-		closeBag()
-	end)
-	sellJunkToy = Widgets.toyButton(
-		panel,
-		"SellJunk",
-		UDim2.fromOffset(130, 44),
-		UDim2.new(1, -PAD - UI.MenuCloseButton - 110, 0, 6),
-		Theme.Gold,
-		Text.get("sellJunk"),
-		18
-	)
-	sellJunkToy.button.ZIndex = 4
-	sellJunkToy.label.TextColor3 = Theme.Ink
-	noStroke(sellJunkToy.label)
-	trove:Connect(sellJunkToy.button.Activated, function()
+local function newCells(parent: ScrollingFrame, list: { Cell }, count: number, inStash: boolean)
+	for i = 1, count do
+		local cell: Cell = { tile = ItemInfo.tile(parent, "Cell" .. i, ICON_PX), item = nil, pressedAt = 0 }
+		wireCell(cell, inStash)
+		list[i] = cell
+	end
+end
+
+-- Toolbar over the grid: where "Bag full → Stash" items went (Stash count) and Sell junk.
+local function buildToolbar(body: Frame)
+	Ui.toolbar = Widgets.frame(body, "Toolbar", UDim2.fromOffset(GRID_W, TOOL_H))
+	Ui.countLabel = Widgets.label(Ui.toolbar, "Count", "", 20, UDim2.fromScale(0.5, 1), nil, true)
+	Ui.countLabel.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.countLabel.TextWrapped = false
+	Widgets.fit(Ui.countLabel, Ui.countLabel.TextSize)
+	Ui.sellJunk = ArcadeButton.new(Ui.toolbar, {
+		name = "SellJunk",
+		size = UDim2.new(0.5, -4, 1, -4),
+		position = UDim2.new(0.5, 4, 0, 0),
+		variant = "blue",
+		text = Text.get("sellJunk"),
+		textPx = 20,
+		icon = "gold",
+	})
+	trove:Connect(Ui.sellJunk.button.Activated, function()
 		playSound("UIClick")
 		sellJunk()
 	end)
 end
 
-local function buildDoll()
-	doll = Widgets.frame(panel, "Doll", UDim2.fromOffset(DOLL_W, 300))
-	viewport = Instance.new("ViewportFrame")
-	viewport.Name = "Hero"
-	viewport.BackgroundTransparency = 1
-	viewport.AnchorPoint = Vector2.new(0.5, 0.5)
-	viewport.Position = UDim2.fromScale(0.5, 0.48)
-	viewport.Size = UDim2.fromScale(0.5, 0.58)
-	viewport.Ambient = Color3.fromRGB(200, 200, 210)
-	viewport.LightColor = Color3.fromRGB(255, 244, 230)
-	viewport.Parent = doll
-	viewportCamera = Instance.new("Camera")
-	viewportCamera.FieldOfView = 40
-	viewportCamera.Parent = viewport
-	viewport.CurrentCamera = viewportCamera
+local function buildDoll(body: Frame)
+	local doll = surface(body, "Doll", Theme.card("slate"), false)
+	Ui.doll = doll
+	Ui.viewport = HeroViewport.new(doll, UDim2.fromScale(0.5, 0.58), UDim2.fromScale(0.25, 0.19))
+	Ui.viewport.frame.ZIndex = 2
+	trove:Add(Ui.viewport.destroy)
 
-	equipRing = Widgets.frame(doll, "EquipRing", UDim2.fromOffset(60, 60), nil, nil)
-	equipRing.AnchorPoint = Vector2.new(0.5, 0.5)
-	equipRing.Position = UDim2.fromScale(0.5, 0.48)
-	Widgets.corner(equipRing, 0.5)
-	local ringStroke = Widgets.stroke(equipRing, 6, Theme.Cyan)
-	ringStroke.Name = "Ring"
-	equipRing.Visible = false
+	local ring = Widgets.frame(doll, "EquipRing", UDim2.fromOffset(60, 60))
+	ring.AnchorPoint = Vector2.new(0.5, 0.5)
+	ring.Position = UDim2.fromScale(0.5, 0.48)
+	ring.ZIndex = 4
+	Widgets.corner(ring, 0.5)
+	Ui.ringStroke = Widgets.stroke(ring, 6, Theme.Arcade.Highlight)
+	ring.Visible = false
+	Ui.equipRing = ring
 
 	for _, slot in Items.Slots do
 		local pos = DOLL_POS[slot]
-		local button = Instance.new("TextButton")
-		button.Name = slot
-		button.Text = ""
-		button.AutoButtonColor = false
-		button.BackgroundTransparency = 1
-		button.AnchorPoint = Vector2.new(0.5, 0.5)
-		button.Position = UDim2.fromScale(pos.X, pos.Y)
-		button.Size = UDim2.fromOffset(SLOT, SLOT)
-		button.Parent = doll
-		local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.Panel)
-		Widgets.corner(face, 0.2)
-		Widgets.stroke(face, 2)
-		local icon = Widgets.label(face, "Icon", Glyphs.SlotIcon[slot] or "?", 26, UDim2.fromScale(1, 1), nil, true)
-		icon.ZIndex = 3
-		local marker = Widgets.label(face, "Marker", "", 12, UDim2.fromOffset(30, 14), UDim2.fromOffset(3, 1), true)
-		marker.TextXAlignment = Enum.TextXAlignment.Left
-		marker.ZIndex = 4
-		local lockText = Widgets.label(face, "Locked", "", 14, UDim2.new(1, 0, 0, 18), UDim2.new(0, 0, 1, -18), true)
-		lockText.ZIndex = 4
-		local view: SlotView =
-			{ slot = slot, button = button, face = face, icon = icon, marker = marker, lockText = lockText }
-		slotViews[slot] = view
-		trove:Connect(button.Activated, function()
+		local tile = ItemInfo.tile(doll, slot, ICON_PX)
+		tile.button.AnchorPoint = Vector2.new(0.5, 0.5)
+		tile.button.Position = UDim2.fromScale(pos.X, pos.Y)
+		tile.button.Size = UDim2.fromOffset(SLOT, SLOT)
+		tile.button.ZIndex = 3
+		slotViews[slot] = { slot = slot, tile = tile }
+		trove:Connect(tile.button.Activated, function()
 			local hero = ClientState.hero()
 			local worn = hero and hero.gear[slot]
 			if worn then
@@ -549,36 +454,29 @@ local function buildDoll()
 		end)
 	end
 
-	dollPower = Widgets.label(doll, "Power", "", 24, UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 1, -30), true)
-	dollPower.TextColor3 = Theme.Gold
+	Ui.dollPower = Widgets.label(doll, "Power", "", 24, UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 1, -32), true)
+	Ui.dollPower.TextColor3 = Theme.Arcade.GoldText
+	Ui.dollPower.ZIndex = 3
 
-	equipBestToy = Widgets.toyButton(
-		panel,
-		"EquipBest",
-		UDim2.fromOffset(DOLL_W - 16, BEST_H - 6),
-		nil,
-		Theme.Better,
-		Glyphs.ActionIcon.equipBest .. " " .. Text.get("equipBest"),
-		22
-	)
-	equipBestToy.label.TextColor3 = Theme.Ink
-	noStroke(equipBestToy.label)
-	equipBestToy.button.Visible = false
-	trove:Connect(equipBestToy.button.Activated, function()
+	Ui.equipBest = ArcadeButton.new(body, {
+		name = "EquipBest",
+		size = UDim2.fromOffset(DOLL_W - 8, BEST_H - 6),
+		variant = "green",
+		text = Text.get("equipBest"),
+		textPx = 22,
+		icon = "equipBest",
+	})
+	Ui.equipBest.button.Visible = false
+	trove:Connect(Ui.equipBest.button.Activated, function()
 		BagController.equipBest()
 	end)
 end
 
-local function buildGrid()
-	gridFrame = Widgets.frame(panel, "Grid", UDim2.fromOffset(100, 100))
-	for i = 1, Items.BagSize do
-		local cell = newCell(i)
-		cell.button.Parent = gridFrame
-		wireCell(cell, false)
-		cells[i] = cell
-	end
-	emptyHint = Widgets.label(
-		gridFrame,
+local function buildGrid(body: Frame)
+	Ui.grid = scrollGrid(body, "Grid")
+	newCells(Ui.grid, cells, Items.BagSize, false)
+	Ui.emptyHint = Widgets.label(
+		Ui.grid,
 		"Empty",
 		Text.get("bagEmpty"),
 		20,
@@ -586,94 +484,137 @@ local function buildGrid()
 		UDim2.fromScale(0, 0.4),
 		false
 	)
-	emptyHint.Visible = false
+	Ui.emptyHint.ZIndex = 5
+	Ui.emptyHint.Visible = false
 end
 
--- Stats, the Legendary power and the "Worn:" line are stacked by their real text height: a 3-line
--- Legendary plus a 2-line power used to run into the Worn line (playtest 2026-12-01).
-stackCardLines = function()
-	local y = cardStats.Position.Y.Offset + math.max(cardStats.TextBounds.Y, 18) + 4
-	if cardLegend.Visible then
-		cardLegend.Position = UDim2.fromOffset(8, y)
-		y += math.max(cardLegend.TextBounds.Y, 16) + 4
+-- Stats, the Legendary power and the "Worn:" line are stacked by their real text height inside
+-- the stats box; a line that would overflow the box hides (the ▲ box already compares).
+local function stackCardLines()
+	local boxH = Ui.statsBox.Size.Y.Offset
+	local y = Ui.cardStats.Position.Y.Offset + math.max(Ui.cardStats.TextBounds.Y, 18) + 4
+	if Ui.cardLegend.Visible then
+		Ui.cardLegend.Position = UDim2.fromOffset(8, y)
+		y += math.max(Ui.cardLegend.TextBounds.Y, 16) + 4
+		if y > boxH then
+			Ui.cardLegend.Visible = false
+		end
 	end
-	cardWorn.Position = UDim2.fromOffset(8, y)
-	-- No room above the Lock/Sell row (a Legendary's power takes it): the ▲ delta already compares.
-	local rowTop = card.AbsoluteSize.Y / math.max(Scale.get(), 0.01) - 112
-	if card.AbsoluteSize.Y > 0 and y + 18 > rowTop then
-		cardWorn.Visible = false
+	Ui.cardWorn.Position = UDim2.fromOffset(8, y)
+	if Ui.card.AbsoluteSize.Y > 0 and y + 18 > boxH then
+		Ui.cardWorn.Visible = false
 	end
 end
 
-local function buildCard()
-	card = Widgets.panel(panel, "Compare", UDim2.fromOffset(CARD_W, 300))
-	card.BackgroundColor3 = Theme.Parchment
-	card.BackgroundTransparency = 0
-	local y = 8
-	cardName = Widgets.label(card, "Name", "", 22, UDim2.new(1, -64, 0, 28), UDim2.fromOffset(8, y), true)
-	y += 28
-	cardRarity = Widgets.label(card, "Rarity", "", 16, UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, y), false)
-	cardRarity.TextColor3 = Theme.TextOnParchment
-	noStroke(cardRarity)
-	y += 20
-	cardDelta = Widgets.label(card, "Delta", "", 34, UDim2.new(1, -16, 0, 42), UDim2.fromOffset(8, y), true)
-	y += 42
-	cardPower = Widgets.label(card, "Power", "", 18, UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, y), true)
-	cardPower.TextColor3 = Theme.TextOnParchment
-	noStroke(cardPower)
-	y += 22
-	cardStats = Widgets.label(card, "Stats", "", 18, UDim2.new(1, -16, 0, 70), UDim2.fromOffset(8, y), false)
-	cardStats.TextColor3 = Theme.TextOnParchment
-	cardStats.TextYAlignment = Enum.TextYAlignment.Top
-	noStroke(cardStats)
-	-- The Legendary power in orange (06 §8), in the stats slot's last line.
-	cardLegend = Widgets.label(card, "Legendary", "", 16, UDim2.new(1, -16, 0, 40), UDim2.fromOffset(8, y + 52), false)
-	cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
-	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
-	cardLegend.Visible = false
-	y += 70
-	cardWorn = Widgets.label(card, "Worn", "", 16, UDim2.new(1, -16, 0, 56), UDim2.fromOffset(8, y), false)
-	cardWorn.TextColor3 = Theme.Disabled
-	cardWorn.TextYAlignment = Enum.TextYAlignment.Top
-	noStroke(cardWorn)
+-- The compare card: a RewardCard-style purple striped item card (slate for worn gear) with the
+-- name, the rarity line, a big ▲/▼ box, Power, the stat lines and Lock / Sell / Equip.
+local function buildCard(body: Frame)
+	local card, fill = surface(body, "Compare", Theme.card("purple"), true)
+	Ui.card = card
+	Ui.cardFill = fill
+	card.Size = UDim2.fromOffset(CARD_W, 300)
+	card.ZIndex = 5
+	Ui.cardName = Widgets.label(card, "Name", "", 24, UDim2.new(1, -BACK_PX - 20, 0, 30), UDim2.fromOffset(10, 8), true)
+	Ui.cardName.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.cardName.TextWrapped = false
+	Ui.cardName.ZIndex = 3
+	Widgets.fit(Ui.cardName, Ui.cardName.TextSize)
+	Ui.cardRarity = Widgets.label(card, "Rarity", "", 18, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 40), false)
+	Ui.cardRarity.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.cardRarity.ZIndex = 3
 
-	equipToy =
-		Widgets.toyButton(card, "Equip", UDim2.new(1, -16, 0, 56), UDim2.new(0, 8, 1, -66), Theme.Better, "Equip", 28)
-	lockToy = Widgets.toyButton(
-		card,
-		"Lock",
-		UDim2.new(0.5, -12, 0, 40),
-		UDim2.new(0, 8, 1, -112),
-		Theme.Parchment,
-		"Lock 🔒",
-		16
-	)
-	lockToy.label.TextColor3 = Theme.Ink
-	noStroke(lockToy.label)
-	sellToy =
-		Widgets.toyButton(card, "Sell", UDim2.new(0.5, -12, 0, 40), UDim2.new(0.5, 4, 1, -112), Theme.Gold, "Sell", 16)
-	sellToy.label.TextColor3 = Theme.Ink
-	noStroke(sellToy.label)
+	local deltaBox = inset(card, "DeltaBox")
+	deltaBox.Size = UDim2.new(1, -20, 0, 50)
+	deltaBox.Position = UDim2.fromOffset(10, 66)
+	Ui.deltaBox = deltaBox
+	Ui.cardDelta = Widgets.label(deltaBox, "Delta", "", 34, UDim2.fromScale(1, 1), nil, true)
+	Ui.cardDelta.ZIndex = 3
+	Ui.cardPower = Widgets.label(card, "Power", "", 20, UDim2.new(1, -20, 0, 24), UDim2.fromOffset(10, 120), true)
+	Ui.cardPower.TextColor3 = Theme.Arcade.GoldText
+	Ui.cardPower.ZIndex = 3
+
+	local stats = inset(card, "StatsBox")
+	stats.Position = UDim2.fromOffset(10, 148)
+	stats.ClipsDescendants = true
+	Ui.statsBox = stats
+	Ui.cardStats = Widgets.label(stats, "Stats", "", 18, UDim2.new(1, -16, 0, 70), UDim2.fromOffset(8, 4), false)
+	Ui.cardStats.TextYAlignment = Enum.TextYAlignment.Top
+	Ui.cardStats.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.cardStats.AutomaticSize = Enum.AutomaticSize.Y
+	Ui.cardStats.ZIndex = 3
+	-- The Legendary power in orange (06 §8), under the stat lines.
+	Ui.cardLegend = Widgets.label(stats, "Legendary", "", 16, UDim2.new(1, -16, 0, 40), UDim2.fromOffset(8, 56), false)
+	Ui.cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
+	Ui.cardLegend.TextYAlignment = Enum.TextYAlignment.Top
+	Ui.cardLegend.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.cardLegend.ZIndex = 3
+	Ui.cardLegend.Visible = false
+	Ui.cardWorn = Widgets.label(stats, "Worn", "", 16, UDim2.new(1, -16, 0, 56), UDim2.fromOffset(8, 80), false)
+	Ui.cardWorn.TextColor3 = Theme.Disabled
+	Ui.cardWorn.TextYAlignment = Enum.TextYAlignment.Top
+	Ui.cardWorn.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.cardWorn.ZIndex = 3
+
+	Ui.equip = ArcadeButton.new(card, {
+		name = "Equip",
+		size = UDim2.new(1, -20, 0, 60),
+		position = UDim2.new(0, 10, 1, -66),
+		variant = "green",
+		text = Text.get("equip"),
+		textPx = 28,
+	})
+	Ui.equipHighlight = Widgets.frame(Ui.equip.button, "Highlight", UDim2.new(1, 8, 1, 8), UDim2.fromOffset(-4, -4))
+	Ui.equipHighlight.ZIndex = 6
+	Widgets.cornerPx(Ui.equipHighlight, UI.Arcade.corner.button + 4)
+	Widgets.stroke(Ui.equipHighlight, 4, Theme.Arcade.Highlight)
+	Ui.equipHighlight.Visible = false
+	Ui.lock = ArcadeButton.new(card, {
+		name = "Lock",
+		size = UDim2.new(0.5, -14, 0, 52),
+		position = UDim2.new(0, 10, 1, -124),
+		variant = "grey",
+		text = Text.get("lockItem"),
+		textPx = 18,
+		icon = "lock",
+	})
+	Ui.sell = ArcadeButton.new(card, {
+		name = "Sell",
+		size = UDim2.new(0.5, -14, 0, 52),
+		position = UDim2.new(0.5, 4, 1, -124),
+		variant = "blue",
+		text = Text.get("sell"),
+		textPx = 18,
+		price = "0",
+	})
 
 	-- Phones show the card over the doll; this button brings the doll back.
-	cardBack =
-		Widgets.toyButton(card, "Back", UDim2.fromOffset(44, 40), UDim2.new(1, -52, 0, 6), Theme.Disabled, "X", 20)
-	trove:Connect(cardBack.button.Activated, function()
+	Ui.cardBack = Widgets.toyButton(
+		card,
+		"Back",
+		UDim2.fromOffset(BACK_PX, BACK_PX),
+		UDim2.new(1, -BACK_PX - 6, 0, 6),
+		Theme.Danger,
+		"X",
+		22
+	)
+	Ui.cardBack.setVariant("red")
+	Ui.cardBack.button.ZIndex = 6
+	trove:Connect(Ui.cardBack.button.Activated, function()
 		playSound("UIClick")
 		selectItem(0, false)
 	end)
 
-	trove:Connect(equipToy.button.Activated, function()
+	trove:Connect(Ui.equip.button.Activated, function()
 		equipSelected()
 	end)
-	trove:Connect(lockToy.button.Activated, function()
+	trove:Connect(Ui.lock.button.Activated, function()
 		-- Lock works on worn gear too, so a favourite stays safe after you swap it out.
 		local item = selectedItem()
 		if item then
 			toggleLockOf(item)
 		end
 	end)
-	trove:Connect(sellToy.button.Activated, function()
+	trove:Connect(Ui.sell.button.Activated, function()
 		local item = selectedItem()
 		if item == nil or selectedWorn or simpleMode() then
 			return
@@ -687,7 +628,7 @@ local function buildCard()
 		if item.r >= ForgeConfig.ConfirmSellRarity then
 			-- A Legendary asks with a real dialog that shows the power you would lose (03 §7).
 			local id = item.id
-			confirm.show({
+			Ui.confirm.show({
 				text = Text.f("sellConfirm", ItemInfo.name(item), Damage.formatShort(price)),
 				yes = Text.get("sell"),
 				no = Text.get("keep"),
@@ -703,7 +644,7 @@ local function buildCard()
 		-- Confirm before selling Rare+ (05 §7): first tap asks, second sells.
 		if item.r >= Protocol.Rarity.Rare and sellConfirmId ~= item.id then
 			sellConfirmId = item.id
-			sellToy.setText(Text.get("sure"))
+			refreshCard()
 			return
 		end
 		sellConfirmId = 0
@@ -713,118 +654,134 @@ local function buildCard()
 	card.Visible = false
 end
 
--- The Stash grid (one tab of 30 at a time) with its tab buttons and a one-line how-to.
-local function buildStash()
-	stashFrame = Widgets.frame(panel, "Stash", UDim2.fromOffset(100, 100))
-	stashFrame.Visible = false
-	stashTitle = Widgets.label(stashFrame, "Title", "", 20, UDim2.fromOffset(150, 34), UDim2.new(), true)
-	Widgets.fit(stashTitle, 20)
-	stashTitle.TextXAlignment = Enum.TextXAlignment.Left
-	local grid = Widgets.frame(stashFrame, "Grid", UDim2.fromScale(1, 1))
-	for i = 1, Items.StashTabSize do
-		local cell = newCell(i)
-		cell.button.Parent = grid
-		wireCell(cell, true)
-		stashCells[i] = cell
-	end
-	stashEmpty =
-		Widgets.label(grid, "Empty", Text.get("stashEmpty"), 20, UDim2.new(1, 0, 0, 40), UDim2.fromScale(0, 0.4), false)
-	stashEmpty.Visible = false
-	-- Room for a bought or free tab later (Items.MaxBoughtStashTabs); only real tabs are shown.
+-- The Stash column (one page of 30 at a time) with its page tabs and a one-line how-to.
+local function buildStash(body: Frame)
+	local frame = Widgets.frame(body, "Stash", UDim2.fromOffset(100, 100))
+	frame.Visible = false
+	Ui.stashFrame = frame
+	Ui.stashTitle = Widgets.label(frame, "Title", "", 20, UDim2.fromOffset(150, TOOL_H), UDim2.new(), true)
+	Ui.stashTitle.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.stashTitle.TextWrapped = false
+	Widgets.fit(Ui.stashTitle, 20)
+	Ui.stashGrid = scrollGrid(frame, "Grid")
+	newCells(Ui.stashGrid, stashCells, Items.StashTabSize, true)
+	Ui.stashEmpty = Widgets.label(
+		Ui.stashGrid,
+		"Empty",
+		Text.get("stashEmpty"),
+		20,
+		UDim2.new(1, 0, 0, 40),
+		UDim2.fromScale(0, 0.4),
+		false
+	)
+	Ui.stashEmpty.ZIndex = 5
+	Ui.stashEmpty.Visible = false
+	-- Room for every tab the profile can own (Items.MaxBoughtStashTabs); only real tabs are shown.
+	Ui.pageTabs = {}
 	for t = 1, MAX_STASH_TABS do
-		local tab = Widgets.toyButton(
-			stashFrame,
-			"Tab" .. t,
-			UDim2.fromOffset(TAB_W, 32),
-			UDim2.new(1, -(MAX_STASH_TABS + 1 - t) * (TAB_W + 6), 0, 0),
-			Theme.Parchment,
-			tostring(t),
-			18
-		)
-		tab.label.TextColor3 = Theme.Ink
-		noStroke(tab.label)
-		stashTabs[t] = tab
+		local tab = ArcadeButton.new(frame, {
+			name = "Tab" .. t,
+			size = UDim2.fromOffset(PAGE_TAB_W, TOOL_H),
+			variant = "grey",
+			text = Text.f("stashTab", t),
+			textPx = 20,
+		})
+		Ui.pageTabs[t] = tab
 		trove:Connect(tab.button.Activated, function()
 			playSound("UIClick")
 			stashTab = t
 			refreshAll()
 		end)
 	end
-	stashHint = Widgets.label(panel, "StashHint", "", 18, UDim2.new(1, -2 * PAD, 0, STASH_HINT_H), UDim2.new(), false)
-	stashHint.Visible = false
+	Ui.stashHint = Widgets.label(body, "StashHint", "", 18, UDim2.new(1, 0, 0, HINT_H), UDim2.new(), false)
+	Ui.stashHint.Visible = false
 end
 
--- Sizes everything for the current device and screen (phones: compare card over the doll).
-local function placeCells(list: { Cell }, cols: number, cell: number, gap: number)
+---------------------------------------------------------------------------------------------
+-- Layout (all sizes in body points; UI/Menu sizes the window and calls layout on changes)
+
+local function bodySize(): (number, number)
+	local panel = Ui.menu.panel
+	return panel.Size.X.Offset - 2 * WIN.pad, panel.Size.Y.Offset - WIN.bannerPx - WIN.pad - WIN.bodyGap
+end
+
+-- The cell size that fits `width` × `height`, between the touch minimum and the desktop size.
+local function fitCell(width: number, height: number): number
+	local cols, rows = UI.Bag.columns, UI.Bag.rows
+	local byW = math.floor((width - SCROLL_BAR - 2 * CELL_PAD - (cols - 1) * CELL_GAP) / cols)
+	local byH = math.floor((height - 2 * CELL_PAD - (rows - 1) * CELL_GAP) / rows)
+	return math.clamp(math.min(byW, byH), CELL_MIN, CELL_MAX)
+end
+
+-- Places a pooled grid; when the cells cannot all fit (short phones) the grid scrolls.
+local function placeGrid(grid: ScrollingFrame, list: { Cell }, cell: number, x: number, y: number, w: number, h: number)
+	local cols, rows = UI.Bag.columns, UI.Bag.rows
+	local gridW = cols * cell + (cols - 1) * CELL_GAP + 2 * CELL_PAD + SCROLL_BAR
+	local gridH = rows * cell + (rows - 1) * CELL_GAP + 2 * CELL_PAD
+	local width = math.min(w, gridW)
+	grid.Position = UDim2.fromOffset(x + math.floor((w - width) / 2), y)
+	grid.Size = UDim2.fromOffset(width, math.min(h, gridH))
+	grid.CanvasSize = UDim2.fromOffset(0, gridH)
 	for i, c in list do
 		local col = (i - 1) % cols
 		local row = (i - 1) // cols
-		c.button.Size = UDim2.fromOffset(cell, cell)
-		c.button.Position = UDim2.fromOffset(col * (cell + gap), row * (cell + gap))
+		c.tile.button.Size = UDim2.fromOffset(cell, cell)
+		c.tile.button.Position =
+			UDim2.fromOffset(CELL_PAD + col * (cell + CELL_GAP), CELL_PAD + row * (cell + CELL_GAP))
 	end
 end
 
--- Stash mode: Bag grid left, Stash grid right; cells shrink on narrow phones rather than scroll,
--- but never below the touch minimum (UI.TouchButtons.minHit).
-local function layoutStash(touch: boolean)
-	local cols, rows = UI.Bag.columns, UI.Bag.rows
-	local gap = if touch then CELL_GAP.touch else CELL_GAP.desktop
-	local wanted = if touch then CELL.touch else CELL.desktop
-	local available = canvas.AbsoluteSize.X / Scale.get()
-	local fit = math.floor((available - 4 * PAD - GAP - 2 * (cols - 1) * gap) / (2 * cols))
-	local cell = math.max(UI.TouchButtons.minHit, math.min(wanted, fit))
-	local gridW = cols * cell + (cols - 1) * gap
-	local gridH = rows * cell + (rows - 1) * gap
-	local top = HEADER + 34 -- room for the Stash title/tabs row
-	local width = PAD + gridW + GAP * 2 + gridW + PAD
-	local height = top + gridH + STASH_HINT_H + PAD
+-- Buttons sit at the card's bottom; the stats box takes what is left (hidden when too small).
+local function layoutCard(height: number)
+	local boxH = height - 148 - 132
+	Ui.statsBox.Size = UDim2.new(1, -20, 0, math.max(0, boxH))
+	statsRoom = boxH >= 40
+	Ui.statsBox.Visible = statsRoom
+end
+
+local function layoutStash(width: number, height: number)
 	compact = false
-	panel.Size = UDim2.fromOffset(width, height)
-	panel.Position = UDim2.new(0.5, -width / 2, 0.5, -height / 2)
-	gridFrame.Size = UDim2.fromOffset(gridW, gridH)
-	gridFrame.Position = UDim2.fromOffset(PAD, top)
-	placeCells(cells, cols, cell, gap)
-	stashFrame.Size = UDim2.fromOffset(gridW, gridH + 34)
-	stashFrame.Position = UDim2.fromOffset(PAD + gridW + GAP * 2, HEADER)
-	local grid = stashFrame:FindFirstChild("Grid") :: Frame
-	grid.Size = UDim2.fromOffset(gridW, gridH)
-	grid.Position = UDim2.fromOffset(0, 34)
-	placeCells(stashCells, cols, cell, gap)
-	stashHint.Position = UDim2.fromOffset(PAD, top + gridH + 4)
+	local half = math.floor((width - 2 * GAP) / 2)
+	stashHalf = half
+	local gridH = height - TOOL_H - HINT_H - 8
+	local cell = fitCell(half, gridH)
+	Ui.toolbar.Position = UDim2.new()
+	Ui.toolbar.Size = UDim2.fromOffset(half, TOOL_H)
+	placeGrid(Ui.grid, cells, cell, 0, TOOL_H + 4, half, gridH)
+	Ui.stashFrame.Position = UDim2.fromOffset(half + 2 * GAP, 0)
+	Ui.stashFrame.Size = UDim2.fromOffset(half, height - HINT_H - 4)
+	placeGrid(Ui.stashGrid, stashCells, cell, 0, TOOL_H + 4, half, gridH)
+	Ui.stashHint.Position = UDim2.fromOffset(0, height - HINT_H)
 end
 
-local function layout()
-	local touch = inputKind() == "Touch"
-	if stashMode then
-		layoutStash(touch)
-		return
-	end
-	local cell = if touch then CELL.touch else CELL.desktop
-	local gap = if touch then CELL_GAP.touch else CELL_GAP.desktop
-	local cols, rows = UI.Bag.columns, UI.Bag.rows
-	local gridW = cols * cell + (cols - 1) * gap
-	local gridH = rows * cell + (rows - 1) * gap
-	local bodyH = math.max(gridH, 300)
-	local available = canvas.AbsoluteSize.X / Scale.get()
-	local wide = PAD + DOLL_W + GAP + gridW + GAP + CARD_W + PAD
-	compact = wide > available - 2 * PAD
-	local width = if compact then PAD + math.max(DOLL_W, CARD_W) + GAP + gridW + PAD else wide
-	local height = HEADER + bodyH + PAD
-	panel.Size = UDim2.fromOffset(width, height)
-	panel.Position = UDim2.new(0.5, -width / 2, 0.5, -height / 2)
-
+local function layoutBag(width: number, height: number)
+	local wide = width >= DOLL_W + GAP + GRID_W + GAP + CARD_W
+	compact = not wide
 	local leftW = if compact then math.max(DOLL_W, CARD_W) else DOLL_W
 	-- The Equip Best row takes the bottom of the doll column only when it is shown.
 	local bestH = if equipBestShown() then BEST_H else 0
-	doll.Size = UDim2.fromOffset(leftW, bodyH - bestH)
-	doll.Position = UDim2.fromOffset(PAD, HEADER)
-	equipBestToy.button.Size = UDim2.fromOffset(leftW - 16, BEST_H - 6)
-	equipBestToy.button.Position = UDim2.fromOffset(PAD + 8, HEADER + bodyH - BEST_H + 2)
-	gridFrame.Size = UDim2.fromOffset(gridW, gridH)
-	gridFrame.Position = UDim2.fromOffset(PAD + leftW + GAP, HEADER + (bodyH - gridH) / 2)
-	placeCells(cells, cols, cell, gap)
-	card.Size = UDim2.fromOffset(if compact then leftW else CARD_W, bodyH)
-	card.Position = if compact then doll.Position else UDim2.fromOffset(PAD + leftW + GAP + gridW + GAP, HEADER)
+	Ui.doll.Size = UDim2.fromOffset(leftW, height - bestH)
+	Ui.doll.Position = UDim2.new()
+	Ui.equipBest.button.Size = UDim2.fromOffset(leftW - 8, BEST_H - 6)
+	Ui.equipBest.button.Position = UDim2.fromOffset(4, height - BEST_H + 4)
+	local centerX = leftW + GAP
+	local centerW = if compact then width - centerX else width - centerX - GAP - CARD_W
+	Ui.toolbar.Position = UDim2.fromOffset(centerX, 0)
+	Ui.toolbar.Size = UDim2.fromOffset(math.min(centerW, GRID_W), TOOL_H)
+	local gridH = height - TOOL_H - 4
+	placeGrid(Ui.grid, cells, fitCell(centerW, gridH), centerX, TOOL_H + 4, centerW, gridH)
+	Ui.card.Size = UDim2.fromOffset(if compact then leftW else CARD_W, height)
+	Ui.card.Position = if compact then UDim2.new() else UDim2.fromOffset(width - CARD_W, 0)
+	layoutCard(height)
+end
+
+layout = function()
+	local width, height = bodySize()
+	if stashMode then
+		layoutStash(width, height)
+	else
+		layoutBag(width, height)
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -832,38 +789,8 @@ end
 
 local function paintCell(cell: Cell, item: Item?)
 	cell.item = item
-	if item == nil then
-		cell.face.BackgroundColor3 = Theme.Panel
-		cell.face.BackgroundTransparency = 0.5
-		cell.icon.Text = ""
-		cell.marker.Text = ""
-		cell.badge.Text = ""
-		cell.lockIcon.Visible = false
-		cell.button.Selectable = false
-		cell.stroke.Color = Theme.Ink
-		return
-	end
-	local color = Theme.rarityColor(item.r)
-	cell.face.BackgroundColor3 = Theme.darken(color, 0.15)
-	cell.face.BackgroundTransparency = 0
-	cell.icon.Text = Glyphs.SlotIcon[ItemInfo.slot(item)] or "?"
-	cell.marker.Text = Theme.RarityMarkerText[item.r] or ""
-	cell.marker.TextColor3 = Theme.White
-	local _, sign = ItemInfo.compare(item)
-	if sign > 0 and ItemInfo.canEquip(item) then
-		cell.badge.Text = "▲"
-		cell.badge.TextColor3 = Theme.Better
-	elseif sign < 0 then
-		cell.badge.Text = "▼"
-		cell.badge.TextColor3 = Theme.Worse
-	else
-		cell.badge.Text = ""
-	end
-	cell.lockIcon.Visible = item.lk == true
-	cell.button.Selectable = true
-	local selected = item.id == selectedId and not selectedWorn
-	cell.stroke.Color = if selected then Theme.Cyan else Theme.Ink
-	cell.stroke.Thickness = if selected then 4 else 2
+	cell.tile.paint(item, true)
+	cell.tile.setSelected(item ~= nil and item.id == selectedId and not selectedWorn)
 end
 
 local function refreshDoll()
@@ -871,73 +798,66 @@ local function refreshDoll()
 	for slot, view in slotViews do
 		local unlocked = ClientState.isUnlocked("slot:" .. slot)
 		local worn = hero and hero.gear[slot]
-		view.icon.TextTransparency = 0
-		view.lockText.Text = ""
-		view.marker.Text = ""
 		if not unlocked then
-			view.face.BackgroundColor3 = Theme.Disabled
-			view.icon.Text = Glyphs.ActionIcon.lock
-			view.lockText.Text = string.format("Lv %d", (Items.SlotUnlockLevel :: any)[slot] or 1)
+			view.tile.placeholder("lock", Text.f("lvN", (Items.SlotUnlockLevel :: any)[slot] or 1), true)
 		elseif worn then
-			view.face.BackgroundColor3 = Theme.darken(Theme.rarityColor(worn.r), 0.15)
-			view.icon.Text = Glyphs.SlotIcon[slot] or "?"
-			view.marker.Text = Theme.RarityMarkerText[worn.r] or ""
+			view.tile.paint(worn, false)
 		else
 			-- Empty but unlocked: a faded slot icon.
-			view.face.BackgroundColor3 = Theme.Panel
-			view.icon.Text = Glyphs.SlotIcon[slot] or "?"
-			view.icon.TextTransparency = 0.5
+			view.tile.placeholder(Glyphs.SlotIcon[slot] or "?", nil, false)
 		end
+		view.tile.setSelected(selectedWorn and worn ~= nil and worn.id == selectedId)
 	end
-	local taught = ItemInfo.equipTaught()
-	dollPower.Visible = taught
-	dollPower.Text = Glyphs.ActionIcon.power .. " " .. tostring(ClientState.stats.power)
+	Ui.dollPower.Visible = ItemInfo.equipTaught()
+	Ui.dollPower.Text = Glyphs.ActionIcon.power .. " " .. tostring(ClientState.stats.power)
 end
 
-local function refreshCard()
+refreshCard = function()
 	local item = selectedItem()
-	if item == nil then
-		card.Visible = false
-		doll.Visible = true
+	if item == nil or stashMode then
+		Ui.card.Visible = false
+		Ui.doll.Visible = not stashMode
 		return
 	end
-	card.Visible = true
-	doll.Visible = not compact
-	cardBack.button.Visible = compact
+	Ui.card.Visible = true
+	Ui.doll.Visible = not compact
+	Ui.cardBack.button.Visible = compact
+	Ui.cardFill.Color = Theme.sequence(Theme.card(if selectedWorn then "slate" else "purple"))
 	local taught = ItemInfo.equipTaught()
-	cardName.Text = ItemInfo.name(item)
-	cardName.TextColor3 = Theme.rarityColor(item.r)
+	Ui.cardName.Text = ItemInfo.name(item)
 	local rarityDef = Items.Rarities[item.r]
-	cardRarity.Text = string.format(
+	Ui.cardRarity.Text = string.format(
 		"%s %s · %s",
 		Theme.RarityMarkerText[item.r] or "",
 		if rarityDef then rarityDef.name else "",
 		ItemInfo.slot(item)
 	)
+	Ui.cardRarity.TextColor3 = Theme.rarityColor(item.r)
 
 	local delta, sign = ItemInfo.compare(item)
 	if selectedWorn then
-		cardDelta.Text = Text.get("worn")
-		cardDelta.TextColor3 = Theme.Cyan
+		Ui.cardDelta.Text = Text.get("worn")
+		Ui.cardDelta.TextColor3 = Theme.Text
 	else
 		local text, color = Theme.deltaText(delta)
-		cardDelta.Text = text
-		cardDelta.TextColor3 = color
+		Ui.cardDelta.Text = text
+		Ui.cardDelta.TextColor3 = color
 	end
 
 	-- First equip: only the ▲ delta, no Power numbers or stat lines (05 §2 "1:00").
-	cardPower.Visible = taught
-	cardStats.Visible = taught
-	cardWorn.Visible = taught and not selectedWorn
+	Ui.cardPower.Visible = taught
+	Ui.statsBox.Visible = taught and statsRoom
+	Ui.cardStats.Visible = taught
+	Ui.cardWorn.Visible = taught and not selectedWorn
 	local legendary = ItemInfo.legendary(item)
-	cardLegend.Visible = taught and legendary ~= nil
-	cardLegend.Text = if legendary then Theme.RarityMarkerText[4] .. " " .. legendary.text else ""
+	Ui.cardLegend.Visible = taught and legendary ~= nil
+	Ui.cardLegend.Text = if legendary then Theme.RarityMarkerText[4] .. " " .. legendary.text else ""
 	if taught then
-		cardPower.Text = Glyphs.ActionIcon.power .. " " .. tostring(ItemInfo.power(item))
-		cardStats.Text = table.concat(ItemInfo.statLines(item), "\n")
+		Ui.cardPower.Text = Glyphs.ActionIcon.power .. " " .. tostring(ItemInfo.power(item))
+		Ui.cardStats.Text = table.concat(ItemInfo.statLines(item), "\n")
 		local worn = ItemInfo.worn(item)
 		if worn then
-			cardWorn.Text = Text.f(
+			Ui.cardWorn.Text = Text.f(
 				"wornLine",
 				ItemInfo.name(worn),
 				Glyphs.ActionIcon.power,
@@ -945,34 +865,43 @@ local function refreshCard()
 				table.concat(ItemInfo.statLines(worn), " · ")
 			)
 		else
-			cardWorn.Text = Text.get("wornEmpty")
+			Ui.cardWorn.Text = Text.get("wornEmpty")
 		end
 		stackCardLines()
 	end
 
 	local canEquip, why = ItemInfo.canEquip(item)
-	equipToy.button.Visible = not selectedWorn
+	Ui.equip.button.Visible = not selectedWorn
 	if canEquip then
-		equipToy.setColor(Theme.Better)
-		equipToy.setText(Text.get("equip"))
+		Ui.equip.setVariant("green")
+		Ui.equip.setText(Text.get("equip"))
+		Ui.equip.setIcon(nil)
 	else
-		equipToy.setColor(Theme.Disabled)
-		equipToy.setText(Glyphs.ActionIcon.lock .. " " .. (why or ""))
+		-- Still tappable: a tap wiggles and says why with the sound.
+		Ui.equip.setVariant("grey")
+		Ui.equip.setText(why or "")
+		Ui.equip.setIcon("lock")
 	end
-	-- The glowing Equip on a clear upgrade is the whole lesson (05 §2).
-	equipToy.stroke.Color = if canEquip and sign > 0 then Theme.Cyan else Theme.Ink
-	equipToy.stroke.Thickness = if canEquip and sign > 0 then 4 else Theme.StrokePx
+	-- The glowing Equip on a clear upgrade is the whole lesson (05 §2): yellow frame + "!" badge.
+	local clear = canEquip and sign > 0
+	Ui.equip.badge.set(clear)
+	Ui.equipHighlight.Visible = clear
 
 	local full = not simpleMode() and not selectedWorn
-	lockToy.button.Visible = not simpleMode()
-	lockToy.setText(if item.lk then Text.get("unlockItem") else Text.get("lockItem") .. " " .. Glyphs.ActionIcon.lock)
-	sellToy.button.Visible = full
+	Ui.lock.button.Visible = not simpleMode()
+	Ui.lock.setText(if item.lk then Text.get("unlockItem") else Text.get("lockItem"))
+	Ui.lock.setIcon(if item.lk then "unlock" else "lock")
+	Ui.sell.button.Visible = full
 	if full then
-		local price = LootRoll.sellPrice(item.r, item.il, Items.SellPrice)
-		sellToy.setText(
-			if sellConfirmId == item.id then Text.get("sure") else Text.f("sellFor", Damage.formatShort(price))
-		)
-		sellToy.setColor(if item.lk then Theme.Disabled else Theme.Gold)
+		if sellConfirmId == item.id then
+			Ui.sell.setText(Text.get("sure"))
+			Ui.sell.setPrice(nil)
+			Ui.sell.setVariant("red")
+		else
+			Ui.sell.setText(Text.get("sell"))
+			Ui.sell.setPrice(Damage.formatShort(LootRoll.sellPrice(item.r, item.il, Items.SellPrice)))
+			Ui.sell.setVariant(if item.lk then "grey" else "blue")
+		end
 	end
 end
 
@@ -988,7 +917,7 @@ local function refreshGrid()
 	for i, cell in cells do
 		paintCell(cell, sorted[i])
 	end
-	emptyHint.Visible = #sorted == 0
+	Ui.emptyHint.Visible = #sorted == 0
 end
 
 local function stashHintText(): string
@@ -1016,36 +945,39 @@ local function refreshStash()
 	for i, cell in stashCells do
 		paintCell(cell, stashSorted[offset + i])
 	end
-	-- Up to 7 tabs share the row right of the title; they narrow (never below the touch minimum
-	-- width of 32) rather than overlap it.
-	local room = stashFrame.AbsoluteSize.X / Scale.get() - 156
-	local tabW = math.clamp(math.floor(room / math.max(1, tabs)) - 6, 32, TAB_W)
-	for t, tab in stashTabs do
-		tab.button.Visible = t <= tabs and tabs > 1
+	-- Up to 7 page tabs share the row right of the title; they narrow (never below
+	-- PAGE_TAB_MIN) and the title shrinks to what is left, so they never overlap.
+	local shown = tabs > 1
+	local room = math.max(0, stashHalf - 150)
+	local tabW = math.clamp(math.floor(room / math.max(1, tabs)) - 6, PAGE_TAB_MIN, PAGE_TAB_W)
+	for t, tab in Ui.pageTabs do
+		tab.button.Visible = shown and t <= tabs
 		-- Right-aligned, so the visible tabs never leave a hole for a tab you do not have.
-		tab.button.Size = UDim2.fromOffset(tabW, 32)
+		tab.button.Size = UDim2.fromOffset(tabW, TOOL_H)
 		tab.button.Position = UDim2.new(1, -(tabs - t + 1) * (tabW + 6), 0, 0)
-		tab.setColor(if t == stashTab then Theme.Cyan else Theme.Parchment)
+		tab.setVariant(if t == stashTab then "green" else "grey")
 	end
-	stashEmpty.Visible = #stashSorted == 0
-	stashTitle.Text = Text.f("stashTitle", Glyphs.ActionIcon.stash, #stashSorted, stashCapacity())
-	stashHint.Text = stashHintText()
+	local tabsW = if shown then tabs * (tabW + 6) else 0
+	Ui.stashTitle.Size = UDim2.fromOffset(math.max(60, stashHalf - tabsW - 4), TOOL_H)
+	Ui.stashEmpty.Visible = #stashSorted == 0
+	Ui.stashTitle.Text = Text.f("stashTitle", Glyphs.ActionIcon.stash, #stashSorted, stashCapacity())
+	Ui.stashHint.Text = stashHintText()
 end
 
 -- Shown on the doll column (hidden while the compact card covers it). The first time it appears it
 -- glows once and the server records equipBestSeen, so the glow never repeats.
 local function refreshEquipBest()
-	local shown = equipBestShown() and doll.Visible
-	if shown ~= equipBestToy.button.Visible then
-		equipBestToy.button.Visible = shown
+	local shown = equipBestShown() and Ui.doll.Visible
+	if shown ~= Ui.equipBest.button.Visible then
+		Ui.equipBest.button.Visible = shown
 		layout()
 	end
 	local profile = ClientState.get()
 	if shown and profile and not (profile.tutorial :: any).equipBestSeen and stopBestGlow == nil then
-		stopBestGlow = Widgets.glow(equipBestToy.face)
+		stopBestGlow = Widgets.glow(Ui.equipBest.toy.face)
 		fireIntent(Protocol.IntentAction.TutorialAck, Protocol.TutorialAck.EquipBestSeen)
 	end
-	equipBestToy.setColor(if equipBestBusy then Theme.Disabled else Theme.Better)
+	Ui.equipBest.setVariant(if equipBestBusy then "grey" else "green")
 end
 
 refreshAll = function()
@@ -1053,19 +985,27 @@ refreshAll = function()
 		return -- open() refreshes everything
 	end
 	local profile = ClientState.get()
-	goldLabel.Text = Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(if profile then profile.gold else 0)
-	local stashCount = if profile then #profile.stash else 0
-	stashCountLabel.Text = Text.f("stashCount", Glyphs.ActionIcon.stash, stashCount, stashCapacity())
-	stashCountLabel.Visible = not stashMode and ClientState.isUnlocked("stash")
-	sellJunkToy.button.Visible = not simpleMode() and not stashMode
+	Ui.menu.setStatus(nil, Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(if profile then profile.gold else 0))
+	if stashMode then
+		-- Stash mode: the row over the Bag grid shows how full the Bag is.
+		Ui.countLabel.Text =
+			Text.f("stashCount", Glyphs.ActionIcon.bag, if profile then #profile.bag else 0, Items.BagSize)
+		Ui.countLabel.Visible = true
+	else
+		local stashCount = if profile then #profile.stash else 0
+		Ui.countLabel.Text = Text.f("stashCount", Glyphs.ActionIcon.stash, stashCount, stashCapacity())
+		Ui.countLabel.Visible = ClientState.isUnlocked("stash")
+	end
+	Ui.sellJunk.button.Visible = not simpleMode() and not stashMode
 	if selectedId ~= 0 and selectedItem() == nil then
 		selectedId, selectedWorn = 0, false
 	end
 	refreshGrid()
 	if stashMode then
 		refreshStash()
-		doll.Visible = false
-		card.Visible = false
+		Ui.doll.Visible = false
+		Ui.card.Visible = false
+		Ui.equipBest.button.Visible = false
 		return
 	end
 	refreshDoll()
@@ -1079,11 +1019,13 @@ selectItem = function(id: number, worn: boolean)
 	end
 	selectedId, selectedWorn = id, worn
 	for _, cell in cells do
-		local selected = cell.item ~= nil and (cell.item :: Item).id == id and not worn
-		if cell.item then
-			cell.stroke.Color = if selected then Theme.Cyan else Theme.Ink
-			cell.stroke.Thickness = if selected then 4 else 2
-		end
+		local item = cell.item
+		cell.tile.setSelected(item ~= nil and item.id == id and not worn)
+	end
+	local hero = ClientState.hero()
+	for slot, view in slotViews do
+		local wornItem = hero and hero.gear[slot]
+		view.tile.setSelected(worn and wornItem ~= nil and wornItem.id == id)
 	end
 	refreshCard()
 	refreshEquipBest()
@@ -1112,59 +1054,19 @@ local function pickDefault()
 	end
 end
 
+local function showHero()
+	local profile = ClientState.get()
+	local heroId = if profile then profile.activeHero else Heroes.Starting
+	Ui.viewport.show(heroId, HeroViewport.skinFor(profile and profile.cosmetics, heroId))
+end
+
 ---------------------------------------------------------------------------------------------
--- Open-only work: enemy-near edge, idle spin, close bindings
+-- Open-only work: idle spin and the gamepad Lock binding (UI/Menu owns close and the red edge)
 
 local function startOpenWork()
-	local acc = 0
-	local targets: { any } = {}
+	local openTrove = Ui.menu.openTrove
 	openTrove:Connect(RunService.RenderStepped, function(dt: number)
-		if heroModel and heroModel.Parent then
-			spinAngle = (spinAngle + dt * SPIN_SPEED) % (2 * math.pi)
-			local _, size = heroModel:GetBoundingBox()
-			heroModel:PivotTo(CFrame.new(0, size.Y / 2, 0) * CFrame.Angles(0, spinAngle, 0))
-		end
-		acc += dt
-		if acc < ENEMY_CHECK then
-			return
-		end
-		acc = 0
-		-- Menus never pause: a red edge warns when enemies are close (05 §5).
-		local near = false
-		local Renderer = controller("EntityRenderer")
-		local character = localPlayer.Character
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if Renderer and Renderer.getTargets and root and root:IsA("BasePart") then
-			local n = Renderer.getTargets(targets)
-			local px, pz = root.Position.X, root.Position.Z
-			local r2 = UI.EnemyNearWarning * UI.EnemyNearWarning
-			for i = 1, n do
-				local c = targets[i]
-				local dx, dz = c.x - px, c.z - pz
-				if dx * dx + dz * dz <= r2 then
-					near = true
-					break
-				end
-			end
-		end
-		panelStroke.Color = if near then Theme.Danger else Theme.Ink
-		panelStroke.Thickness = if near then 6 + math.sin(os.clock() * 8) * 2 else 3
-	end)
-	ContextActionService:BindActionAtPriority(
-		CLOSE_ACTION,
-		function(_name: string, state: Enum.UserInputState, _input: InputObject): Enum.ContextActionResult
-			if state == Enum.UserInputState.Begin then
-				closeBag()
-			end
-			return Enum.ContextActionResult.Sink
-		end,
-		false,
-		Enum.ContextActionPriority.High.Value + 10,
-		Enum.KeyCode.Escape,
-		Enum.KeyCode.ButtonB
-	)
-	openTrove:Add(function()
-		ContextActionService:UnbindAction(CLOSE_ACTION)
+		Ui.viewport.step(dt)
 	end)
 	-- Gamepad Lock (03 §6 "Y"): the focused cell, else the item on the compare card.
 	ContextActionService:BindActionAtPriority(
@@ -1176,7 +1078,7 @@ local function startOpenWork()
 			local focused = GuiService.SelectedObject
 			for _, list in { cells, stashCells } do
 				for _, c in list do
-					if c.button == focused and c.item then
+					if c.tile.button == focused and c.item then
 						toggleLockOf(c.item)
 						return Enum.ContextActionResult.Sink
 					end
@@ -1197,6 +1099,24 @@ local function startOpenWork()
 	end)
 end
 
+-- Runs once per close, whichever way the window closed (X, Esc / B, BagController.close).
+local function finishClose()
+	if not isOpenFlag then
+		return
+	end
+	isOpenFlag = false
+	Ui.viewport.hide()
+	sellConfirmId = 0
+	Ui.confirm.hide()
+	stopGlows()
+	Ui.equipBest.button.Visible = false
+	if stashMode then
+		stashMode = false
+		Ui.stashFrame.Visible = false
+		Ui.stashHint.Visible = false
+	end
+end
+
 ---------------------------------------------------------------------------------------------
 -- Public API
 
@@ -1208,20 +1128,22 @@ function BagController.open()
 		return
 	end
 	isOpenFlag = true
-	gui.Enabled = true
-	layout()
+	openCount += 1
+	Ui.menu.setIcon(if stashMode then "stash" else "bag")
+	if not Ui.menu.open() then -- lays the window out through onLayout
+		isOpenFlag = false
+		return
+	end
 	refreshAll()
 	if not stashMode then
 		pickDefault()
-		mountHero()
+		showHero()
 	end
 	startOpenWork()
-	playSound("UIClick")
-	Widgets.pop(panel, 0.08)
 	if inputKind() == "Gamepad" and not stashMode then
-		GuiService.SelectedObject = if card.Visible and equipToy.button.Visible
-			then equipToy.button
-			else cells[1].button
+		GuiService.SelectedObject = if Ui.card.Visible and Ui.equip.button.Visible
+			then Ui.equip.button
+			else cells[1].tile.button
 	end
 	fireIntent(Protocol.IntentAction.TutorialAck, Protocol.TutorialAck.BagOpened)
 	for _, fn in table.clone(openListeners) do
@@ -1233,33 +1155,9 @@ function BagController.close()
 	if not isOpenFlag then
 		return
 	end
-	isOpenFlag = false
-	openTrove:Clean()
-	unmountHero()
-	gui.Enabled = false
-	sellConfirmId = 0
-	confirm.hide()
-	if stopSimpleGlow then
-		stopSimpleGlow()
-		stopSimpleGlow = nil
-	end
-	if stopBestGlow then
-		stopBestGlow()
-		stopBestGlow = nil
-	end
-	equipBestToy.button.Visible = false
-	if stashMode then
-		stashMode = false
-		stashFrame.Visible = false
-		stashHint.Visible = false
-	end
-	local selectedObj = GuiService.SelectedObject
-	if selectedObj and selectedObj:IsDescendantOf(gui) then
-		GuiService.SelectedObject = nil
-	end
+	Ui.menu.close()
+	finishClose()
 end
-
-closeBag = BagController.close
 
 function BagController.toggle()
 	if isOpenFlag then
@@ -1286,25 +1184,25 @@ function BagController.openStash()
 		return
 	end
 	stashMode = true
-	stashFrame.Visible = true
-	stashHint.Visible = true
+	Ui.stashFrame.Visible = true
+	Ui.stashHint.Visible = true
 	BagController.open()
 	if not isOpenFlag then
 		stashMode = false
-		stashFrame.Visible = false
-		stashHint.Visible = false
+		Ui.stashFrame.Visible = false
+		Ui.stashHint.Visible = false
 		return
 	end
 	local firstOpenId = Protocol.FirstOpen.Stash
 	if not ClientState.firstOpenDone(firstOpenId) then
 		local first = cells[1]
 		if first.item then
-			stopSimpleGlow = Widgets.glow(first.face)
+			stopSimpleGlow = Widgets.glow(first.tile.ring)
 		end
 		fireIntent(Protocol.IntentAction.TutorialAck, Protocol.TutorialAck.FirstOpenPrefix .. firstOpenId)
 	end
 	if inputKind() == "Gamepad" then
-		GuiService.SelectedObject = if cells[1].item then cells[1].button else stashCells[1].button
+		GuiService.SelectedObject = if cells[1].item then cells[1].tile.button else stashCells[1].tile.button
 	end
 end
 
@@ -1323,8 +1221,8 @@ function BagController.onOpened(fn: () -> ()): () -> ()
 end
 
 function BagController.getEquipButton(): GuiObject?
-	if isOpenFlag and card.Visible and equipToy.button.Visible then
-		return equipToy.button
+	if isOpenFlag and Ui.card.Visible and Ui.equip.button.Visible then
+		return Ui.equip.button
 	end
 	return nil
 end
@@ -1337,7 +1235,7 @@ function BagController.equipSelected()
 	end
 	if not ItemInfo.canEquip(item) then
 		playSound("UIInvalid")
-		Widgets.wiggle(equipToy.button)
+		Widgets.wiggle(Ui.equip.button)
 		return
 	end
 	firstEquipPending = not ItemInfo.equipTaught()
@@ -1365,7 +1263,7 @@ function BagController.sellJunk()
 		toast(Text.get("noJunk"), "gold")
 		return
 	end
-	confirm.show({
+	Ui.confirm.show({
 		text = Text.f("sellJunkConfirm", #ids, Damage.formatShort(gold)),
 		yes = Text.get("sell"),
 		no = Text.get("keep"),
@@ -1419,23 +1317,29 @@ end
 ---------------------------------------------------------------------------------------------
 -- Lifecycle
 
+-- Ring of light around the hero (skipped with Reduced Motion).
+local function playEquipRing()
+	if Widgets.isReducedMotion() then
+		return
+	end
+	local ring = Ui.equipRing
+	ring.Visible = true
+	ring.Size = UDim2.fromOffset(40, 40)
+	Ui.ringStroke.Transparency = 0
+	Widgets.tween(Ui.ringStroke, 0.5, { Transparency = 1 })
+	Widgets.tween(ring, 0.5, { Size = UDim2.fromOffset(DOLL_W * 0.9, DOLL_W * 0.9) })
+	task.delay(0.5, function()
+		ring.Visible = false
+	end)
+end
+
 local function onEquipped(ev: any)
 	if not isOpenFlag then
 		firstEquipPending = false
 		return
 	end
 	-- Ring of light around the hero, then (first time) close after 1 s (05 §2).
-	equipRing.Visible = true
-	equipRing.Size = UDim2.fromOffset(40, 40)
-	local ring = equipRing:FindFirstChild("Ring") :: UIStroke?
-	if ring then
-		ring.Transparency = 0
-		Widgets.tween(ring, 0.5, { Transparency = 1 })
-	end
-	Widgets.tween(equipRing, 0.5, { Size = UDim2.fromOffset(DOLL_W * 0.9, DOLL_W * 0.9) })
-	task.delay(0.5, function()
-		equipRing.Visible = false
-	end)
+	playEquipRing()
 	local item = ev and ev.item
 	if type(item) == "table" and item.id == selectedId then
 		selectedId, selectedWorn = 0, false
@@ -1443,7 +1347,13 @@ local function onEquipped(ev: any)
 	local closing = firstEquipPending
 	firstEquipPending = false
 	if closing then
-		task.delay(UI.Bag.closeAfterFirstEquip, BagController.close)
+		local token = openCount
+		task.delay(UI.Bag.closeAfterFirstEquip, function()
+			-- Only the window that equipped: a close-and-reopen within the delay stays open.
+			if token == openCount and isOpenFlag then
+				BagController.close()
+			end
+		end)
 	end
 	refreshAll()
 	if not closing and selectedId == 0 then
@@ -1453,28 +1363,27 @@ end
 
 function BagController.Init(reg: Types.Registry)
 	registry = reg
-	local g, c, stopScale = Widgets.screenGui("Bag", 10)
-	gui = g
-	canvas = c
-	gui.Enabled = false
-	trove:Add(stopScale)
-	trove:Add(gui)
-
-	-- Backdrop sinks taps so the world is not hit through the menu.
-	local backdrop = Widgets.frame(canvas, "Backdrop", UDim2.fromScale(1, 1), nil, Theme.Ink)
-	backdrop.BackgroundTransparency = 0.45
-	backdrop.Active = true
-
-	panel = Widgets.panel(canvas, "Panel", UDim2.fromOffset(900, 420))
-	panelStroke = panel:FindFirstChildOfClass("UIStroke") :: UIStroke
-	gui:SetAttribute("ShardfallMenu", true) -- HUD toasts move out of the way while the Bag is open
-	Widgets.windowChrome(panel, HEADER, 22)
-	buildHeader()
-	buildDoll()
-	buildGrid()
-	buildCard()
-	buildStash()
-	confirm = ConfirmDialog.new(canvas, trove)
+	Ui.menu = Menu.new({
+		name = "Bag",
+		title = Text.get("bagTitle"),
+		displayOrder = 12, -- every menu sits above the always-on HUD guis (HUD 5, Minimap 6, Quick Chat 8)
+		width = MENU_W,
+		height = MENU_H,
+		controller = controller,
+		icon = "bag",
+	}, trove)
+	local body = Ui.menu.body
+	buildToolbar(body)
+	buildDoll(body)
+	buildGrid(body)
+	buildCard(body)
+	buildStash(body)
+	Ui.confirm = ConfirmDialog.new(Ui.menu.canvas, trove)
+	trove:Add(Ui.menu.onClosed(finishClose))
+	trove:Add(Ui.menu.onLayout(function()
+		layout()
+		refreshAll()
+	end))
 end
 
 function BagController.Start()
@@ -1483,6 +1392,9 @@ function BagController.Start()
 		if what ~= "health" then
 			refreshAll()
 		end
+	end))
+	trove:Add(Theme.onColorsChanged(function()
+		refreshAll()
 	end))
 	trove:Add(StateEvents.on(E.Equipped, onEquipped))
 	trove:Add(StateEvents.on(E.ItemLocked, function(ev)
@@ -1499,27 +1411,11 @@ function BagController.Start()
 	trove:Add(StateEvents.on(E.Teleport, function()
 		BagController.close() -- a travel screen covers everything; never leave a menu behind it
 	end))
-	local Input = controller("InputController")
-	if Input and Input.onInputKindChanged then
-		trove:Add(Input.onInputKindChanged(function()
-			if isOpenFlag then
-				layout()
-				refreshCard()
-			end
-		end))
-	end
-	trove:Connect(canvas:GetPropertyChangedSignal("AbsoluteSize"), function()
-		if isOpenFlag then
-			layout()
-			refreshCard()
+	trove:Add(ClientState.onChanged(function(what: string)
+		if isOpenFlag and not stashMode and (what == "hero" or what == "cosmetics" or what == "profile") then
+			showHero()
 		end
-	end)
-	trove:Add(function()
-		if heroModel then
-			heroModel:Destroy()
-			heroModel = nil
-		end
-	end)
+	end))
 end
 
 function BagController.Destroy()

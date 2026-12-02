@@ -26,15 +26,18 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local ArcadeButton = require(UIFolder.ArcadeButton)
+local IconTile = require(UIFolder.IconTile)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local EDGE = 16
-local BUTTON = 64
+local BUTTON = 64 -- an IconTile like the HUD's top-right row
 local BUTTON_TOP_RUN = 72 + 12 + 180 + 30 -- under the Bag button, the minimap and its meter
 local WHEEL_RADIUS = 130
-local WHEEL_BUTTON = 104
-local BUBBLE_W = 170
-local BUBBLE_H = 54
+local WHEEL_BUTTON = 108
+local WHEEL_HUB = 92 -- the slate disc in the middle of the wheel
+local BUBBLE_W = 190
+local BUBBLE_H = 58
 local BUBBLE_OFFSET = Vector3.new(0, 4.2, 0) -- above the head
 local RING_SIZE = 7 -- studs across the ground ping ring
 local RING_POOL = 4
@@ -61,9 +64,9 @@ local localPlayer = Players.LocalPlayer
 
 local gui: ScreenGui
 local canvas: Frame
-local chatToy: Widgets.ToyButton
+local chatTile: IconTile.IconTile
 local wheel: Frame
-local wheelButtons: { Widgets.ToyButton } = {}
+local wheelButtons: { ArcadeButton.ArcadeButton } = {}
 local isOpenFlag = false
 local nextSendAt = 0
 local bubbles: { [number]: Bubble } = {}
@@ -114,10 +117,10 @@ end
 
 local function startCooldown()
 	nextSendAt = os.clock() + Social.QuickChat.CooldownSeconds
-	chatToy.setColor(Theme.Disabled)
+	chatTile.setDim(true)
 	task.delay(Social.QuickChat.CooldownSeconds, function()
 		if not onCooldown() then
-			chatToy.setColor(Theme.Parchment)
+			chatTile.setDim(false)
 		end
 	end)
 end
@@ -125,12 +128,12 @@ end
 local function layoutButton()
 	-- In runs the minimap owns the top-right; in the hub there is no minimap.
 	local top = if ClientState.inHub() then EDGE + 72 + 12 else BUTTON_TOP_RUN
-	chatToy.button.Position = UDim2.new(1, -EDGE - BUTTON, 0, top)
+	chatTile.button.Position = UDim2.new(1, -EDGE - BUTTON, 0, top)
 end
 
 local function refreshButton()
 	local show = canChat()
-	chatToy.button.Visible = show
+	chatTile.button.Visible = show
 	if show then
 		layoutButton()
 	elseif isOpenFlag then
@@ -166,14 +169,14 @@ local function bubbleFor(userId: number): Bubble
 	bb.MaxDistance = 150
 	bb.ResetOnSpawn = false
 	bb.Enabled = false
-	local panel = Widgets.frame(bb, "Bubble", UDim2.fromScale(1, 1), nil, Theme.Parchment)
-	Widgets.corner(panel, 0.4)
-	Widgets.stroke(panel, 3)
-	local tail = Widgets.label(panel, "Tail", "▼", 18, UDim2.fromOffset(20, 16), UDim2.new(0.5, -10, 1, -4), true)
-	tail.TextColor3 = Theme.Parchment
-	local text = Widgets.label(panel, "Text", "", 24, UDim2.fromScale(1, 1), nil, true)
-	text.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(text)
+	-- Slate striped speech bubble with an Ink outline and stroked white text (UI_STYLE §1).
+	local panel = Widgets.panel(bb, "Bubble", UDim2.new(1, 0, 1, -12))
+	local tail = Widgets.label(bb, "Tail", "▼", 20, UDim2.fromOffset(22, 16), UDim2.new(0.5, -11, 1, -16), true)
+	tail.TextColor3 = Theme.Arcade.SlateBottom
+	local text = Widgets.label(panel, "Text", "", 24, UDim2.new(1, -12, 1, -4), UDim2.fromOffset(6, 2), true)
+	text.ZIndex = 2
+	text.TextWrapped = false
+	Widgets.fit(text, text.TextSize)
 	bb.Parent = localPlayer:WaitForChild("PlayerGui")
 	trove:Add(bb)
 	local fresh: Bubble = { gui = bb, text = text, token = 0 }
@@ -284,23 +287,19 @@ end
 -- Build
 
 local function build()
-	local g, c, stopScale = Widgets.screenGui("QuickChat", 11)
+	local g, c, stopScale = Widgets.screenGui("QuickChat", 8) -- under every menu (12+): the tile never sits on a window
 	gui, canvas = g, c
 	trove:Add(stopScale)
 	trove:Add(gui)
 
-	chatToy = Widgets.toyButton(
-		canvas,
-		"QuickChat",
-		UDim2.fromOffset(BUTTON, BUTTON),
-		UDim2.new(1, -EDGE - BUTTON, 0, BUTTON_TOP_RUN),
-		Theme.Parchment,
-		"💬",
-		30,
-		true
-	)
-	chatToy.button.Visible = false
-	trove:Connect(chatToy.button.Activated, function()
+	chatTile = IconTile.new(canvas, {
+		name = "QuickChat",
+		icon = "💬",
+		size = BUTTON,
+		position = UDim2.new(1, -EDGE - BUTTON, 0, BUTTON_TOP_RUN),
+	})
+	chatTile.button.Visible = false
+	trove:Connect(chatTile.button.Activated, function()
 		if isOpenFlag then
 			QuickChatController.close()
 		else
@@ -309,7 +308,7 @@ local function build()
 	end)
 
 	-- The wheel: a dim backdrop (tap to close) with 6 lines around the centre.
-	wheel = Widgets.frame(canvas, "Wheel", UDim2.fromScale(1, 1), nil, Theme.Ink)
+	wheel = Widgets.frame(canvas, "Wheel", UDim2.fromScale(1, 1), nil, Theme.Arcade.Ink)
 	wheel.BackgroundTransparency = 0.6
 	wheel.Visible = false
 	wheel.ZIndex = 20
@@ -329,19 +328,19 @@ local function build()
 		-- Start at 12 o'clock and go clockwise.
 		local a = (i - 1) / #lines * math.pi * 2
 		local ox, oy = math.sin(a) * WHEEL_RADIUS, -math.cos(a) * WHEEL_RADIUS
-		local toy = Widgets.toyButton(
-			wheel,
-			"Line" .. i,
-			UDim2.fromOffset(WHEEL_BUTTON, WHEEL_BUTTON),
-			UDim2.new(0.5, ox - WHEEL_BUTTON / 2, 0.5, oy - WHEEL_BUTTON / 2),
-			Theme.Parchment,
-			"",
-			20,
-			true
-		)
-		toy.button.ZIndex = 21
-		toy.label.Visible = false
-		local icon = Widgets.label(toy.face, "Icon", lineIcon(i), 34, UDim2.fromScale(1, 0.55), nil, true)
+		-- Round chunky green buttons (grey while the cooldown runs): icon on top, stroked line below.
+		local b = ArcadeButton.new(wheel, {
+			name = "Line" .. i,
+			size = UDim2.fromOffset(WHEEL_BUTTON, WHEEL_BUTTON),
+			position = UDim2.new(0.5, ox - WHEEL_BUTTON / 2, 0.5, oy - WHEEL_BUTTON / 2),
+			variant = "green",
+			text = "",
+			round = true,
+		})
+		b.button.ZIndex = 21
+		b.label.Visible = false
+		local face = b.toy.face
+		local icon = Widgets.label(face, "Icon", lineIcon(i), 34, UDim2.fromScale(1, 0.55), nil, true)
 		icon.ZIndex = 4
 		local image = lineImage(i)
 		if image then
@@ -353,20 +352,33 @@ local function build()
 			img.Size = UDim2.fromScale(0.5, 0.45)
 			img.Position = UDim2.fromScale(0.25, 0.08)
 			img.ZIndex = 4
-			img.Parent = toy.face
+			img.Parent = face
 		end
 		local text =
-			Widgets.label(toy.face, "Text", line.text, 18, UDim2.new(1, -8, 0.4, 0), UDim2.new(0, 4, 0.55, -4), true)
-		text.TextColor3 = Theme.TextOnParchment
+			Widgets.label(face, "Text", line.text, 18, UDim2.new(1, -12, 0.4, 0), UDim2.new(0, 6, 0.52, -4), true)
 		text.ZIndex = 4
-		Widgets.noStroke(text)
-		trove:Connect(toy.button.Activated, function()
+		Widgets.fit(text, text.TextSize)
+		trove:Connect(b.button.Activated, function()
 			send(i)
 		end)
-		wheelButtons[i] = toy
+		wheelButtons[i] = b
 	end
-	local hint = Widgets.label(wheel, "Hint", "💬", 40, UDim2.fromOffset(80, 80), UDim2.new(0.5, -40, 0.5, -40), true)
-	hint.ZIndex = 21
+	-- The wheel's hub: a slate striped disc with the chat icon.
+	local hub = Widgets.panel(
+		wheel,
+		"Hub",
+		UDim2.fromOffset(WHEEL_HUB, WHEEL_HUB),
+		UDim2.new(0.5, -WHEEL_HUB / 2, 0.5, -WHEEL_HUB / 2)
+	)
+	hub.ZIndex = 21
+	-- Round the panel and its stripe overlay (both carry the kit's window corner).
+	for _, corner in hub:GetDescendants() do
+		if corner:IsA("UICorner") then
+			corner.CornerRadius = UDim.new(0.5, 0)
+		end
+	end
+	local hint = Widgets.label(hub, "Hint", "💬", 40, UDim2.fromScale(1, 1), nil, true)
+	hint.ZIndex = 22
 
 	local folder = Instance.new("Folder")
 	folder.Name = "QuickChatPings"
@@ -395,8 +407,8 @@ function QuickChatController.open()
 	end
 	isOpenFlag = true
 	wheel.Visible = true
-	for _, toy in wheelButtons do
-		toy.setColor(if onCooldown() then Theme.Disabled else Theme.Parchment)
+	for _, b in wheelButtons do
+		b.setVariant(if onCooldown() then "grey" else "green")
 	end
 	Widgets.pop(wheel, 0.1)
 	playSound("UIClick")

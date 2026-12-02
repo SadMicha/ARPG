@@ -2,6 +2,10 @@
 -- Device-aware glyphs for buttons, ghost hints and prompts (05 §1.8, §4.3, §4.4). The bindings
 -- themselves live in InputController; these are only the labels players see.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local AssetIds = require(ReplicatedStorage:WaitForChild("Shared").Assets.AssetIds)
+
 local Glyphs = {}
 
 -- Slot keys used by HUD and the tutorial ghosts.
@@ -82,6 +86,23 @@ local ActionIcon: { [string]: string } = {
 	starEmpty = "☆",
 	clock = "⏱",
 	founder = "🌟",
+	-- Chunky Arcade kit (UI_STYLE §4)
+	close = "X",
+	check = "✓",
+	question = "?",
+	alert = "!",
+	hourglass = "⏳",
+	quests = "📜",
+	party = "👥",
+	leaderboard = "🏆",
+	settings = "⚙️",
+	adventure = "⚔️",
+	sparks = "✦",
+	potion = "🧪",
+	chest = "🧰",
+	skull = "💀",
+	floor = "🔺",
+	room = "🚪",
 }
 Glyphs.ActionIcon = ActionIcon
 
@@ -131,6 +152,18 @@ Glyphs.StationIcon = {
 	forge = ActionIcon.forge,
 	shop = ActionIcon.shop,
 } :: { [string]: string }
+
+-- Icon for a kit slot: (image content or nil, emoji fallback). `key` is an ActionIcon key with a
+-- slot in Assets/AssetIds.Icons (0 = use the emoji); anything else is shown as literal text, so
+-- callers may pass an emoji directly.
+function Glyphs.resolve(key: string): (string?, string)
+	local emoji = ActionIcon[key] or key
+	local id = (AssetIds.Icons :: any)[key]
+	if type(id) == "number" then
+		return AssetIds.content(id), emoji
+	end
+	return nil, emoji
+end
 
 -- Text for the key/button that triggers `action` on this device ("Touch" has none: use a finger).
 function Glyphs.keyFor(action: string, inputKind: string): string?

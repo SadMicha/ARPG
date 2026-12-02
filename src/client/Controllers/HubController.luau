@@ -43,15 +43,19 @@ local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
+local Badge = require(UIFolder.Badge)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MARKER_HEIGHT = 13 -- studs above the floor (over the awnings)
-local MARKER_W = 150
-local MARKER_H = 92
+local MARKER_W = 190
+local MARKER_H = 96
+local MARKER_BANNER_H = 46 -- the blue name banner; the sub line sits in the slate strip under it
+local MARKER_ICON = 54 -- big tilted station icon over the banner's left end
 local MARKER_MAX_DISTANCE = 160
 local LUMI_BUBBLE_HEIGHT = 7.5
-local LUMI_BUBBLE_W = 300
-local LUMI_BUBBLE_H = 90
+local LUMI_BUBBLE_W = 320
+local LUMI_BUBBLE_H = 112
+local LUMI_BANNER_H = 34
 local LUMI_LINE_SECONDS = 5
 local LUMI_SERVER_WAIT = 0.6 -- the server answers a Lumi prompt with its own LumiLine; prefer it
 local LUMI_WALK_AWAY = 1.6 -- × Hub.Lumi.talkRadius: walking this far closes her bubble
@@ -80,10 +84,12 @@ type MarkerView = {
 	anchor: Part,
 	gui: BillboardGui,
 	frame: Frame,
-	icon: TextLabel,
+	banner: Frame,
+	bannerFill: UIGradient,
+	icon: Widgets.IconView,
 	name: TextLabel,
 	sub: TextLabel,
-	badge: TextLabel,
+	badge: Badge.Badge,
 	stopGlow: (() -> ())?,
 	bob: UIScale,
 }
@@ -265,27 +271,29 @@ local function refreshMarker(view: MarkerView)
 		view.sub.TextColor3 = Theme.Text
 	elseif placeholder then
 		view.sub.Text = "Coming soon!"
-		view.sub.TextColor3 = Theme.Gold
+		view.sub.TextColor3 = Theme.Arcade.GoldText
 	elseif stationKilled(view.id) then
 		view.sub.Text = UI.Toasts.featureOff
-		view.sub.TextColor3 = Theme.Gold
+		view.sub.TextColor3 = Theme.Arcade.GoldText
 	elseif view.id == Protocol.StationId.Shop and waitingAt(view.id) then
 		view.sub.Text = "New looks!"
-		view.sub.TextColor3 = Theme.Gold
+		view.sub.TextColor3 = Theme.Arcade.GoldText
 	elseif view.id == Protocol.StationId.Board and ClientState.isUnlocked("dailyGoals") then
 		view.sub.Text = "Party · Goals"
 		view.sub.TextColor3 = Theme.Text
 	else
 		view.sub.Text = ""
 	end
+	-- Blue banner = open, grey = locked or not built yet (UI_STYLE §1.5).
 	local dim = not unlocked or placeholder
-	view.frame.BackgroundColor3 = if dim then Theme.Disabled else Theme.Panel
-	view.icon.TextTransparency = if dim then 0.45 else 0
+	view.bannerFill.Color = Theme.sequence(Theme.variant(if dim then "grey" else "blue"))
+	view.icon.text.TextTransparency = if dim then 0.45 else 0
+	view.icon.image.ImageTransparency = if dim then 0.45 else 0
 	view.name.TextTransparency = if dim then 0.3 else 0
-	view.badge.Visible = unlocked and not placeholder and waitingAt(view.id)
+	view.badge.set(unlocked and not placeholder and waitingAt(view.id))
 
 	if glowing and view.stopGlow == nil then
-		view.stopGlow = Widgets.glow(view.frame, Theme.Cyan)
+		view.stopGlow = Widgets.glow(view.frame, Theme.Arcade.Highlight)
 	elseif not glowing and view.stopGlow then
 		view.stopGlow()
 		view.stopGlow = nil
@@ -317,30 +325,70 @@ local function buildMarker(id: string)
 	gui.ResetOnSpawn = false
 	gui.Enabled = false
 	gui.Adornee = anchor
-	local frame = Widgets.panel(gui, "Marker", UDim2.fromOffset(MARKER_W - 10, MARKER_H - 10))
-	frame.Position = UDim2.fromOffset(5, 5)
+	-- A small Window: slate striped body, a blue striped name banner, the station's big icon tilted
+	-- over the banner's left end, a gold sub line under it and the kit's red "!" badge.
+	local frame = Widgets.panel(
+		gui,
+		"Marker",
+		UDim2.fromOffset(MARKER_W - MARKER_ICON / 2 - 8, MARKER_H - 14),
+		UDim2.fromOffset(MARKER_ICON / 2, 10)
+	)
 	local bob = Instance.new("UIScale")
 	bob.Parent = frame
-	local accent = Color.fromHex(def.color or Palette.PlayerCyan)
-	local strip = Widgets.frame(frame, "Accent", UDim2.new(1, -16, 0, 4), UDim2.fromOffset(8, 4), accent)
-	Widgets.corner(strip, 0.5)
-	local icon = Widgets.label(
+	local banner = Widgets.frame(frame, "Banner", UDim2.new(1, 0, 0, MARKER_BANNER_H), nil, Color3.new(1, 1, 1))
+	Widgets.cornerPx(banner, UI.Arcade.corner.window)
+	local bannerFill = Widgets.fill(banner, Theme.variant("blue"))
+	Widgets.stripes(banner, UI.Arcade.stripeTransparencyBright)
+	local line = Widgets.frame(
 		frame,
+		"BannerLine",
+		UDim2.new(1, 0, 0, 3),
+		UDim2.fromOffset(0, MARKER_BANNER_H),
+		Theme.Arcade.Ink
+	)
+	line.ZIndex = 2
+	-- The station's own color as a thin accent under the banner (each station stays recognisable).
+	local accent = Color.fromHex(def.color or Palette.PlayerCyan)
+	local strip =
+		Widgets.frame(frame, "Accent", UDim2.new(1, -16, 0, 4), UDim2.fromOffset(8, MARKER_BANNER_H + 6), accent)
+	Widgets.corner(strip, 0.5)
+	strip.ZIndex = 2
+	local name = Widgets.label(
+		banner,
+		"Name",
+		def.name,
+		24,
+		UDim2.new(1, -MARKER_ICON / 2 - 12, 1, -4),
+		UDim2.fromOffset(MARKER_ICON / 2 + 6, 2),
+		true
+	)
+	name.TextXAlignment = Enum.TextXAlignment.Left
+	name.TextWrapped = false
+	name.ZIndex = 3
+	Widgets.fit(name, name.TextSize)
+	local sub =
+		Widgets.label(frame, "Sub", "", 18, UDim2.new(1, -12, 0, 26), UDim2.fromOffset(6, MARKER_BANNER_H + 10), false)
+	sub.ZIndex = 3
+	local icon = Widgets.icon(
+		gui,
 		"Icon",
 		Glyphs.StationIcon[id] or "?",
-		30,
-		UDim2.fromOffset(44, 44),
-		UDim2.fromOffset(6, 10)
+		MARKER_ICON - 8,
+		UDim2.fromOffset(MARKER_ICON, MARKER_ICON)
 	)
-	local name = Widgets.label(frame, "Name", def.name, 24, UDim2.new(1, -56, 0, 30), UDim2.fromOffset(50, 10), true)
-	name.TextXAlignment = Enum.TextXAlignment.Left
-	local sub = Widgets.label(frame, "Sub", "", 18, UDim2.new(1, -12, 0, 26), UDim2.fromOffset(6, 52), false)
-	local badge = Widgets.label(frame, "Badge", "!", 26, UDim2.fromOffset(30, 30), UDim2.new(1, -18, 0, -14), true)
-	badge.BackgroundColor3 = hardColor
-	badge.BackgroundTransparency = 0
-	Widgets.corner(badge, 0.5)
-	badge.ZIndex = 3
-	badge.Visible = false
+	icon.root.Position = UDim2.fromOffset(0, 0)
+	icon.root.Rotation = UI.Arcade.window.iconTilt
+	icon.root.ZIndex = 5
+	icon.text.ZIndex = 5
+	icon.image.ZIndex = 5
+	local badge = Badge.new(frame)
+	-- A color-blind change repaints the banner on the next pass of refreshMarker.
+	Widgets.onRepaint(banner, function()
+		local view = markers[id]
+		if view and hosted then
+			refreshMarker(view)
+		end
+	end)
 	gui.Parent = localPlayer:WaitForChild("PlayerGui")
 	hubTrove:Add(gui)
 	hubTrove:Add(anchor)
@@ -349,6 +397,8 @@ local function buildMarker(id: string)
 		anchor = anchor,
 		gui = gui,
 		frame = frame,
+		banner = banner,
+		bannerFill = bannerFill,
 		icon = icon,
 		name = name,
 		sub = sub,
@@ -541,7 +591,7 @@ local function showLumiBubble(text: string, chirp: boolean)
 	local token = lumiToken
 	lumiText.Text = text
 	lumiGui.Enabled = true
-	Widgets.pop(lumiText, 0.15)
+	Widgets.pop(lumiText.Parent :: GuiObject, 0.1)
 	if chirp then
 		playSound(Lumi.ChirpSound)
 	end
@@ -611,6 +661,7 @@ local function makeStageView(userId: number): StageView
 	local info = Widgets.label(card, "Info", "", 18, UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 34), false)
 	local legend = Widgets.label(card, "Legendary", "", 18, UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 58), true)
 	legend.TextColor3 = hardColor
+	name.TextColor3 = Theme.Arcade.GoldText
 	local badge = Widgets.label(card, "Badge", "", 16, UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 84), false)
 	gui.Parent = localPlayer:WaitForChild("PlayerGui")
 	local beam = Instance.new("Part")
@@ -1003,26 +1054,40 @@ local function buildLumiBubble()
 	lumiGui.ResetOnSpawn = false
 	lumiGui.Enabled = false
 	lumiGui.Adornee = lumiAnchor
-	local bubble = Widgets.frame(lumiGui, "Bubble", UDim2.new(1, 0, 1, -14), nil, Theme.Parchment)
-	Widgets.corner(bubble, 0.3)
-	Widgets.stroke(bubble, 3)
-	local tail = Widgets.label(lumiGui, "Tail", "▼", 22, UDim2.fromOffset(24, 18), UDim2.new(0.5, -12, 1, -18), true)
-	tail.TextColor3 = Theme.Parchment
-	local who = Widgets.label(
-		bubble,
-		"Name",
-		Glyphs.ActionIcon.lumi .. " " .. Lumi.Name,
-		18,
-		UDim2.new(1, -16, 0, 22),
-		UDim2.fromOffset(10, 4),
-		true
-	)
+	-- A small banner bubble (UI_STYLE §6 toasts): a blue striped name banner with Lumi's icon tilted
+	-- over its left end, a slate striped body with her line, and an Ink tail pointing at her.
+	local bubble = Widgets.panel(lumiGui, "Bubble", UDim2.new(1, -16, 1, -26), UDim2.fromOffset(16, 12))
+	local banner = Widgets.frame(bubble, "Banner", UDim2.new(1, 0, 0, LUMI_BANNER_H), nil, Color3.new(1, 1, 1))
+	Widgets.cornerPx(banner, UI.Arcade.corner.window)
+	local bannerFill = Widgets.fill(banner, Theme.variant("blue"))
+	Widgets.stripes(banner, UI.Arcade.stripeTransparencyBright)
+	Widgets.onRepaint(banner, function()
+		bannerFill.Color = Theme.sequence(Theme.variant("blue"))
+	end)
+	local line =
+		Widgets.frame(bubble, "BannerLine", UDim2.new(1, 0, 0, 3), UDim2.fromOffset(0, LUMI_BANNER_H), Theme.Arcade.Ink)
+	line.ZIndex = 2
+	local icon = Widgets.icon(lumiGui, "Icon", Glyphs.ActionIcon.lumi, 34, UDim2.fromOffset(44, 44))
+	icon.root.Rotation = UI.Arcade.window.iconTilt
+	icon.root.ZIndex = 5
+	icon.text.ZIndex = 5
+	icon.image.ZIndex = 5
+	local who = Widgets.label(banner, "Name", Lumi.Name, 22, UDim2.new(1, -40, 1, -2), UDim2.fromOffset(32, 1), true)
 	who.TextXAlignment = Enum.TextXAlignment.Left
-	who.TextColor3 = Color.fromHex(Palette.LumenSquare.Accent)
-	Widgets.noStroke(who)
-	lumiText = Widgets.label(bubble, "Text", "", 22, UDim2.new(1, -20, 1, -30), UDim2.fromOffset(10, 26), false)
-	lumiText.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(lumiText)
+	who.ZIndex = 3
+	local tail = Widgets.label(lumiGui, "Tail", "▼", 24, UDim2.fromOffset(28, 18), UDim2.new(0.5, -6, 1, -20), true)
+	tail.TextColor3 = Theme.Arcade.SlateBottom
+	lumiText = Widgets.label(
+		bubble,
+		"Text",
+		"",
+		22,
+		UDim2.new(1, -20, 1, -LUMI_BANNER_H - 8),
+		UDim2.fromOffset(10, LUMI_BANNER_H + 4),
+		false
+	)
+	lumiText.ZIndex = 3
+	Widgets.fit(lumiText, lumiText.TextSize)
 	lumiGui.Parent = localPlayer:WaitForChild("PlayerGui")
 	hubTrove:Add(lumiGui)
 end
@@ -1156,9 +1221,10 @@ function HubController.Start()
 		end
 		stepStage()
 		local t = os.clock()
+		local reduced = Widgets.isReducedMotion()
 		for _, view in markers do
 			if view.stopGlow then
-				view.bob.Scale = 1 + math.sin(t * 4) * 0.05
+				view.bob.Scale = if reduced then 1 else 1 + math.sin(t * 4) * 0.05
 			end
 		end
 		badgeAcc += dt
@@ -1168,7 +1234,7 @@ function HubController.Start()
 		badgeAcc = 0
 		for _, view in markers do
 			local def = stationDef(view.id)
-			view.badge.Visible = stationUnlocked(view.id) and not isPlaceholder(def) and waitingAt(view.id)
+			view.badge.set(stationUnlocked(view.id) and not isPlaceholder(def) and waitingAt(view.id))
 		end
 		if lumiGui.Enabled then
 			local root = heroRoot()

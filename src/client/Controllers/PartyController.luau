@@ -36,18 +36,23 @@ local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
+local ArcadeButton = require(UIFolder.ArcadeButton)
+local RewardCard = require(UIFolder.RewardCard)
+local Tabs = require(UIFolder.Tabs)
+local Text = require(UIFolder.Text)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
-local MENU_W = 760
-local MENU_H = 560
-local TAB_H = 46
-local CARD_H = 138
-local ROW_H = 52
-local BUTTON_H = 60
+local MENU_W = 820
+local MENU_H = 600
+local TAB_H = UI.Arcade.tabs.height
+local CARD_H = 200
+local ROW_H = 60
+local ROW_BUTTON_W = 140
+local BUTTON_H = 64
 local GAP = 10
 local MAX_SERVER_ROWS = 8 -- "players here" rows (the hub holds 24; most are already in parties)
-local INVITE_CARD_W = 360
-local INVITE_CARD_H = 150
+local INVITE_CARD_W = 380
+local INVITE_CARD_H = 160
 local FLAG_OFFSET = Vector3.new(0, 5.2, 0)
 local BOARD_REFRESH = 3 -- seconds between GetPartyBoard pulls while the panel is open
 
@@ -62,26 +67,39 @@ local menu: Menu.Menu
 local confirm: ConfirmDialog.Dialog
 local localPlayer = Players.LocalPlayer
 
-local tabParty: Widgets.ToyButton
-local tabDaily: Widgets.ToyButton
+-- One pooled member card per seat (Social.Party.MaxSize), re-set on every refresh.
+type MemberView = {
+	card: RewardCard.RewardCard,
+	flag: TextLabel,
+	kickUserId: number?,
+	kickName: string,
+}
+-- One pooled "name · info [Button]" row; `tap` is swapped per draw, the connection is made once.
+type RowView = {
+	row: Frame,
+	label: TextLabel,
+	action: ArcadeButton.ArcadeButton,
+	tap: (() -> ())?,
+}
+
+local tabs: Tabs.Tabs
 local cardRow: Frame
+local memberViews: { MemberView } = {}
 local statusLabel: TextLabel
-local makeToy: Widgets.ToyButton
-local readyToy: Widgets.ToyButton
-local inviteFriendsToy: Widgets.ToyButton
-local openToy: Widgets.ToyButton
-local leaveToy: Widgets.ToyButton
+local makeBtn: ArcadeButton.ArcadeButton
+local readyBtn: ArcadeButton.ArcadeButton
+local inviteFriendsBtn: ArcadeButton.ArcadeButton
+local openBtn: ArcadeButton.ArcadeButton
+local leaveBtn: ArcadeButton.ArcadeButton
 local playersList: Frame
 local boardList: Frame
+local playerRows: { RowView } = {}
+local boardRowViews: { RowView } = {}
 
-local cardsTrove = trove:Extend()
-local playersTrove = trove:Extend()
-local boardTrove = trove:Extend()
 local flagsTrove = trove:Extend()
 
 local pendingZone: string? = nil -- zone the Map handed over (leader's GO uses it)
 local pendingFloor: number? = nil -- [v3] Prism Climb Floor the Map handed over (instead of a zone)
-local crackColor = Color.fromHex(Palette.PrismClimb.Dominant)
 local boardRows: { Types.PartySummary } = {}
 local countdownEndsAt = 0
 local busy = false
@@ -231,48 +249,66 @@ local function hlist(parent: Instance, padding: number)
 	list.Parent = parent
 end
 
--- One "name · info [Button]" row; returns the row and its button.
-local function listRow(
-	parent: Instance,
-	t: Trove.Trove,
-	order: number,
-	text: string,
-	buttonText: string?,
-	buttonColor: Color3?
-): (Frame, Widgets.ToyButton?)
-	local row = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -8, 0, ROW_H), nil, Theme.Ink)
-	row.BackgroundTransparency = 0.5
-	row.LayoutOrder = order
-	Widgets.corner(row, 0.2)
-	t:Add(row)
-	local hasButton = buttonText ~= nil
-	local label = Widgets.label(
-		row,
-		"Text",
-		text,
-		20,
-		UDim2.new(1, if hasButton then -150 else -20, 1, 0),
-		UDim2.fromOffset(12, 0),
-		false
-	)
+-- A pooled row (dark trough strip, Ink outline): built once per slot, then only re-set.
+local function rowView(pool: { RowView }, parent: Instance, i: number): RowView
+	local existing = pool[i]
+	if existing then
+		return existing
+	end
+	local row = Widgets.frame(parent, "Row" .. i, UDim2.new(1, -8, 0, ROW_H), nil, Theme.Arcade.Trough)
+	row.LayoutOrder = i
+	Widgets.cornerPx(row, UI.Arcade.corner.card)
+	Widgets.outline(row, true)
+	local label = Widgets.label(row, "Text", "", 20, UDim2.new(1, -20, 1, 0), UDim2.fromOffset(12, 0), false)
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.TextWrapped = false
-	if buttonText == nil then
-		return row, nil
+	local action = ArcadeButton.new(row, {
+		name = "Action",
+		size = UDim2.fromOffset(ROW_BUTTON_W, ROW_H - 4),
+		position = UDim2.new(1, -ROW_BUTTON_W - 4, 0, 2),
+		variant = "green",
+		text = "",
+		textPx = 20,
+	})
+	local view: RowView = { row = row, label = label, action = action, tap = nil }
+	trove:Connect(action.button.Activated, function()
+		local fn = view.tap
+		if fn then
+			fn()
+		end
+	end)
+	pool[i] = view
+	return view
+end
+
+-- Shows row i with `text` and an optional button (variant + tap); returns the row.
+local function setRow(
+	pool: { RowView },
+	parent: Instance,
+	i: number,
+	text: string,
+	buttonText: string?,
+	variant: string?,
+	tap: (() -> ())?
+): RowView
+	local view = rowView(pool, parent, i)
+	view.row.Visible = true
+	view.label.Text = text
+	local hasButton = buttonText ~= nil
+	view.label.Size = UDim2.new(1, if hasButton then -ROW_BUTTON_W - 24 else -20, 1, 0)
+	view.action.button.Visible = hasButton
+	view.action.setText(buttonText or "")
+	view.action.setVariant(variant or "green")
+	view.tap = tap
+	return view
+end
+
+local function hideRowsFrom(pool: { RowView }, first: number)
+	for i = first, #pool do
+		pool[i].row.Visible = false
+		pool[i].tap = nil
 	end
-	local toy = Widgets.toyButton(
-		row,
-		"Action",
-		UDim2.fromOffset(128, ROW_H - 10),
-		UDim2.new(1, -134, 0, 5),
-		buttonColor or Theme.Cyan,
-		buttonText,
-		20
-	)
-	toy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(toy.label)
-	return row, toy
 end
 
 ---------------------------------------------------------------------------------------------
@@ -340,80 +376,93 @@ end
 
 local refresh: () -> ()
 
-local function memberCard(m: Types.PartyMemberView?, order: number, iAmLeader: boolean, leaderId: number)
-	local card = Widgets.frame(cardRow, "Member" .. order, UDim2.new(0.25, -GAP, 1, 0), nil, Theme.Ink)
-	card.LayoutOrder = order
-	card.BackgroundTransparency = 0.35
-	Widgets.corner(card, 0.15)
-	local stroke = Widgets.stroke(card, 3)
-	cardsTrove:Add(card)
+-- Member cards (UI_STYLE §6): green = Ready, slate = not yet, your own card wears the yellow
+-- frame. The name is in your party color, the 🚩 marks the leader, the corner chip says ✓ / …,
+-- and the leader sees a red Kick button in the footer of everyone else's card.
+local function memberView(i: number): MemberView
+	local existing = memberViews[i]
+	if existing then
+		return existing
+	end
+	local card = RewardCard.new(cardRow, {
+		name = "Member" .. i,
+		size = UDim2.new(1 / Social.Party.MaxSize, -GAP, 1, -10),
+		iconScale = 0.4,
+	})
+	card.root.LayoutOrder = i
+	card.claim.setVariant("red")
+	card.hit.Selectable = false
+	local flag = Widgets.label(card.root, "Leader", Glyphs.ActionIcon.flag, 26, UDim2.fromOffset(34, 34), nil, true)
+	flag.AnchorPoint = Vector2.new(0.3, 0.3)
+	flag.Rotation = UI.Arcade.window.iconTilt
+	flag.ZIndex = 14
+	local view: MemberView = { card = card, flag = flag, kickUserId = nil, kickName = "" }
+	trove:Connect(card.claim.button.Activated, function()
+		local userId, display = view.kickUserId, view.kickName
+		if userId == nil then
+			return
+		end
+		playSound("UIClick")
+		confirm.show({
+			text = string.format("Remove %s from the party?", display),
+			yes = "Kick",
+			no = "Keep",
+			yesColor = Theme.Danger,
+		}, function()
+			task.spawn(run, Protocol.RequestKind.PartyKick, userId)
+		end)
+	end)
+	memberViews[i] = view
+	return view
+end
+
+local function setMember(i: number, m: Types.PartyMemberView?, iAmLeader: boolean, leaderId: number, solo: boolean)
+	local view = memberView(i)
+	local card = view.card
+	view.kickUserId = nil
 	if m == nil then
-		stroke.Transparency = 0.6
-		local plus = Widgets.label(card, "Empty", "+", 40, UDim2.fromScale(1, 0.6), nil, true)
-		plus.TextTransparency = 0.5
-		local hint = Widgets.label(card, "Hint", "Invite", 18, UDim2.fromScale(1, 0.3), UDim2.fromScale(0, 0.6), false)
-		hint.TextTransparency = 0.4
+		card.setVariant("slate")
+		card.setLabel("Invite")
+		card.label.TextColor3 = Theme.Text
+		card.setIcon("+")
+		card.setSubtitle(nil)
+		card.setCornerChip(nil)
+		card.setHighlight(false)
+		card.setFooter("none")
+		card.icon.root.Visible = true
+		view.flag.Visible = false
 		return
 	end
-	stroke.Color = memberColor(m)
-	local glyph =
-		Widgets.label(card, "Hero", HERO_GLYPH[m.heroId] or Glyphs.ActionIcon.hero, 40, UDim2.new(1, 0, 0, 52))
-	glyph.Position = UDim2.fromOffset(0, 6)
-	local name = Widgets.label(card, "Name", m.name, 20, UDim2.new(1, -8, 0, 26), UDim2.fromOffset(4, 58), true)
-	name.TextTruncate = Enum.TextTruncate.AtEnd
-	name.TextWrapped = false
-	name.TextColor3 = memberColor(m)
-	Widgets.label(
-		card,
-		"Stats",
-		string.format("Lv %d  %s%d", m.level, Glyphs.ActionIcon.power, m.power),
-		18,
-		UDim2.new(1, -8, 0, 22),
-		UDim2.fromOffset(4, 84),
-		false
-	)
-	if m.userId == leaderId then
-		local flag =
-			Widgets.label(card, "Leader", Glyphs.ActionIcon.flag, 24, UDim2.fromOffset(30, 30), UDim2.fromOffset(4, 2))
-		flag.ZIndex = 3
+	local isMe = m.userId == localPlayer.UserId
+	card.setVariant(if m.ready or solo then "green" else "slate")
+	card.setLabel(m.name)
+	card.label.TextColor3 = memberColor(m)
+	card.setIcon(HERO_GLYPH[m.heroId] or Glyphs.ActionIcon.hero)
+	card.setSubtitle(string.format("Lv %d  %s%s", m.level, Glyphs.ActionIcon.power, Widgets.formatShort(m.power)))
+	card.setHighlight(isMe)
+	view.flag.Visible = m.userId == leaderId
+	if solo or m.userId == leaderId then
+		card.setCornerChip(nil)
+	else
+		card.setCornerChip(if m.ready then "✓" else "…")
 	end
-	local tick = Widgets.label(
-		card,
-		"Ready",
-		if m.ready then "✓" else "…",
-		24,
-		UDim2.fromOffset(30, 30),
-		UDim2.new(1, -32, 0, 2),
-		true
-	)
-	tick.TextColor3 = if m.ready then Theme.Better else Theme.Disabled
-	tick.ZIndex = 3
-	if iAmLeader and m.userId ~= localPlayer.UserId then
-		local kick =
-			Widgets.toyButton(card, "Kick", UDim2.new(1, -16, 0, 26), UDim2.new(0, 8, 1, -30), Theme.Danger, "Kick", 16)
-		local userId, display = m.userId, m.name
-		cardsTrove:Connect(kick.button.Activated, function()
-			playSound("UIClick")
-			confirm.show({
-				text = string.format("Remove %s from the party?", display),
-				yes = "Kick",
-				no = "Keep",
-				yesColor = Theme.Danger,
-			}, function()
-				task.spawn(run, Protocol.RequestKind.PartyKick, userId)
-			end)
-		end)
+	if iAmLeader and not isMe then
+		view.kickUserId = m.userId
+		view.kickName = m.name
+		card.setFooter("claim", "Kick")
+	elseif solo or m.userId == leaderId then
+		card.setFooter("none")
+	else
+		card.setFooter("label", if m.ready then "Ready!" else "…")
 	end
 end
 
 local function drawCards(party: Types.PartyView?)
-	cardsTrove:Clean()
-	local iAmLeader = ClientState.isLeader()
 	if party == nil then
 		-- Solo: you, then three empty seats.
 		local p = ClientState.get()
 		local hero = ClientState.hero()
-		memberCard({
+		setMember(1, {
 			userId = localPlayer.UserId,
 			name = localPlayer.DisplayName,
 			heroId = if p then p.activeHero else "brann",
@@ -421,14 +470,15 @@ local function drawCards(party: Types.PartyView?)
 			power = ClientState.stats.power,
 			ready = false,
 			colorIndex = 0,
-		}, 1, false, 0)
+		}, false, 0, true)
 		for i = 2, Social.Party.MaxSize do
-			memberCard(nil, i, false, 0)
+			setMember(i, nil, false, 0, true)
 		end
 		return
 	end
+	local iAmLeader = ClientState.isLeader()
 	for i = 1, Social.Party.MaxSize do
-		memberCard(party.members[i], i, iAmLeader, party.leaderUserId)
+		setMember(i, party.members[i], iAmLeader, party.leaderUserId, false)
 	end
 end
 
@@ -440,12 +490,17 @@ local function refreshStatus()
 	local party = ClientState.party()
 	local left = countdownLeft()
 	local target = plannedTarget(party)
+	if left <= 0 then
+		menu.setStatus(nil)
+	end
 	if party == nil then
 		statusLabel.Text = if target
 			then string.format("Make a party, then play %s together!", zoneText(target))
 			else "Make a party to play with friends!"
 	elseif left > 0 then
 		statusLabel.Text = string.format("Starting %s in %d…", zoneText(target), left)
+		menu.setStatus(Glyphs.ActionIcon.clock, tostring(left))
+		return
 	elseif target == Climb.ZoneId then
 		local ready, total = readyCount(party)
 		statusLabel.Text = if ready < total
@@ -460,43 +515,44 @@ local function refreshStatus()
 	end
 end
 
+-- Ready is the green button; the leader's GO / CLIMB! is the screen's one yellow button.
 local function refreshButtons()
 	local party = ClientState.party()
 	local leader = ClientState.isLeader()
-	makeToy.button.Visible = party == nil
-	readyToy.button.Visible = party ~= nil
-	openToy.button.Visible = party ~= nil and leader
-	leaveToy.button.Visible = party ~= nil
+	makeBtn.button.Visible = party == nil
+	readyBtn.button.Visible = party ~= nil
+	openBtn.button.Visible = party ~= nil and leader
+	leaveBtn.button.Visible = party ~= nil
+	readyBtn.badge.set(false)
 	if party == nil then
 		return
 	end
 	if leader and pendingFloor then
 		local ready, total = readyCount(party)
 		local allReady = ready >= total
-		readyToy.setText(
+		readyBtn.setText(
 			if allReady then string.format("CLIMB! F%d", pendingFloor) else string.format("Ready %d/%d", ready, total)
 		)
-		readyToy.setColor(if allReady then crackColor else Theme.Disabled)
+		readyBtn.setVariant(if allReady then "yellow" else "grey")
 	elseif leader then
 		local zone = party.zoneId or pendingZone
-		readyToy.setText(if zone then "GO! " .. zoneShort(zone) else "Pick a zone")
-		readyToy.setColor(if zone then Theme.Cyan else Theme.Gold)
+		readyBtn.setText(if zone then "GO! " .. zoneShort(zone) else "Pick a zone")
+		readyBtn.setVariant(if zone then "yellow" else "blue")
 	else
 		local me = myMember(party)
 		local ready = me ~= nil and me.ready
-		readyToy.setText(if ready then "Ready ✓" else "Ready?")
-		readyToy.setColor(if ready then Theme.Better else Theme.Gold)
+		readyBtn.setText(if ready then "Ready ✓" else "Ready?")
+		readyBtn.setVariant("green")
+		readyBtn.badge.set(not ready) -- "!" until you tap it
 	end
-	readyToy.label.TextColor3 = Theme.Ink
-	openToy.setText(if party.open then "Open: on" else "Open: off")
-	openToy.setColor(if party.open then Theme.Better else Theme.Disabled)
-	openToy.label.TextColor3 = Theme.Ink
+	openBtn.setText(if party.open then "Open: on" else "Open: off")
+	openBtn.setVariant(if party.open then "green" else "grey")
 end
 
 local function drawPlayers()
-	playersTrove:Clean()
 	if not ClientState.inHub() then
-		listRow(playersList, playersTrove, 1, "Invite players from the hub.")
+		setRow(playerRows, playersList, 1, "Invite players from the hub.")
+		hideRowsFrom(playerRows, 2)
 		return
 	end
 	local party = ClientState.party()
@@ -521,38 +577,42 @@ local function drawPlayers()
 		end
 		count += 1
 		local busyElsewhere = p:GetAttribute(Protocol.PlayerAttr.PartyId) ~= nil
-		local _, toy = listRow(
+		local userId = p.UserId
+		local view: RowView
+		view = setRow(
+			playerRows,
 			playersList,
-			playersTrove,
 			count,
 			p.DisplayName,
 			if busyElsewhere then "In a party" else "Invite",
-			if busyElsewhere then Theme.Disabled else Theme.Cyan
+			if busyElsewhere then "grey" else "blue",
+			if busyElsewhere
+				then nil
+				else function()
+					playSound("UIClick")
+					view.action.setText("Sent!")
+					view.action.setVariant("green")
+					view.tap = nil
+					task.spawn(run, Protocol.RequestKind.PartyInvite, userId)
+				end
 		)
-		if toy and not busyElsewhere then
-			local userId = p.UserId
-			playersTrove:Connect(toy.button.Activated, function()
-				playSound("UIClick")
-				toy.setText("Sent!")
-				toy.setColor(Theme.Better)
-				task.spawn(run, Protocol.RequestKind.PartyInvite, userId)
-			end)
-		end
 	end
 	if count == 0 then
-		listRow(playersList, playersTrove, 1, "Nobody else here yet.")
+		setRow(playerRows, playersList, 1, "Nobody else here yet.")
+		count = 1
 	end
+	hideRowsFrom(playerRows, count + 1)
 end
 
 local function drawBoard()
-	boardTrove:Clean()
 	if not ClientState.inHub() then
-		listRow(boardList, boardTrove, 1, "Open parties show up in the hub.")
+		setRow(boardRowViews, boardList, 1, "Open parties show up in the hub.")
+		hideRowsFrom(boardRowViews, 2)
 		return
 	end
 	local party = ClientState.party()
 	local shown = 0
-	for i, row in boardRows do
+	for _, row in boardRows do
 		if party and row.id == party.id then
 			continue
 		end
@@ -568,25 +628,27 @@ local function drawBoard()
 			row.power
 		)
 		local full = row.size >= Social.Party.MaxSize
-		local _, toy = listRow(
+		local id = row.id
+		setRow(
+			boardRowViews,
 			boardList,
-			boardTrove,
-			i,
+			shown,
 			text,
 			if full then "Full" else "Join",
-			if full then Theme.Disabled else Theme.Better
+			if full then "grey" else "green",
+			if full
+				then nil
+				else function()
+					playSound("UIClick")
+					task.spawn(run, Protocol.RequestKind.PartyAccept, id)
+				end
 		)
-		if toy and not full then
-			local id = row.id
-			boardTrove:Connect(toy.button.Activated, function()
-				playSound("UIClick")
-				task.spawn(run, Protocol.RequestKind.PartyAccept, id)
-			end)
-		end
 	end
 	if shown == 0 then
-		listRow(boardList, boardTrove, 1, "No open parties right now.")
+		setRow(boardRowViews, boardList, 1, "No open parties right now.")
+		shown = 1
 	end
+	hideRowsFrom(boardRowViews, shown + 1)
 end
 
 local function applyBoard(rows: any)
@@ -634,7 +696,7 @@ refresh = function()
 	refreshButtons()
 	drawPlayers()
 	drawBoard()
-	tabDaily.button.Visible = ClientState.isUnlocked("dailyGoals")
+	tabs.buttons.daily.button.Visible = ClientState.isUnlocked("dailyGoals")
 end
 
 ---------------------------------------------------------------------------------------------
@@ -723,34 +785,36 @@ local function buildInviteCard()
 	inviteGui.Enabled = false
 	trove:Add(stopScale)
 	trove:Add(inviteGui)
+	-- A small Window-style card: slate striped body, a tilted 🚩 over its corner, green Join! and
+	-- grey Not now.
 	inviteCard = Widgets.panel(canvas, "Invite", UDim2.fromOffset(INVITE_CARD_W, INVITE_CARD_H))
 	inviteCard.AnchorPoint = Vector2.new(0.5, 0)
 	inviteCard.Position = UDim2.new(0.5, 0, 0, 90)
-	inviteCard.BackgroundColor3 = Theme.Parchment
 	inviteCard.BackgroundTransparency = 0
-	inviteText = Widgets.label(inviteCard, "Text", "", 22, UDim2.new(1, -24, 0, 60), UDim2.fromOffset(12, 8), true)
-	inviteText.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(inviteText)
-	local yes = Widgets.toyButton(
-		inviteCard,
-		"Join",
-		UDim2.new(0.5, -18, 0, 58),
-		UDim2.new(0, 12, 1, -70),
-		Theme.Better,
-		"Join!",
-		24
-	)
-	yes.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(yes.label)
-	local no = Widgets.toyButton(
-		inviteCard,
-		"No",
-		UDim2.new(0.5, -18, 0, 58),
-		UDim2.new(0.5, 6, 1, -70),
-		Theme.Disabled,
-		"Not now",
-		22
-	)
+	local icon = Widgets.icon(inviteCard, "Icon", Glyphs.ActionIcon.flag, 44, UDim2.fromOffset(56, 56))
+	icon.root.Position = UDim2.fromOffset(-14, -18)
+	icon.root.Rotation = UI.Arcade.window.iconTilt
+	icon.root.ZIndex = 5
+	icon.text.ZIndex = 5
+	icon.image.ZIndex = 5
+	inviteText = Widgets.label(inviteCard, "Text", "", 24, UDim2.new(1, -60, 0, 62), UDim2.fromOffset(46, 8), true)
+	inviteText.ZIndex = 3
+	local yes = ArcadeButton.new(inviteCard, {
+		name = "Join",
+		size = UDim2.new(0.5, -18, 0, 64),
+		position = UDim2.new(0, 12, 1, -76),
+		variant = "green",
+		text = "Join!",
+		textPx = 26,
+	})
+	local no = ArcadeButton.new(inviteCard, {
+		name = "No",
+		size = UDim2.new(0.5, -18, 0, 64),
+		position = UDim2.new(0.5, 6, 1, -76),
+		variant = "grey",
+		text = "Not now",
+		textPx = 22,
+	})
 	trove:Connect(yes.button.Activated, function()
 		local id = invitePartyId
 		hideInvite()
@@ -820,38 +884,37 @@ end
 local function buildPanel()
 	menu = Menu.new({
 		name = "Party",
-		title = "BOARD",
+		title = Text.get("party"),
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,
 		controller = controller,
+		icon = "party",
 	}, trove)
 	confirm = ConfirmDialog.new(menu.canvas, trove)
 
-	local tabs = Widgets.frame(menu.body, "Tabs", UDim2.new(1, 0, 0, TAB_H))
-	hlist(tabs, GAP)
-	tabParty = Widgets.toyButton(tabs, "PartyTab", UDim2.fromOffset(170, TAB_H - 4), nil, Theme.Cyan, "Party", 22)
-	tabParty.button.LayoutOrder = 1
-	tabParty.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(tabParty.label)
-	tabDaily = Widgets.toyButton(
-		tabs,
-		"DailyTab",
-		UDim2.fromOffset(200, TAB_H - 4),
-		nil,
-		Theme.Disabled,
-		Glyphs.ActionIcon.daily .. " Daily Goals",
-		22
-	)
-	tabDaily.button.LayoutOrder = 2
-	trove:Connect(tabDaily.button.Activated, function()
+	-- Party | Daily Goals tabs (Daily Goals lives in its own window; the tab hands over to it).
+	tabs = Tabs.new(menu.body, {
+		name = "Tabs",
+		tabs = {
+			{ id = "party", text = Text.get("party"), icon = Glyphs.ActionIcon.party },
+			{ id = "daily", text = Text.get("dailyGoals"), icon = Glyphs.ActionIcon.daily },
+		},
+		selected = "party",
+		size = UDim2.new(1, 0, 0, TAB_H),
+	})
+	trove:Add(tabs.onChanged(function(id: string)
+		if id ~= "daily" then
+			return
+		end
+		tabs.select("party")
 		local Daily = controller("DailyController")
 		if Daily and Daily.open then
 			playSound("UIClick")
 			menu.close()
 			Daily.open()
 		end
-	end)
+	end))
 
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Name = "Content"
@@ -870,46 +933,58 @@ local function buildPanel()
 	cardRow = Widgets.frame(scroll, "Members", UDim2.new(1, -8, 0, CARD_H))
 	cardRow.LayoutOrder = 2
 	hlist(cardRow, GAP)
+	local cardPad = Instance.new("UIPadding")
+	cardPad.PaddingLeft, cardPad.PaddingTop = UDim.new(0, 6), UDim.new(0, 6)
+	cardPad.Parent = cardRow
+	for i = 1, Social.Party.MaxSize do
+		memberView(i)
+	end
 
 	statusLabel = Widgets.label(scroll, "Status", "", 22, UDim2.new(1, -8, 0, 30), nil, false)
 	statusLabel.LayoutOrder = 3
-	statusLabel.TextColor3 = Theme.Gold
+	statusLabel.TextColor3 = Theme.Arcade.GoldText
 
 	local actions = Widgets.frame(scroll, "Actions", UDim2.new(1, -8, 0, BUTTON_H))
 	actions.LayoutOrder = 4
 	hlist(actions, GAP)
 	local quarter = UDim2.new(0.25, -GAP, 1, 0)
-	makeToy = Widgets.toyButton(actions, "Make", UDim2.new(0.5, -GAP, 1, 0), nil, Theme.Cyan, "MAKE A PARTY", 22)
-	makeToy.button.LayoutOrder = 1
-	makeToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(makeToy.label)
-	readyToy = Widgets.toyButton(actions, "Ready", quarter, nil, Theme.Gold, "Ready?", 22)
-	readyToy.button.LayoutOrder = 2
-	Widgets.noStroke(readyToy.label)
-	inviteFriendsToy = Widgets.toyButton(actions, "InviteFriends", quarter, nil, Theme.Parchment, "Invite friends", 20)
-	inviteFriendsToy.button.LayoutOrder = 3
-	inviteFriendsToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(inviteFriendsToy.label)
-	openToy = Widgets.toyButton(actions, "Open", UDim2.new(0.2, -GAP, 1, 0), nil, Theme.Better, "Open: on", 18)
-	openToy.button.LayoutOrder = 4
-	Widgets.noStroke(openToy.label)
-	leaveToy = Widgets.toyButton(actions, "Leave", UDim2.new(0.2, -GAP, 1, 0), nil, Theme.Danger, "Leave", 20)
-	leaveToy.button.LayoutOrder = 5
+	local fifth = UDim2.new(0.2, -GAP, 1, 0)
+	makeBtn = ArcadeButton.new(actions, {
+		name = "Make",
+		size = UDim2.new(0.5, -GAP, 1, 0),
+		variant = "yellow",
+		text = "MAKE A PARTY",
+		textPx = 24,
+		icon = Glyphs.ActionIcon.party,
+	})
+	makeBtn.button.LayoutOrder = 1
+	readyBtn = ArcadeButton.new(actions, { name = "Ready", size = quarter, variant = "green", text = "Ready?" })
+	readyBtn.button.LayoutOrder = 2
+	inviteFriendsBtn = ArcadeButton.new(
+		actions,
+		{ name = "InviteFriends", size = quarter, variant = "blue", text = "Invite friends", textPx = 20 }
+	)
+	inviteFriendsBtn.button.LayoutOrder = 3
+	openBtn =
+		ArcadeButton.new(actions, { name = "Open", size = fifth, variant = "green", text = "Open: on", textPx = 20 })
+	openBtn.button.LayoutOrder = 4
+	leaveBtn = ArcadeButton.new(actions, { name = "Leave", size = fifth, variant = "red", text = "Leave", textPx = 22 })
+	leaveBtn.button.LayoutOrder = 5
 
-	trove:Connect(makeToy.button.Activated, function()
+	trove:Connect(makeBtn.button.Activated, function()
 		playSound("UIClick")
 		task.spawn(run, Protocol.RequestKind.PartyCreate, nil)
 	end)
-	trove:Connect(readyToy.button.Activated, onReadyOrGo)
-	trove:Connect(inviteFriendsToy.button.Activated, function()
+	trove:Connect(readyBtn.button.Activated, onReadyOrGo)
+	trove:Connect(inviteFriendsBtn.button.Activated, function()
 		playSound("UIClick")
 		inviteFriends()
 	end)
-	trove:Connect(openToy.button.Activated, function()
+	trove:Connect(openBtn.button.Activated, function()
 		playSound("UIClick")
 		task.spawn(run, Protocol.RequestKind.SetPartyOpen, nil)
 	end)
-	trove:Connect(leaveToy.button.Activated, onLeave)
+	trove:Connect(leaveBtn.button.Activated, onLeave)
 
 	sectionTitle(scroll, "PlayersTitle", "Players here", 5)
 	playersList = Widgets.frame(scroll, "Players", UDim2.fromScale(1, 0))

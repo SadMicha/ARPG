@@ -1,12 +1,14 @@
 --!strict
 -- The Shop station screen (07 §4, ARCHITECTURE §6.23): "Robux buys looks, storage and a thank-you.
--- It never buys strength or chance." One "Always" list in Shop.Items order (Gold looks first) with
--- clear price icons, a 3D preview of the selected look on your own hero (a ViewportFrame clone of
--- HeroModels.<Hero> dressed from Shop.Cosmetics colors), Buy → Request BuyCosmetic (the SERVER shows
--- the Roblox prompt; that prompt is the only confirm), owned looks → Wear / Take off (Request
--- EquipCosmetic). The Stash tab row shows "n / 4", the Supporter row lists its looks. A last "Your
--- looks" section lists looks earned elsewhere (gifts, Prism Climb, Founder) so they can be worn too.
--- No timers, no discounts, no random boxes, never opened by itself and never outside the hub.
+-- It never buys strength or chance." Drawn like UI_STYLE §6: product RewardCards in a grid (Shop.Items
+-- order, Gold looks first), each with a yellow BUY button carrying its price (coin or R$). A tap on a
+-- card shows the look on your own hero in the preview panel (a ViewportFrame clone of
+-- HeroModels.<Hero> dressed from Shop.Cosmetics colors). BUY → Request BuyCosmetic (the SERVER shows
+-- the Roblox prompt; that prompt is the only confirm), owned looks → Wear / Take off in the panel
+-- (Request EquipCosmetic). The Stash tab card shows "n / 4", the Supporter card lists its looks. A
+-- last "Your looks" grid lists looks earned elsewhere (gifts, Prism Climb, Founder) so they can be
+-- worn too. Cards are pooled per product and re-set on every refresh. The banner status line shows
+-- your Gold. No timers, no discounts, no random boxes, never opened by itself, never outside the hub.
 
 local Players = game:GetService("Players")
 local GuiService = game:GetService("GuiService")
@@ -25,7 +27,6 @@ local Heroes = require(Shared.Config.Heroes)
 local Palette = require(Shared.Config.Palette)
 local Progression = require(Shared.Config.Progression)
 local UI = require(Shared.Config.UI)
-local AssetIds = require(Shared.Assets.AssetIds)
 local Unlocks = require(Shared.Logic.Unlocks)
 local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
@@ -33,14 +34,20 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
+local RewardCard = require(UIFolder.RewardCard)
+local ArcadeButton = require(UIFolder.ArcadeButton)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
-local MENU_W = 820
-local MENU_H = 560
-local ROW_H = 76
-local LOOK_H = 50
+local MENU_W = 860
+local MENU_H = 580
+local CARD_W = 172
+local CARD_H = 244
+local BUY_H = 62
+local LOOK_H = 64 -- the Wear button inside is LOOK_H - 8 = 56 (touch minimum)
 local GAP = 10
+local SECTION_H = 30
 local SPIN_SPEED = 0.6 -- rad/s of the preview turntable
 local EMOTE_SPIN_SPEED = 5 -- the Happy Spin preview
 local SKIN_TINT = 0.6 -- how far a skin color pulls the body parts (placeholder art)
@@ -50,7 +57,8 @@ local ShopController = {}
 
 type Item = { [string]: any }
 type CosDef = { id: string, name: string, category: string, source: string, icon: string, colorHex: string? }
-type Row = { kind: string, id: string, toy: Widgets.ToyButton, sub: TextLabel, price: TextLabel }
+-- One pooled product card: a Shop item (with its BUY button) or an owned look.
+type CardView = { kind: string, id: string, card: RewardCard.RewardCard, buy: ArcadeButton.ArcadeButton? }
 
 local registry: Types.Registry
 local trove = Trove.new()
@@ -58,6 +66,9 @@ local menu: Menu.Menu
 local localPlayer = Players.LocalPlayer
 
 local listScroll: ScrollingFrame
+local itemsGrid: Frame
+local looksGrid: Frame
+local looksTitle: TextLabel
 local detail: Frame
 local viewport: ViewportFrame
 local viewCamera: Camera
@@ -66,12 +77,11 @@ local plateLabel: TextLabel
 local detailName: TextLabel
 local detailNote: TextLabel
 local looksFrame: Frame
-local buyToy: Widgets.ToyButton
-local rowsTrove = trove:Extend()
 local looksTrove = trove:Extend()
 local previewTrove = trove:Extend()
 
-local rows: { Row } = {}
+local cardsByKey: { [string]: CardView } = {}
+local shown: { CardView } = {} -- the cards on screen, in order (selection and gamepad)
 local selectedKind = "item" -- "item" (Shop.Items) | "look" (an owned Shop.Cosmetics id)
 local selectedId = ""
 local busyUntil = 0
@@ -93,7 +103,6 @@ local CATEGORY_GLYPH: { [string]: string } = {
 	frame = "🖼️",
 	badge = "🏅",
 }
-local GOLD_GLYPH = "🪙"
 local ROBUX_TEXT = "R$"
 
 ---------------------------------------------------------------------------------------------
@@ -118,7 +127,7 @@ local function toast(text: string, icon: string?)
 end
 
 local function errText(err: string?): string
-	return (err and (UI.Errors :: any)[err]) or "Try again"
+	return (err and (UI.Errors :: any)[err]) or Text.get("tryAgain")
 end
 
 local function request(kind: number, arg: any): Types.RequestResult
@@ -224,13 +233,6 @@ local function forSale(item: Item): boolean
 		return (item.passId or 0) ~= 0
 	end
 	return (item.productId or 0) ~= 0
-end
-
-local function priceText(item: Item): string
-	if item.priceGold then
-		return string.format("%s %d", GOLD_GLYPH, item.priceGold)
-	end
-	return string.format("%s %d", ROBUX_TEXT, item.robux or 0)
 end
 
 local function heroOfCategory(category: string): string?
@@ -478,17 +480,17 @@ local function lookRow(id: string, order: number, owned: boolean)
 	if def == nil then
 		return
 	end
-	local row = Widgets.frame(looksFrame, "Look_" .. id, UDim2.new(1, 0, 0, LOOK_H), nil, Theme.Ink)
-	row.BackgroundTransparency = 0.5
+	local row = Widgets.frame(looksFrame, "Look_" .. id, UDim2.new(1, 0, 0, LOOK_H), nil, Theme.Arcade.Trough)
 	row.LayoutOrder = order
-	Widgets.corner(row, 0.2)
+	Widgets.cornerPx(row, UI.Arcade.corner.chip)
+	Widgets.outline(row, true)
 	looksTrove:Add(row)
 	local label = Widgets.label(
 		row,
 		"Name",
-		categoryGlyph(def.category) .. " " .. def.name,
+		categoryGlyph(def.category) .. " " .. Text.tr(def.name),
 		18,
-		UDim2.new(1, if owned then -130 else -16, 1, 0),
+		UDim2.new(1, if owned then -150 else -16, 1, 0),
 		UDim2.fromOffset(10, 0),
 		false
 	)
@@ -499,18 +501,15 @@ local function lookRow(id: string, order: number, owned: boolean)
 		return
 	end
 	local worn = isWorn(id)
-	local toy = Widgets.toyButton(
-		row,
-		"Wear",
-		UDim2.fromOffset(116, LOOK_H - 8),
-		UDim2.new(1, -122, 0, 2),
-		if worn then Theme.Disabled else Theme.Better,
-		if worn then "Take off" else "Wear",
-		18
-	)
-	toy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(toy.label)
-	looksTrove:Connect(toy.button.Activated, function()
+	local wearButton = ArcadeButton.new(row, {
+		name = "Wear",
+		size = UDim2.fromOffset(136, LOOK_H - 8),
+		position = UDim2.new(1, -140, 0, 4),
+		variant = if worn then "grey" else "green",
+		text = if worn then Text.get("takeOff") else Text.get("wear"),
+		textPx = 20,
+	})
+	looksTrove:Connect(wearButton.button.Activated, function()
 		wear(id)
 	end)
 end
@@ -522,10 +521,9 @@ local function drawDetail()
 		if def == nil then
 			return
 		end
-		detailName.Text = def.name
-		detailNote.Text = "Yours to wear!"
+		detailName.Text = Text.tr(def.name)
+		detailNote.Text = Text.get("yoursToWear")
 		lookRow(def.id, 1, true)
-		buyToy.button.Visible = false
 		showPreview({ def.id }, false)
 		return
 	end
@@ -533,34 +531,15 @@ local function drawDetail()
 	if item == nil then
 		return
 	end
-	detailName.Text = item.name
-	local owned = ownsItem(item)
-	buyToy.button.Visible = true
-	buyToy.label.TextColor3 = Theme.Ink
+	detailName.Text = Text.tr(item.name)
 	if item.kind == "stashTab" then
 		local n, max = boughtStashTabs(), item.max or Items.MaxBoughtStashTabs
-		detailNote.Text = string.format("+%d Stash slots each.  %d / %d", Items.StashTabSize, n, max)
-		if n >= max then
-			buyToy.setText(UI.Errors.maxReached)
-			buyToy.setColor(Theme.Disabled)
-		end
-	elseif owned then
-		detailNote.Text = "Owned ✓"
+		detailNote.Text = Text.tr(string.format("+%d Stash slots each.", Items.StashTabSize))
+			.. string.format("  %d / %d", n, max)
+	elseif ownsItem(item) then
+		detailNote.Text = Text.get("owned")
 	else
-		detailNote.Text = if item.kind == "pass" then "A thank-you. Looks only." else "A look. Never strength."
-	end
-	if item.kind ~= "stashTab" or boughtStashTabs() < (item.max or Items.MaxBoughtStashTabs) then
-		if owned then
-			buyToy.button.Visible = false
-		elseif not forSale(item) then
-			buyToy.setText("Not for sale yet")
-			buyToy.setColor(Theme.Disabled)
-		else
-			buyToy.setText("Buy  " .. priceText(item))
-			local p = ClientState.get()
-			local short = item.priceGold ~= nil and p ~= nil and p.gold < item.priceGold
-			buyToy.setColor(if short then Theme.Disabled elseif item.priceGold then Theme.Gold else Theme.Better)
-		end
+		detailNote.Text = Text.tr(if item.kind == "pass" then "A thank-you. Looks only." else "A look. Never strength.")
 	end
 	local looks: { string } = if type(item.cosmetics) == "table" then item.cosmetics else {}
 	for i, id in looks do
@@ -570,131 +549,159 @@ local function drawDetail()
 end
 
 ---------------------------------------------------------------------------------------------
--- Drawing: list
+-- Drawing: product cards (pooled per product)
 
-local function selectRow(kind: string, id: string)
+local function selectCard(kind: string, id: string)
 	selectedKind, selectedId = kind, id
-	for _, r in rows do
-		local on = r.kind == kind and r.id == id
-		r.toy.stroke.Color = if on then Theme.Cyan else Theme.Ink
-		r.toy.stroke.Thickness = if on then 4 else Theme.StrokePx
+	for _, cv in shown do
+		cv.card.setHighlight(cv.kind == kind and cv.id == id)
 	end
 	drawDetail()
 end
 
-local function addRow(kind: string, id: string, order: number, glyph: string, name: string): Row
-	local toy =
-		Widgets.toyButton(listScroll, kind .. "_" .. id, UDim2.new(1, -10, 0, ROW_H), nil, Theme.Parchment, "", 18)
-	toy.button.LayoutOrder = order
-	toy.label.Visible = false
-	rowsTrove:Add(toy.button)
-	local icon =
-		Widgets.label(toy.face, "Icon", glyph, 30, UDim2.fromOffset(50, ROW_H - 8), UDim2.fromOffset(6, 0), true)
-	icon.ZIndex = 4
-	local title = Widgets.label(toy.face, "Name", name, 20, UDim2.new(1, -170, 0, 30), UDim2.fromOffset(60, 6), true)
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.TextColor3 = Theme.TextOnParchment
-	title.TextTruncate = Enum.TextTruncate.AtEnd
-	title.TextWrapped = false
-	title.ZIndex = 4
-	Widgets.noStroke(title)
-	local sub = Widgets.label(toy.face, "Sub", "", 16, UDim2.new(1, -170, 0, 24), UDim2.fromOffset(60, 38), false)
-	sub.TextXAlignment = Enum.TextXAlignment.Left
-	sub.TextColor3 = Theme.TextOnParchment
-	sub.TextTruncate = Enum.TextTruncate.AtEnd
-	sub.TextWrapped = false
-	sub.ZIndex = 4
-	Widgets.noStroke(sub)
-	local price =
-		Widgets.label(toy.face, "Price", "", 20, UDim2.fromOffset(104, ROW_H - 8), UDim2.new(1, -110, 0, 0), true)
-	price.ZIndex = 4
-	local row: Row = { kind = kind, id = id, toy = toy, sub = sub, price = price }
-	table.insert(rows, row)
-	rowsTrove:Connect(toy.button.Activated, function()
+local function itemVariant(item: Item): string
+	if item.kind == "pass" then
+		return "red"
+	elseif item.kind == "stashTab" then
+		return "slate"
+	end
+	return if item.priceGold then "green" else "purple"
+end
+
+local function cardFor(kind: string, id: string): CardView?
+	local key = kind .. "_" .. id
+	local existing = cardsByKey[key]
+	if existing then
+		return existing
+	end
+	local item: Item? = if kind == "item" then (Shop.Items :: any)[id] else nil
+	local def = if kind == "look" then cosmetic(id) else nil
+	if item == nil and def == nil then
+		return nil
+	end
+	local card = RewardCard.new(if kind == "item" then itemsGrid else looksGrid, {
+		name = key,
+		size = UDim2.fromOffset(CARD_W, CARD_H),
+		variant = if item then itemVariant(item) else "purple",
+		label = Text.tr(if item then item.name else (def :: CosDef).name),
+		icon = if item then itemGlyph(item) else categoryGlyph((def :: CosDef).category),
+		iconScale = 0.46,
+	})
+	-- Room for the price button: the icon sits higher and the subtitle above the button.
+	card.icon.root.Position = UDim2.fromScale(0.5, 0.38)
+	card.subtitle.Position = UDim2.new(0, 6, 1, -BUY_H - 34)
+	card.subtitle.TextWrapped = false
+	local cv: CardView = { kind = kind, id = id, card = card, buy = nil }
+	trove:Connect(card.hit.Activated, function()
 		playSound("UIClick")
-		selectRow(kind, id)
+		selectCard(kind, id)
 	end)
-	return row
+	if item then
+		local product: Item = item
+		local buyButton = ArcadeButton.new(card.root, {
+			name = "Buy",
+			size = UDim2.new(1, -12, 0, BUY_H),
+			position = UDim2.new(0, 6, 1, -BUY_H - 6),
+			variant = "yellow",
+			text = Text.get("buy"),
+			textPx = 22,
+			price = "",
+			priceIcon = if product.priceGold then "gold" else "", -- Robux: "R$ 99" in the price text
+		})
+		buyButton.button.ZIndex = 11
+		trove:Connect(buyButton.button.Activated, function()
+			selectCard(kind, id)
+			buy(product)
+		end)
+		cv.buy = buyButton
+	end
+	cardsByKey[key] = cv
+	return cv
 end
 
-local function section(text: string, order: number)
-	local l = Widgets.label(listScroll, "Section" .. order, text, 20, UDim2.new(1, -10, 0, 28), nil, true)
-	l.TextXAlignment = Enum.TextXAlignment.Left
-	l.LayoutOrder = order
-	rowsTrove:Add(l)
-end
-
-local function robuxImage(parent: GuiObject)
-	-- The real Robux icon once it is uploaded; the "R$" text stays the fallback (id 0).
-	local image = AssetIds.content((AssetIds.Images :: any).IconRobux)
-	if image == nil then
+local function updateCard(cv: CardView)
+	local card = cv.card
+	if cv.kind == "look" then
+		card.setSubtitle(nil)
+		card.setFooter("label", Text.tr(if isWorn(cv.id) then "Wearing ✓" else "Yours"))
 		return
 	end
-	local img = Instance.new("ImageLabel")
-	img.Name = "Robux"
-	img.BackgroundTransparency = 1
-	img.Image = image
-	img.Size = UDim2.fromOffset(22, 22)
-	img.Position = UDim2.new(0, 0, 0.5, -11)
-	img.ZIndex = 5
-	img.Parent = parent
-end
-
-local function updateRow(r: Row)
-	if r.kind == "look" then
-		local worn = isWorn(r.id)
-		r.sub.Text = if worn then "Wearing ✓" else "Yours"
-		r.price.Text = ""
-		return
-	end
-	local item: Item = (Shop.Items :: any)[r.id]
+	local item: Item = (Shop.Items :: any)[cv.id]
+	local buyButton = cv.buy :: ArcadeButton.ArcadeButton
 	local owned = ownsItem(item)
 	if item.kind == "stashTab" then
-		r.sub.Text = string.format("+%d slots  ·  %d / %d", Items.StashTabSize, boughtStashTabs(), item.max or 4)
+		card.setSubtitle(
+			Text.tr(string.format("+%d slots", Items.StashTabSize))
+				.. string.format("  %d / %d", boughtStashTabs(), item.max or Items.MaxBoughtStashTabs)
+		)
 	elseif item.kind == "pass" then
 		local names: { string } = {}
 		for _, id in item.cosmetics or {} do
 			local def = cosmetic(id)
 			if def then
-				table.insert(names, def.name)
+				table.insert(names, Text.tr(def.name))
 			end
 		end
-		r.sub.Text = table.concat(names, ", ")
-	elseif owned then
-		local first = item.cosmetics and item.cosmetics[1]
-		r.sub.Text = if first and isWorn(first) then "Wearing ✓" else "Owned ✓"
+		card.setSubtitle(table.concat(names, ", "))
 	else
-		r.sub.Text = if item.priceGold then "Earn it with Gold" else "Looks only"
+		card.setSubtitle(Text.tr(if item.priceGold then "Earn it with Gold" else "Looks only"))
 	end
 	if owned then
-		r.price.Text = "✓"
-		r.price.TextColor3 = Theme.Better
-	elseif not forSale(item) then
-		r.price.Text = "Soon"
-		r.price.TextColor3 = Theme.Disabled
+		buyButton.button.Visible = false
+		local first = item.cosmetics and item.cosmetics[1]
+		local text = if item.kind == "stashTab"
+			then UI.Errors.maxReached
+			elseif first and isWorn(first) then "Wearing ✓"
+			else "Owned ✓"
+		card.setFooter("label", Text.tr(text))
+		return
+	end
+	card.setFooter("none")
+	buyButton.button.Visible = true
+	if not forSale(item) then
+		-- Still tappable: the tap explains "not for sale yet" (UI.Errors.notForSale).
+		buyButton.setVariant("grey")
+		buyButton.setText(Text.get("soon"))
+		buyButton.setPrice(nil)
+		return
+	end
+	buyButton.setText(Text.get("buy"))
+	if item.priceGold then
+		local p = ClientState.get()
+		local short = p ~= nil and p.gold < item.priceGold
+		-- Grey when you cannot afford it yet; the tap still answers with the server's reason.
+		buyButton.setVariant(if short then "grey" else "yellow")
+		buyButton.setPrice(Widgets.formatGrouped(item.priceGold))
 	else
-		r.price.Text = priceText(item)
-		r.price.TextColor3 = if item.priceGold then Theme.Gold else Theme.White
+		buyButton.setVariant("yellow")
+		buyButton.setPrice(ROBUX_TEXT .. " " .. Widgets.formatGrouped(item.robux or 0))
 	end
 end
 
+local function place(cv: CardView, order: number)
+	cv.card.root.LayoutOrder = order
+	cv.card.root.Visible = true
+	table.insert(shown, cv)
+	updateCard(cv)
+end
+
 local function rebuildList()
-	rowsTrove:Clean()
-	table.clear(rows)
+	table.clear(shown)
+	for _, cv in cardsByKey do
+		cv.card.root.Visible = false
+	end
 	local order = 0
-	order += 1
-	section("Always", order)
 	local robuxOk = robuxAllowed()
 	for _, item in sortedItems() do
-		-- Where paid items are not allowed, unowned Robux rows are not shown at all (owned ones stay
-		-- so their looks can still be worn).
+		-- Where paid items are not allowed, unowned Robux cards are not shown at all (owned ones
+		-- stay so their looks can still be worn).
 		if isRobuxItem(item) and not robuxOk and not ownsItem(item) then
 			continue
 		end
-		order += 1
-		local r = addRow("item", item.id, order, itemGlyph(item), item.name)
-		if isRobuxItem(item) then
-			robuxImage(r.price)
+		local cv = cardFor("item", item.id)
+		if cv then
+			order += 1
+			place(cv, order)
 		end
 	end
 	-- Looks earned outside the Shop (gifts, climb milestones, Founder, Premium, level badge).
@@ -711,71 +718,101 @@ local function rebuildList()
 	table.sort(earned, function(a: CosDef, b: CosDef)
 		return a.name < b.name
 	end)
-	if #earned > 0 then
-		order += 1
-		section("Your looks", order)
-		for _, def in earned do
+	for _, def in earned do
+		local cv = cardFor("look", def.id)
+		if cv then
 			order += 1
-			addRow("look", def.id, order, categoryGlyph(def.category), def.name)
+			place(cv, order)
 		end
 	end
-	for _, r in rows do
-		updateRow(r)
-	end
+	looksTitle.Visible = #earned > 0
+	looksGrid.Visible = #earned > 0
 end
 
 refresh = function()
 	if not menu.isOpen() then
 		return
 	end
-	-- The balance next to the title: kids need it to know what they can afford (playtest 2026-12-01).
+	-- Your Gold in the banner: kids need it to know what they can afford (playtest 2026-12-01).
 	local profile = ClientState.get()
-	menu.title.Text = if profile then string.format("SHOP   %s %d", GOLD_GLYPH, profile.gold) else "SHOP"
+	if profile then
+		menu.setStatus("🪙", Widgets.formatGrouped(profile.gold))
+	else
+		menu.setStatus(nil)
+	end
 	rebuildList()
 	local exists = false
-	for _, r in rows do
-		if r.kind == selectedKind and r.id == selectedId then
+	for _, cv in shown do
+		if cv.kind == selectedKind and cv.id == selectedId then
 			exists = true
 		end
 	end
-	if not exists and rows[1] then
-		selectedKind, selectedId = rows[1].kind, rows[1].id
+	if not exists and shown[1] then
+		selectedKind, selectedId = shown[1].kind, shown[1].id
 	end
-	selectRow(selectedKind, selectedId)
+	selectCard(selectedKind, selectedId)
 end
 
 ---------------------------------------------------------------------------------------------
 -- Build
 
 local function applyLayout(compact: boolean)
-	-- Phones: preview on top, list below. Wider screens: list left, preview right.
+	-- Phones: preview on top, cards below. Wider screens: cards left, preview right.
 	if compact then
-		detail.Size = UDim2.new(1, 0, 0.5, -GAP / 2)
+		detail.Size = UDim2.new(1, 0, 0.42, -GAP / 2)
 		detail.Position = UDim2.new()
-		listScroll.Size = UDim2.new(1, 0, 0.5, -GAP / 2)
-		listScroll.Position = UDim2.new(0, 0, 0.5, GAP / 2)
-		viewport.Size = UDim2.new(0.42, 0, 1, -70)
-		looksFrame.Position = UDim2.new(0.44, 0, 0, 64)
-		looksFrame.Size = UDim2.new(0.56, 0, 1, -140)
+		listScroll.Size = UDim2.new(1, 0, 0.58, -GAP / 2)
+		listScroll.Position = UDim2.new(0, 0, 0.42, GAP / 2)
+		viewport.Size = UDim2.new(0.4, 0, 1, -8)
+		viewport.Position = UDim2.fromOffset(4, 4)
+		detailName.Position = UDim2.new(0.42, 0, 0, 6)
+		detailName.Size = UDim2.new(0.58, -8, 0, 32)
+		detailNote.Position = UDim2.new(0.42, 0, 0, 38)
+		detailNote.Size = UDim2.new(0.58, -8, 0, 26)
+		looksFrame.Position = UDim2.new(0.42, 0, 0, 70)
+		looksFrame.Size = UDim2.new(0.58, -8, 1, -76)
 	else
-		listScroll.Size = UDim2.new(0.52, -GAP / 2, 1, 0)
+		listScroll.Size = UDim2.new(0.6, -GAP / 2, 1, 0)
 		listScroll.Position = UDim2.new()
-		detail.Size = UDim2.new(0.48, -GAP / 2, 1, 0)
-		detail.Position = UDim2.new(0.52, GAP / 2, 0, 0)
-		viewport.Size = UDim2.fromScale(1, 0.45)
-		looksFrame.Position = UDim2.new(0, 0, 0.45, 70)
-		looksFrame.Size = UDim2.new(1, 0, 0.55, -150)
+		detail.Size = UDim2.new(0.4, -GAP / 2, 1, 0)
+		detail.Position = UDim2.new(0.6, GAP / 2, 0, 0)
+		viewport.Size = UDim2.new(1, -8, 0.45, 0)
+		viewport.Position = UDim2.fromOffset(4, 4)
+		detailName.Position = UDim2.new(0, 8, 0.45, 8)
+		detailName.Size = UDim2.new(1, -16, 0, 32)
+		detailNote.Position = UDim2.new(0, 8, 0.45, 40)
+		detailNote.Size = UDim2.new(1, -16, 0, 26)
+		looksFrame.Position = UDim2.new(0, 8, 0.45, 72)
+		looksFrame.Size = UDim2.new(1, -16, 0.55, -80)
 	end
+end
+
+local function grid(name: string, order: number): Frame
+	local f = Widgets.frame(listScroll, name, UDim2.new(1, -12, 0, 0))
+	f.AutomaticSize = Enum.AutomaticSize.Y
+	f.LayoutOrder = order
+	local g = Instance.new("UIGridLayout")
+	g.CellSize = UDim2.fromOffset(CARD_W, CARD_H)
+	g.CellPadding = UDim2.fromOffset(GAP + 4, GAP + 4) -- room for the yellow highlight frame
+	g.SortOrder = Enum.SortOrder.LayoutOrder
+	g.Parent = f
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 6)
+	pad.PaddingLeft = UDim.new(0, 6)
+	pad.PaddingBottom = UDim.new(0, 6)
+	pad.Parent = f
+	return f
 end
 
 local function build()
 	menu = Menu.new({
 		name = "Shop",
-		title = "SHOP",
+		title = Text.get("shop"),
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,
 		controller = controller,
+		icon = "shop",
 	}, trove)
 
 	local scroll = Instance.new("ScrollingFrame")
@@ -786,17 +823,27 @@ local function build()
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
 	scroll.ScrollBarThickness = 6
+	scroll.ScrollBarImageColor3 = Theme.Arcade.SlateTop
 	scroll.Selectable = false
 	scroll.Parent = menu.body
 	listScroll = scroll
 	local list = Instance.new("UIListLayout")
 	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Padding = UDim.new(0, 8)
+	list.Padding = UDim.new(0, 6)
 	list.Parent = scroll
 
-	detail = Widgets.frame(menu.body, "Detail", UDim2.fromScale(0.5, 1), nil, Theme.Ink)
-	detail.BackgroundTransparency = 0.5
-	Widgets.corner(detail, 0.06)
+	itemsGrid = grid("Items", 1)
+	looksTitle =
+		Widgets.label(scroll, "LooksTitle", Text.get("yourLooks"), 22, UDim2.new(1, -12, 0, SECTION_H), nil, true)
+	looksTitle.TextXAlignment = Enum.TextXAlignment.Left
+	looksTitle.LayoutOrder = 2
+	looksTitle.Visible = false
+	looksGrid = grid("Looks", 3)
+	looksGrid.Visible = false
+
+	detail = Widgets.frame(menu.body, "Detail", UDim2.fromScale(0.4, 1), nil, Theme.Arcade.Trough)
+	Widgets.cornerPx(detail, UI.Arcade.corner.card)
+	Widgets.outline(detail)
 
 	local vp = Instance.new("ViewportFrame")
 	vp.Name = "Preview"
@@ -818,13 +865,15 @@ local function build()
 	plateLabel.BackgroundTransparency = 0
 	plateLabel.TextColor3 = Theme.Ink
 	Widgets.noStroke(plateLabel)
-	Widgets.corner(plateLabel, 0.4)
-	Widgets.stroke(plateLabel, 2)
+	Widgets.cornerPx(plateLabel, UI.Arcade.corner.chip)
+	Widgets.outline(plateLabel, true)
 	plateLabel.Visible = false
 
-	detailName = Widgets.label(detail, "Name", "", 24, UDim2.new(1, -16, 0, 30), UDim2.new(0, 8, 0.45, 4), true)
-	detailNote = Widgets.label(detail, "Note", "", 18, UDim2.new(1, -16, 0, 26), UDim2.new(0, 8, 0.45, 36), false)
-	detailNote.TextColor3 = Theme.Gold
+	detailName = Widgets.label(detail, "Name", "", 26, UDim2.new(1, -16, 0, 32), nil, true)
+	detailName.TextWrapped = false
+	Widgets.fit(detailName, detailName.TextSize)
+	detailNote = Widgets.label(detail, "Note", "", 18, UDim2.new(1, -16, 0, 26), nil, false)
+	detailNote.TextColor3 = Theme.Arcade.GoldText
 
 	looksFrame = Widgets.frame(detail, "Looks", UDim2.new(1, -16, 0, 100))
 	local looksList = Instance.new("UIListLayout")
@@ -832,31 +881,7 @@ local function build()
 	looksList.Padding = UDim.new(0, 6)
 	looksList.Parent = looksFrame
 
-	buyToy =
-		Widgets.toyButton(detail, "Buy", UDim2.new(1, -16, 0, 64), UDim2.new(0, 8, 1, -72), Theme.Better, "Buy", 26)
-	Widgets.noStroke(buyToy.label)
-	trove:Connect(buyToy.button.Activated, function()
-		local item = (Shop.Items :: any)[selectedId]
-		if selectedKind == "item" and item then
-			buy(item)
-		end
-	end)
-
-	-- Compact mode moves the name/note next to the smaller preview.
-	trove:Add(menu.onLayout(function(compact: boolean)
-		applyLayout(compact)
-		if compact then
-			detailName.Position = UDim2.new(0.44, 0, 0, 4)
-			detailName.Size = UDim2.new(0.56, -8, 0, 30)
-			detailNote.Position = UDim2.new(0.44, 0, 0, 34)
-			detailNote.Size = UDim2.new(0.56, -8, 0, 26)
-		else
-			detailName.Position = UDim2.new(0, 8, 0.45, 4)
-			detailName.Size = UDim2.new(1, -16, 0, 30)
-			detailNote.Position = UDim2.new(0, 8, 0.45, 36)
-			detailNote.Size = UDim2.new(1, -16, 0, 26)
-		end
-	end))
+	trove:Add(menu.onLayout(applyLayout))
 	applyLayout(false)
 
 	trove:Add(menu.onClosed(function()
@@ -888,8 +913,9 @@ function ShopController.open()
 	refresh()
 	menu.openTrove:Connect(RunService.Heartbeat, stepPreview)
 	local Input = controller("InputController")
-	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" and rows[1] then
-		GuiService.SelectedObject = rows[1].toy.button
+	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" and shown[1] then
+		local first = shown[1]
+		GuiService.SelectedObject = if first.buy and first.buy.button.Visible then first.buy.button else first.card.hit
 	end
 	if not firstOpenSent and not ClientState.firstOpenDone(Protocol.FirstOpen.Shop) then
 		firstOpenSent = true

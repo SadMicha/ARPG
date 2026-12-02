@@ -1,5 +1,6 @@
 --!strict
--- Minimap (05 §4, ARCHITECTURE §6.20): a north-up square in the top-right corner during zone runs.
+-- Minimap (05 §4, ARCHITECTURE §6.20): a north-up square in the top-right corner during zone runs,
+-- framed like the rest of the "Chunky Arcade" HUD (dark trough, Ink outline, soft stripes).
 -- It is centred on your hero and shows the current and next room outlines (ZoneStart rooms +
 -- Room), the golden trail to the next door (GoldenTrail), you (cyan), allies (party colors),
 -- enemies as small dots (EntityRenderer.getAll), Legendary stars and Quick Chat pings
@@ -35,7 +36,7 @@ local Scale = require(UIFolder.Scale)
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local EDGE = 16 -- same safe-area margin as the HUD
-local TOP_OFFSET = 72 + 12 -- below the HUD Bag button (72 px) in the top-right corner
+local TOP_OFFSET = 72 + 12 -- below the top-right icon row (the Settings gear and Quick Chat line up there)
 local REFRESH = 1 / 20 -- seconds between redraws (dots move smoothly enough, no per-frame work)
 local MAX_ENEMY_DOTS = 60
 local MAX_ALLY_DOTS = 3
@@ -506,11 +507,14 @@ local function build()
 	root = Widgets.frame(canvas, "Minimap", UDim2.fromOffset(size, size + METER_H + 8))
 	root.Position = UDim2.new(1, -EDGE - size, 0, EDGE + TOP_OFFSET)
 
-	mapFrame = Widgets.frame(root, "Map", UDim2.fromOffset(size, size), nil, Theme.Ink)
-	mapFrame.BackgroundTransparency = 0.35
+	-- "Chunky Arcade" frame (UI_STYLE §1): a dark trough with the 4 px Ink outline, the window
+	-- corner and soft stripes; the room outlines and dots draw over it.
+	mapFrame = Widgets.frame(root, "Map", UDim2.fromOffset(size, size), nil, Theme.Arcade.Trough)
+	mapFrame.BackgroundTransparency = 0.2
 	mapFrame.ClipsDescendants = true
-	Widgets.corner(mapFrame, 0.08)
-	Widgets.stroke(mapFrame, 3)
+	Widgets.cornerPx(mapFrame, UI.Arcade.corner.window)
+	Widgets.outline(mapFrame)
+	Widgets.stripes(mapFrame)
 
 	outlineNext = outline("NextRoom", 0.6, 1)
 	outlineCurrent = outline("CurrentRoom", 0.1, 2)
@@ -538,7 +542,7 @@ local function build()
 	selfDot.Position = UDim2.fromScale(0.5, 0.5)
 	selfDot.ZIndex = 7
 	Widgets.corner(selfDot, 0.5)
-	Widgets.stroke(selfDot, 2)
+	Widgets.stroke(selfDot, 2, Theme.Arcade.Ink)
 	selfArrow = Widgets.label(mapFrame, "Facing", "▲", 14, UDim2.fromOffset(26, 26), nil, true)
 	selfArrow.AnchorPoint = Vector2.new(0.5, 0.5)
 	selfArrow.Position = UDim2.fromScale(0.5, 0.5)
@@ -556,10 +560,11 @@ local function build()
 		true
 	)
 	floorChip.BackgroundColor3 = Color.fromHex(Palette.PrismClimb.Dominant)
-	floorChip.BackgroundTransparency = 0.15
+	floorChip.BackgroundTransparency = 0.05
 	floorChip.ZIndex = 10
 	floorChip.Visible = false
-	Widgets.corner(floorChip, 0.4)
+	Widgets.cornerPx(floorChip, UI.Arcade.corner.chip)
+	Widgets.stroke(floorChip, 2, Theme.Arcade.Ink)
 
 	-- Transparent hit area over the map for the long-press ping.
 	local hit = Instance.new("TextButton")

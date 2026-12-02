@@ -15,11 +15,52 @@ local UI = {
 		spacing = 12,
 		joystickArea = 0.4, -- left 40% of the screen
 	},
-	ButtonCorner = 0.25,
+	ButtonCorner = 0.25, -- round-ish corners (scale) for old callers; Arcade buttons use Arcade.corner
 	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
-	ButtonBasePx = 4,
-	PressDropPx = 3,
+	ButtonBasePx = 5, -- the darker lip under every button face
+	PressDropPx = 4, -- the face drops into its lip when pressed
 	PressBounce = 0.1,
+
+	-- Viewport height (px) where the UI scale is 1 on PC/console, and the extra TV boost (Scale).
+	ScaleTuning = { referenceHeight = 720, tenFootBoost = 1.15 },
+
+	-- "Chunky Arcade" kit metrics (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md). Pixels are phone points.
+	Arcade = {
+		outlinePx = 4, -- panels, windows, cards, tiles, bars
+		outlineSmallPx = 3, -- buttons, chips, badges
+		corner = { window = 10, card = 8, button = 10, tile = 8, chip = 6 },
+		stripeTransparency = 0.94, -- white stripes over slate
+		stripeTransparencyBright = 0.88, -- white stripes over banners and cards
+		stripePeriods = 9, -- soft 45° stripes per overlay (NumberSequence holds at most 20 keypoints)
+		textStrokeRatio = 0.08, -- title stroke = 8% of the text size...
+		textStrokeMinPx = 2, -- ...never thinner than this
+		bodyStrokePx = 1.5,
+		hoverGrow = 1.05, -- PC hover scale on buttons and tiles
+		glossTransparency = 0.7,
+		dimTransparency = 0.45, -- claimed / locked overlays on cards
+		minTouchPx = 56, -- touch targets (05 §7)
+
+		window = {
+			bannerPx = 64, -- title banner height (the red X is a square of this size)
+			iconPx = 84, -- big icon overlapping the banner's left end
+			iconTilt = -8, -- degrees
+			titlePx = 34,
+			statusPx = 22,
+			pad = 14,
+			bodyGap = 12,
+			phoneMargin = 0, -- phones: full-screen windows (05 §5)
+		},
+		button = { textPx = 26, pricePx = 20, priceRowPx = 22 },
+		card = { labelPx = 20, footerPx = 24, footerH = 56, highlightPx = 3, chipPx = 30 },
+		tile = { size = 92, labelPx = 18, timerPx = 16 },
+		badge = { size = 28, textPx = 20, bobPx = 3, bobSeconds = 0.6 },
+		tabs = { height = 56, textPx = 22, gap = 8, minWidth = 120 },
+		progress = { height = 30, textPx = 20 },
+		chip = { size = 64, amountPx = 18 },
+		pill = { height = 48, coinPx = 64, textPx = 30, minWidth = 170 },
+		stageTrack = { smallNode = 46, bigNode = 72, dots = 3, numberPx = 22, bigNumberPx = 34, gap = 10 },
+		bossBar = { width = 440, height = 40, portraitPx = 60, textPx = 20, titlePx = 28 },
+	},
 
 	Cooldown = { bigNumberBelow = 3 }, -- show a big number for the last 3 s
 

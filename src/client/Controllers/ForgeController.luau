@@ -34,12 +34,17 @@ local ItemInfo = require(UIFolder.ItemInfo)
 local Menu = require(UIFolder.Menu)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
 local Text = require(UIFolder.Text)
+local ArcadeButton = require(UIFolder.ArcadeButton)
 
 type Item = Types.Item
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local LIST_W = 360
-local ROW_H = 52
+local ROW_H = 64
+local ROW_TILE = 54 -- outlined rarity tile at the left of each row
+local UPGRADE_H = 84 -- the one big yellow button
+local SELL_H = 56
+local SHORT_ROW_H = 64 -- Upgrade + Sell side by side on short screens
 local HEADER_ROW_H = 28
 local GAP = 12
 local BUSY_TIMEOUT = 3 -- seconds to wait for ItemUpgraded before the button works again
@@ -50,11 +55,9 @@ type Row = {
 	button: TextButton,
 	face: Frame,
 	stroke: UIStroke,
-	marker: TextLabel,
-	icon: TextLabel,
+	tile: ItemInfo.ItemTile,
 	name: TextLabel,
 	power: TextLabel,
-	lock: TextLabel,
 	itemId: number,
 }
 
@@ -69,15 +72,17 @@ local headers: { [string]: TextLabel } = {}
 local rows: { Row } = {}
 local entries: { Entry } = {}
 local card: Frame
-local goldLabel: TextLabel
+local cardFill: UIGradient
+local statsBox: Frame
+local cardTop = 0 -- y where the stats box starts
 local cardName: TextLabel
 local cardInfo: TextLabel
 local cardLegend: TextLabel
 local cardPower: TextLabel
 local cardStats: TextLabel
 local cardNote: TextLabel
-local upgradeToy: Widgets.ToyButton
-local sellToy: Widgets.ToyButton
+local upgradeButton: ArcadeButton.ArcadeButton
+local sellButton: ArcadeButton.ArcadeButton
 local emptyLabel: TextLabel
 
 local selectedId = 0
@@ -185,6 +190,13 @@ end
 
 local selectItem: (id: number) -> () -- forward declaration
 
+local function paintRowOutline(row: Row, focused: boolean)
+	local selected = row.itemId ~= 0 and row.itemId == selectedId
+	row.stroke.Color = if focused then Theme.White elseif selected then Theme.Arcade.Highlight else Theme.Arcade.Ink
+	row.stroke.Thickness = if focused or selected then UI.Arcade.outlinePx else UI.Arcade.outlineSmallPx
+end
+
+-- A list row: slate striped strip with an outlined rarity tile, the name and ⚡ Power.
 local function newRow(): Row
 	local button = Instance.new("TextButton")
 	button.Name = "Row"
@@ -193,46 +205,49 @@ local function newRow(): Row
 	button.BackgroundTransparency = 1
 	button.Size = UDim2.new(1, -10, 0, ROW_H)
 	button.Selectable = true
-	local face = Widgets.frame(button, "Face", UDim2.new(1, 0, 1, -4), nil, Theme.Panel)
-	Widgets.corner(face, 0.2)
-	local stroke = Widgets.stroke(face, 2)
-	local marker = Widgets.label(face, "Marker", "", 14, UDim2.fromOffset(30, 16), UDim2.fromOffset(4, 2), true)
-	marker.TextXAlignment = Enum.TextXAlignment.Left
-	local icon = Widgets.label(face, "Icon", "", 24, UDim2.fromOffset(40, ROW_H - 4), UDim2.fromOffset(6, 0), true)
-	local name = Widgets.label(face, "Name", "", 18, UDim2.new(1, -150, 1, 0), UDim2.fromOffset(48, 0), true)
+	local face = Widgets.frame(button, "Face", UDim2.new(1, -4, 1, -6), UDim2.fromOffset(2, 3), Theme.White)
+	Widgets.cornerPx(face, UI.Arcade.corner.card)
+	local stroke = Widgets.outline(face, true)
+	Widgets.fill(face, Theme.card("slate"))
+	Widgets.stripes(face)
+	local tile = ItemInfo.tile(face, "Tile", 26)
+	tile.button.Size = UDim2.fromOffset(ROW_TILE - 8, ROW_TILE - 8)
+	tile.button.AnchorPoint = Vector2.new(0, 0.5)
+	tile.button.Position = UDim2.new(0, 4, 0.5, 0)
+	tile.button.Selectable = false
+	local name =
+		Widgets.label(face, "Name", "", 18, UDim2.new(1, -ROW_TILE - 96, 1, 0), UDim2.fromOffset(ROW_TILE + 2, 0), true)
 	name.TextXAlignment = Enum.TextXAlignment.Left
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextWrapped = false
-	local power = Widgets.label(face, "Power", "", 18, UDim2.fromOffset(80, ROW_H - 4), UDim2.new(1, -100, 0, 0), true)
-	power.TextColor3 = Theme.Gold
+	name.ZIndex = 3
+	local power = Widgets.label(face, "Power", "", 18, UDim2.fromOffset(84, ROW_H - 6), UDim2.new(1, -92, 0, 0), true)
+	power.TextColor3 = Theme.Arcade.GoldText
 	power.TextXAlignment = Enum.TextXAlignment.Right
-	local lock =
-		Widgets.label(face, "Lock", Glyphs.ActionIcon.lock, 14, UDim2.fromOffset(20, 20), UDim2.new(1, -20, 0, 0), true)
-	lock.Visible = false
+	power.ZIndex = 3
 	local row: Row = {
 		button = button,
 		face = face,
 		stroke = stroke,
-		marker = marker,
-		icon = icon,
+		tile = tile,
 		name = name,
 		power = power,
-		lock = lock,
 		itemId = 0,
 	}
-	trove:Connect(button.Activated, function()
+	local function onTap()
 		if row.itemId ~= 0 then
 			playSound("UIClick")
 			selectItem(row.itemId)
 		end
-	end)
+	end
+	-- The tile is a button of its own (it sits over the row), so both select the row.
+	trove:Connect(button.Activated, onTap)
+	trove:Connect(tile.button.Activated, onTap)
 	trove:Connect(button.SelectionGained, function()
-		stroke.Color = Theme.Cyan
-		stroke.Thickness = 4
+		paintRowOutline(row, true)
 	end)
 	trove:Connect(button.SelectionLost, function()
-		stroke.Thickness = 2
-		stroke.Color = if row.itemId == selectedId then Theme.Cyan else Theme.Ink
+		paintRowOutline(row, false)
 	end)
 	return row
 end
@@ -256,54 +271,87 @@ local function buildList()
 		local text = if key == "worn" then "WORN" elseif key == "bag" then "BAG" else "STASH"
 		local h = Widgets.label(list, "Header_" .. key, text, 18, UDim2.new(1, -10, 0, HEADER_ROW_H), nil, true)
 		h.TextXAlignment = Enum.TextXAlignment.Left
-		h.TextColor3 = Theme.Cyan
+		h.TextColor3 = Theme.Arcade.GoldText
 		headers[key] = h
 	end
 	emptyLabel = Widgets.label(list, "Empty", Text.get("forgeEmpty"), 18, UDim2.new(1, -10, 0, 40), nil, false)
 	emptyLabel.Visible = false
 end
 
+-- The compare card: a purple striped item card (UI_STYLE §6) with the next level's numbers, then
+-- the one big yellow Upgrade button with its price row, and Sell under it.
 local function buildCard()
-	card = Widgets.panel(menu.body, "Card", UDim2.new(1, -(LIST_W + GAP), 1, 0), UDim2.fromOffset(LIST_W + GAP, 0))
-	card.BackgroundColor3 = Theme.Parchment
-	card.BackgroundTransparency = 0
+	card = Widgets.frame(menu.body, "Card", UDim2.new(1, -(LIST_W + GAP), 1, 0), UDim2.fromOffset(LIST_W + GAP, 0))
+	card.BackgroundColor3 = Theme.White
+	Widgets.cornerPx(card, UI.Arcade.corner.card)
+	Widgets.outline(card)
+	cardFill = Widgets.fill(card, Theme.card("purple"))
+	Widgets.stripes(card, UI.Arcade.stripeTransparencyBright)
+	Widgets.onRepaint(card, function()
+		cardFill.Color = Theme.sequence(Theme.card("purple"))
+	end)
 	local y = 10
-	cardName = Widgets.label(card, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, y), true)
-	y += 32
-	cardInfo = Widgets.label(card, "Info", "", 17, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, y), false)
-	cardInfo.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(cardInfo)
+	cardName = Widgets.label(card, "Name", "", 28, UDim2.new(1, -20, 0, 34), UDim2.fromOffset(10, y), true)
+	cardName.TextWrapped = false
+	Widgets.fit(cardName, cardName.TextSize)
+	y += 34
+	cardInfo = Widgets.label(card, "Info", "", 18, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, y), false)
 	y += 24
-	cardLegend = Widgets.label(card, "Legendary", "", 17, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), false)
+	cardLegend = Widgets.label(card, "Legendary", "", 18, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), false)
 	cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
 	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
 	y += 40
 	cardPower = Widgets.label(card, "Power", "", 30, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), true)
-	cardPower.TextColor3 = Theme.Gold
+	cardPower.TextColor3 = Theme.Arcade.GoldText
 	y += 42
-	cardStats = Widgets.label(card, "Stats", "", 19, UDim2.new(1, -20, 0, 84), UDim2.fromOffset(10, y), false)
-	cardStats.TextColor3 = Theme.TextOnParchment
+	-- Stat lines on a dark inset so the green "→ +43" reads on the purple stripes.
+	cardTop = y
+	local inset = Widgets.frame(
+		card,
+		"StatsBox",
+		UDim2.new(1, -20, 1, -(y + UPGRADE_H + SELL_H + 52)),
+		UDim2.fromOffset(10, y),
+		Theme.Arcade.Trough
+	)
+	inset.BackgroundTransparency = 0.25
+	inset.ZIndex = 2
+	Widgets.cornerPx(inset, UI.Arcade.corner.chip)
+	Widgets.outline(inset, true)
+	statsBox = inset
+	cardStats = Widgets.label(inset, "Stats", "", 19, UDim2.new(1, -16, 1, -8), UDim2.fromOffset(8, 4), false)
 	cardStats.TextYAlignment = Enum.TextYAlignment.Top
 	cardStats.TextXAlignment = Enum.TextXAlignment.Left
 	cardStats.RichText = true
-	Widgets.noStroke(cardStats)
-	cardNote = Widgets.label(card, "Note", "", 18, UDim2.new(1, -20, 0, 26), UDim2.new(0, 10, 1, -150), false)
-	cardNote.TextColor3 = Theme.TextOnParchment
-	Widgets.noStroke(cardNote)
-
-	upgradeToy = Widgets.toyButton(
+	cardStats.ZIndex = 3
+	cardNote = Widgets.label(
 		card,
-		"Upgrade",
-		UDim2.new(1, -20, 0, 72),
-		UDim2.new(0, 10, 1, -126),
-		Theme.Better,
-		"Upgrade",
-		28
+		"Note",
+		"",
+		18,
+		UDim2.new(1, -20, 0, 26),
+		UDim2.new(0, 10, 1, -(UPGRADE_H + SELL_H + 46)),
+		false
 	)
-	sellToy =
-		Widgets.toyButton(card, "Sell", UDim2.fromOffset(170, 40), UDim2.new(1, -180, 1, -46), Theme.Gold, "Sell", 18)
-	sellToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(sellToy.label)
+	cardNote.TextColor3 = Theme.Arcade.GoldText
+
+	upgradeButton = ArcadeButton.new(card, {
+		name = "Upgrade",
+		size = UDim2.new(1, -20, 0, UPGRADE_H),
+		position = UDim2.new(0, 10, 1, -(UPGRADE_H + SELL_H + 16)),
+		variant = "yellow",
+		text = Text.get("upgrade"),
+		textPx = 32,
+		price = "0",
+	})
+	sellButton = ArcadeButton.new(card, {
+		name = "Sell",
+		size = UDim2.fromOffset(200, SELL_H),
+		position = UDim2.new(1, -210, 1, -(SELL_H + 8)),
+		variant = "blue",
+		text = Text.get("sell"),
+		textPx = 20,
+		price = "0",
+	})
 	confirm = ConfirmDialog.new(menu.canvas, trove)
 end
 
@@ -312,18 +360,12 @@ end
 
 local function paintRow(row: Row, item: Item)
 	row.itemId = item.id
-	local color = Theme.rarityColor(item.r)
-	row.face.BackgroundColor3 = Theme.darken(color, 0.55)
-	row.marker.Text = Theme.RarityMarkerText[item.r] or ""
-	row.marker.TextColor3 = color
-	row.icon.Text = Glyphs.SlotIcon[ItemInfo.slot(item)] or "?"
+	row.tile.paint(item, false)
+	row.tile.button.Selectable = false -- the row is the gamepad stop
 	row.name.Text = ItemInfo.name(item)
-	row.name.TextColor3 = color
+	row.name.TextColor3 = Theme.rarityColor(item.r)
 	row.power.Text = Glyphs.ActionIcon.power .. " " .. tostring(ItemInfo.power(item))
-	row.lock.Visible = item.lk == true
-	local selected = item.id == selectedId
-	row.stroke.Color = if selected then Theme.Cyan else Theme.Ink
-	row.stroke.Thickness = if selected then 4 else 2
+	paintRowOutline(row, false)
 end
 
 local function refreshList()
@@ -384,18 +426,18 @@ end
 local function refreshCard()
 	local entry = findEntry(selectedId)
 	local profile = ClientState.get()
-	goldLabel.Text = Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(gold())
+	menu.setStatus(nil, Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(gold()))
 	if entry == nil or profile == nil then
 		card.Visible = false
 		return
 	end
 	card.Visible = true
 	local item = entry.item
-	local color = Theme.rarityColor(item.r)
 	cardName.Text = ItemInfo.name(item)
-	cardName.TextColor3 = color
+	cardName.TextColor3 = Theme.Text
 	local rarityDef = Items.Rarities[item.r]
 	local whereText = if entry.where == "worn" then "Worn" elseif entry.where == "bag" then "Bag" else "Stash"
+	cardInfo.TextColor3 = Theme.rarityColor(item.r)
 	cardInfo.Text = string.format(
 		"%s %s · %s · %s",
 		Theme.RarityMarkerText[item.r] or "",
@@ -425,30 +467,36 @@ local function refreshCard()
 	local free = cost == 0
 	local inHub = ClientState.inHub()
 	local busy = os.clock() < busyUntil
+	-- Yellow while it can work; grey (still tappable, so a tap explains why) at the cap or when
+	-- Gold is short. The price row shows the cost; the first upgrade says Free!
+	local affordable = gold() >= cost
 	if not canRise then
-		upgradeToy.setText(Text.get("upgrade"))
-		upgradeToy.setColor(Theme.Disabled)
+		upgradeButton.setText(Text.get("upgrade"))
+		upgradeButton.setPrice(nil)
+		upgradeButton.setVariant("grey")
 		cardNote.Text = Text.tr(UI.Toasts.maxItemLevel)
 	elseif free then
-		upgradeToy.setText(Text.get("upgradeFree"))
-		upgradeToy.setColor(Theme.Better)
+		upgradeButton.setText(Text.get("upgradeFree"))
+		upgradeButton.setPrice(nil)
+		upgradeButton.setVariant("yellow")
 		cardNote.Text = Text.tr(UI.Toasts.freeUpgrade)
 	else
-		upgradeToy.setText(Text.f("upgradeCost", Glyphs.ActionIcon.gold, Damage.formatShort(cost)))
-		upgradeToy.setColor(if gold() >= cost then Theme.Better else Theme.Disabled)
-		cardNote.Text = if gold() >= cost then "" else Text.tr(UI.Toasts.notEnoughGold)
+		upgradeButton.setText(Text.get("upgrade"))
+		upgradeButton.setPrice(Damage.formatShort(cost))
+		upgradeButton.setVariant(if affordable then "yellow" else "grey")
+		cardNote.Text = if affordable then "" else Text.tr(UI.Toasts.notEnoughGold)
 	end
 	if not inHub then
 		cardNote.Text = Text.tr(UI.Toasts.hubOnly)
 	end
-	upgradeToy.button.Active = canRise and not busy
+	upgradeButton.button.Active = canRise and not busy
 
 	local canSell = entry.where ~= "worn" and ClientState.isUnlocked("sell")
-	sellToy.button.Visible = canSell
+	sellButton.button.Visible = canSell
 	if canSell then
 		local price = LootRoll.sellPrice(item.r, item.il, Items.SellPrice)
-		sellToy.setText(Text.f("sellFor", Damage.formatShort(price)))
-		sellToy.setColor(if item.lk then Theme.Disabled else Theme.Gold)
+		sellButton.setPrice(Damage.formatShort(price))
+		sellButton.setVariant(if item.lk then "grey" else "blue")
 	end
 end
 
@@ -456,9 +504,7 @@ selectItem = function(id: number)
 	selectedId = id
 	for _, row in rows do
 		if row.itemId ~= 0 then
-			local selected = row.itemId == id
-			row.stroke.Color = if selected then Theme.Cyan else Theme.Ink
-			row.stroke.Thickness = if selected then 4 else 2
+			paintRowOutline(row, false)
 		end
 	end
 	refreshCard()
@@ -518,7 +564,7 @@ local function upgrade()
 	local cost = costOf(item)
 	if gold() < cost then
 		playSound("UIInvalid")
-		Widgets.wiggle(upgradeToy.button)
+		Widgets.wiggle(upgradeButton.button)
 		toast(UI.Toasts.notEnoughGold, "gold")
 		return
 	end
@@ -603,7 +649,7 @@ function ForgeController.open()
 	refreshAll()
 	if simple then
 		stopGlow()
-		stopSimpleGlow = Widgets.glow(upgradeToy.face)
+		stopSimpleGlow = Widgets.glow(upgradeButton.toy.face)
 		fireIntent(Protocol.IntentAction.TutorialAck, Protocol.TutorialAck.FirstOpenPrefix .. firstOpenId)
 	end
 	menu.openTrove:Add(function()
@@ -612,7 +658,7 @@ function ForgeController.open()
 	end)
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = upgradeToy.button
+		GuiService.SelectedObject = upgradeButton.button
 	end
 end
 
@@ -631,24 +677,43 @@ function ForgeController.Init(reg: Types.Registry)
 	registry = reg
 	menu = Menu.new({
 		name = "Forge",
-		title = Glyphs.StationIcon.forge .. " " .. Text.get("forgeTitle"),
+		title = Text.get("forgeTitle"),
 		displayOrder = 12,
 		width = 900,
-		height = 520,
+		height = 560,
 		controller = controller,
+		icon = "forge",
 	}, trove)
-	goldLabel = Widgets.label(menu.panel, "Gold", "", 24, UDim2.fromOffset(200, 60), UDim2.new(0.5, -100, 0, 0), true)
-	goldLabel.TextColor3 = Theme.Gold
 	buildList()
 	buildCard()
-	trove:Connect(upgradeToy.button.Activated, upgrade)
-	trove:Connect(sellToy.button.Activated, sell)
+	trove:Connect(upgradeButton.button.Activated, upgrade)
+	trove:Connect(sellButton.button.Activated, sell)
 	trove:Add(menu.onLayout(function(compact: boolean)
 		-- Phones: a narrower list keeps the card (and its big button) readable.
 		local listW = if compact then math.floor(menu.panel.Size.X.Offset * 0.4) else LIST_W
 		list.Size = UDim2.new(0, listW, 1, 0)
 		card.Size = UDim2.new(1, -(listW + GAP), 1, 0)
 		card.Position = UDim2.fromOffset(listW + GAP, 0)
+		-- Short screens (phones in landscape): Upgrade and Sell share one row so the stats keep room.
+		local bodyH = menu.panel.Size.Y.Offset
+			- UI.Arcade.window.bannerPx
+			- UI.Arcade.window.pad
+			- UI.Arcade.window.bodyGap
+		local short = bodyH < cardTop + UPGRADE_H + SELL_H + 52 + 90
+		local buttonsH = if short then SHORT_ROW_H + 8 else UPGRADE_H + SELL_H + 16
+		statsBox.Size = UDim2.new(1, -20, 1, -(cardTop + buttonsH + 36))
+		cardNote.Position = UDim2.new(0, 10, 1, -(buttonsH + 30))
+		if short then
+			upgradeButton.button.Size = UDim2.new(1, -230, 0, SHORT_ROW_H)
+			upgradeButton.button.Position = UDim2.new(0, 10, 1, -(SHORT_ROW_H + 8))
+			sellButton.button.Size = UDim2.fromOffset(200, SHORT_ROW_H)
+			sellButton.button.Position = UDim2.new(1, -210, 1, -(SHORT_ROW_H + 8))
+		else
+			upgradeButton.button.Size = UDim2.new(1, -20, 0, UPGRADE_H)
+			upgradeButton.button.Position = UDim2.new(0, 10, 1, -(UPGRADE_H + SELL_H + 16))
+			sellButton.button.Size = UDim2.fromOffset(200, SELL_H)
+			sellButton.button.Position = UDim2.new(1, -210, 1, -(SELL_H + 8))
+		end
 	end))
 end
 
@@ -666,6 +731,7 @@ function ForgeController.Start()
 			Widgets.pop(cardPower, 0.3)
 		end
 	end))
+	trove:Add(Theme.onColorsChanged(refreshAll))
 	trove:Add(ClientState.onChanged(function(what: string)
 		if
 			what == "gold"

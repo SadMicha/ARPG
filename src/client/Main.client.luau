@@ -50,6 +50,7 @@ local CONTROLLER_ORDER = {
 	"HubController",
 	"MinimapController",
 	"QuickChatController",
+	"UIGalleryController", -- Studio-only kit preview (attribute UIGallery = true)
 }
 
 -- The place kind is read from ReplicatedStorage.PlaceKind, which replicates with the place file;

@@ -32,6 +32,7 @@ local Glyphs = require(UIFolder.Glyphs)
 local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local Scale = require(UIFolder.Scale)
+local RewardCard = require(UIFolder.RewardCard)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local OPEN_DELAY = 0.6 -- after a room clear, let the last death burst play first
@@ -40,18 +41,16 @@ local SUBTITLE_H = 36
 local FOOTER_H = 34
 local CARD_GAP = 16
 local GHOST_BOB_PX = 12
+local CARD_ICON_SCALE = 0.3 -- of the card width; the words take the lower half
+local NAME_PX = 30
 local SKILL_SLOTS = { "attack", "skill1", "skill2", "super" } -- slots with a HUD button
 
 local SparkController = {}
 
 type CardView = {
 	pick: string, -- "A" | "B"
-	toy: Widgets.ToyButton,
-	icon: TextLabel,
-	image: ImageLabel,
-	name: TextLabel,
+	card: RewardCard.RewardCard, -- purple striped card (CardPurple); `hit` is the tap target
 	text: TextLabel,
-	ribbon: TextLabel,
 	scale: UIScale,
 }
 
@@ -160,85 +159,69 @@ end
 ---------------------------------------------------------------------------------------------
 -- Build
 
+-- A Spark card is a purple RewardCard (UI_STYLE §6: items and Sparks are purple): the name on top,
+-- the icon, then the words. Never a number. The picked card wears the yellow highlight frame and a
+-- "✦ Your pick" footer.
 local function newCard(pick: string): CardView
-	local toy = Widgets.toyButton(cardRow, "Card" .. pick, UDim2.fromScale(0.5, 1), nil, Theme.Parchment, "", 20)
-	toy.label.Visible = false
+	local card = RewardCard.new(cardRow, {
+		name = "Card" .. pick,
+		size = UDim2.fromScale(0.5, 1),
+		variant = "purple",
+		label = "",
+		icon = "spark",
+		iconScale = CARD_ICON_SCALE,
+	})
 	local scale = Instance.new("UIScale")
-	scale.Parent = toy.button
+	scale.Parent = card.root
 
-	local iconFrame = Widgets.frame(toy.face, "Icon", UDim2.fromOffset(86, 86), nil, Theme.Panel)
-	iconFrame.AnchorPoint = Vector2.new(0.5, 0)
-	iconFrame.Position = UDim2.new(0.5, 0, 0, 16)
-	iconFrame.ZIndex = 3
-	Widgets.corner(iconFrame, 0.5)
-	Widgets.stroke(iconFrame, 3)
-	local icon = Widgets.label(iconFrame, "Glyph", Glyphs.ActionIcon.spark, 44, UDim2.fromScale(1, 1), nil, true)
-	icon.TextColor3 = Theme.Cyan
-	icon.ZIndex = 4
-	local image = Instance.new("ImageLabel")
-	image.Name = "Image"
-	image.BackgroundTransparency = 1
-	image.Size = UDim2.fromScale(1, 1)
-	image.ZIndex = 4
-	image.Visible = false
-	image.Parent = iconFrame
+	-- A bigger name than a reward label: it is the card's headline.
+	card.label.Size = UDim2.new(1, -16, 0, NAME_PX + 14)
+	card.label.Position = UDim2.fromOffset(8, 8)
+	card.label.TextSize = Theme.textSize(NAME_PX)
+	Widgets.fit(card.label, card.label.TextSize)
+	card.icon.root.Position = UDim2.fromScale(0.5, 0.33)
 
-	local name = Widgets.label(toy.face, "Name", "", 30, UDim2.new(1, -24, 0, 40), UDim2.fromOffset(12, 110), true)
-	name.TextColor3 = Theme.TextOnParchment
-	name.ZIndex = 3
-	Widgets.noStroke(name)
-	local text = Widgets.label(toy.face, "Text", "", 22, UDim2.new(1, -28, 1, -170), UDim2.fromOffset(14, 154), false)
-	text.TextColor3 = Theme.TextOnParchment
+	local text = Widgets.label(
+		card.root,
+		"Text",
+		"",
+		22,
+		UDim2.new(1, -28, 0.5, -UI.Arcade.card.footerH - 12),
+		UDim2.new(0, 14, 0.5, 4),
+		false
+	)
 	text.TextYAlignment = Enum.TextYAlignment.Top
 	text.ZIndex = 3
-	Widgets.noStroke(text)
-	local ribbon = Widgets.label(
-		toy.face,
-		"Ribbon",
-		Glyphs.ActionIcon.spark .. " Your pick",
-		18,
-		UDim2.fromOffset(150, 28),
-		UDim2.new(1, -158, 0, 8),
-		true
-	)
-	ribbon.TextColor3 = Theme.Cyan
-	ribbon.ZIndex = 5
-	ribbon.Visible = false
 
-	return {
-		pick = pick,
-		toy = toy,
-		icon = icon,
-		image = image,
-		name = name,
-		text = text,
-		ribbon = ribbon,
-		scale = scale,
-	}
+	return { pick = pick, card = card, text = text, scale = scale }
 end
 
 local function layoutCards()
 	local half = CARD_GAP / 2
-	cards[1].toy.button.Size = UDim2.new(0.5, -half, 1, 0)
-	cards[1].toy.button.Position = UDim2.new()
-	cards[2].toy.button.Size = UDim2.new(0.5, -half, 1, 0)
-	cards[2].toy.button.Position = UDim2.new(0.5, half, 0, 0)
+	cards[1].card.root.Size = UDim2.new(0.5, -half, 1, 0)
+	cards[1].card.root.Position = UDim2.new()
+	cards[2].card.root.Size = UDim2.new(0.5, -half, 1, 0)
+	cards[2].card.root.Position = UDim2.new(0.5, half, 0, 0)
 end
 
 ---------------------------------------------------------------------------------------------
 -- Show / pick
 
-local function paintCard(card: CardView, option: Types.SparkOption, picked: boolean)
+local function paintCard(view: CardView, option: Types.SparkOption, picked: boolean)
+	local card = view.card
 	local image = AssetIds.content((AssetIds.Images :: any)[option.icon])
-	card.image.Image = image or ""
-	card.image.Visible = image ~= nil
-	card.icon.Visible = image == nil
-	card.name.Text = Text.tr(option.name)
-	card.text.Text = Text.tr(option.text)
-	card.ribbon.Visible = picked
-	card.toy.stroke.Color = if picked then Theme.Cyan else Theme.Ink
-	card.toy.stroke.Thickness = if picked then 5 else Theme.StrokePx
-	card.scale.Scale = 1
+	if image then
+		card.icon.image.Image = image
+		card.icon.image.Visible = true
+		card.icon.text.Visible = false
+	else
+		card.setIcon("spark")
+	end
+	card.setLabel(Text.tr(option.name))
+	view.text.Text = Text.tr(option.text)
+	card.setHighlight(picked)
+	card.setFooter(if picked then "label" else "none", Glyphs.ActionIcon.spark .. " Your pick")
+	view.scale.Scale = 1
 end
 
 local stopGuideGlows: { () -> () } = {}
@@ -272,7 +255,7 @@ local function fill(slot: string): boolean
 		guided = true
 		ghostHand.Visible = true
 		for _, card in cards do
-			table.insert(stopGuideGlows, Widgets.glow(card.toy.face))
+			table.insert(stopGuideGlows, Widgets.glow(card.card.root))
 		end
 	end
 	return true
@@ -305,7 +288,11 @@ local function advance()
 end
 
 local function flip(card: CardView)
-	-- A quick squash to nothing and back reads as a card flip; stars pop around it.
+	-- A quick squash to nothing and back reads as a card flip; stars pop around it. Reduced Motion
+	-- keeps only the highlight that follows.
+	if Widgets.isReducedMotion() then
+		return
+	end
 	local half = UI.SparkCards.flipSeconds / 2
 	Widgets.tween(card.scale, half, { Scale = 0.85 })
 	task.delay(half, function()
@@ -314,7 +301,7 @@ local function flip(card: CardView)
 	end)
 	for i = 1, 5 do
 		local star = Widgets.label(
-			card.toy.button,
+			card.card.root,
 			"Sparkle",
 			Glyphs.ActionIcon.spark,
 			26,
@@ -322,8 +309,8 @@ local function flip(card: CardView)
 			UDim2.fromScale(0.5, 0.45),
 			true
 		)
-		star.TextColor3 = Theme.Gold
-		star.ZIndex = 8
+		star.TextColor3 = Theme.Arcade.GoldText
+		star.ZIndex = 14
 		local a = (i / 5) * math.pi * 2
 		Widgets.tween(star, 0.5, {
 			Position = UDim2.new(0.5 + math.cos(a) * 0.45, -15, 0.45 + math.sin(a) * 0.35, -15),
@@ -382,9 +369,9 @@ local function stepGhost()
 		return
 	end
 	-- The fingertip taps card A from below, bobbing like a tap (same ghost as the prologue).
-	local target = cards[1].toy.button
+	local target = cards[1].card.root
 	local center = Scale.toCanvas(menu.canvas, target.AbsolutePosition + target.AbsoluteSize / 2)
-	local bob = math.abs(math.sin(os.clock() * 4)) * GHOST_BOB_PX
+	local bob = if Widgets.isReducedMotion() then 0 else math.abs(math.sin(os.clock() * 4)) * GHOST_BOB_PX
 	ghostHand.Position = UDim2.fromOffset(center.X - 32, center.Y + 10 + bob)
 end
 
@@ -415,7 +402,7 @@ function SparkController.open(slot: string?): ()
 	menu.openTrove:Connect(RunService.RenderStepped, stepGhost)
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = cards[1].toy.button
+		GuiService.SelectedObject = cards[1].card.hit
 	end
 end
 
@@ -450,10 +437,11 @@ function SparkController.Init(reg: Types.Registry)
 		width = 760,
 		height = 470,
 		controller = controller,
+		icon = "spark",
 	}, trove)
 
 	subtitle = Widgets.label(menu.body, "Skill", "", 24, UDim2.new(1, 0, 0, SUBTITLE_H), nil, true)
-	subtitle.TextColor3 = Theme.Cyan
+	subtitle.TextColor3 = Theme.Arcade.GoldText
 	cardRow = Widgets.frame(
 		menu.body,
 		"Cards",
@@ -471,7 +459,7 @@ function SparkController.Init(reg: Types.Registry)
 	ghostHand.Visible = false
 
 	for _, card in cards do
-		trove:Connect(card.toy.button.Activated, function()
+		trove:Connect(card.card.hit.Activated, function()
 			choose(card)
 		end)
 	end

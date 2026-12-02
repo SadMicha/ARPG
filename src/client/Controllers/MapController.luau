@@ -41,18 +41,23 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
+local Text = require(UIFolder.Text)
+local ArcadeButton = require(UIFolder.ArcadeButton)
+local RewardCard = require(UIFolder.RewardCard)
+local Tabs = require(UIFolder.Tabs)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
-local MENU_W = 760
-local MENU_H = 520
-local PIN_H = 70
-local ZONE_H = 112
+local MENU_W = 820
+local MENU_H = 580
+local PIN_H = UI.Arcade.tabs.height
+local ZONE_H = 210
 local INFO_H = 86
-local BOTTOM_H = 74
+local BOTTOM_H = 76
 local GAP = 10
 local REFETCH_DEBOUNCE = 0.6 -- Request is limited to 2/s for the whole client
 local UNKNOWN_PINS = 2 -- "?" pins after the real islands (05 §5.3 wireframe)
 local ROOM_TILE = 96
+local ROOM_H = 118
 local CLIMB_H = 190
 local ARROW_W = 72
 local TROPHY_W = 74
@@ -85,7 +90,8 @@ type ZoneData = {
 	bossName: string?,
 }
 type IslandData = { id: string, name: string, unlocked: boolean, zones: { ZoneData } }
-type ZoneView = { toy: Widgets.ToyButton, title: TextLabel, power: TextLabel, badge: TextLabel }
+type ZoneView = { card: RewardCard.RewardCard, mark: TextLabel? }
+type RoomView = { card: RewardCard.RewardCard, link: TextLabel }
 type ClimbData = { unlocked: boolean, bestFloor: number, maxFloor: number, bestTime: number }
 
 local registry: Types.Registry
@@ -95,16 +101,18 @@ local menu: Menu.Menu
 -- Hub view
 local hubView: Frame
 local pinRow: Frame
+local pinTabs: Tabs.Tabs? = nil
+local pinActions: { [string]: () -> () } = {}
 local islandTitle: TextLabel
 local zoneRow: Frame
 local zoneViews: { ZoneView } = {}
 local infoName: TextLabel
 local infoLine: TextLabel
 local infoNote: TextLabel
-local playToy: Widgets.ToyButton
-local friendsToy: Widgets.ToyButton
+local playBtn: ArcadeButton.ArcadeButton
+local friendsBtn: ArcadeButton.ArcadeButton
 local loadingLabel: TextLabel
-local trophyToy: Widgets.ToyButton
+local trophyBtn: ArcadeButton.ArcadeButton
 local infoFrame: Frame
 
 -- Climb view (the crack pin)
@@ -113,14 +121,15 @@ local climbBest: TextLabel
 local floorLabel: TextLabel
 local floorPower: TextLabel
 local twistLabel: TextLabel
-local downToy: Widgets.ToyButton
-local upToy: Widgets.ToyButton
+local downBtn: ArcadeButton.ArcadeButton
+local upBtn: ArcadeButton.ArcadeButton
 
 -- Run view
 local runView: Frame
 local runTitle: TextLabel
 local roomRow: Frame
 local runNote: TextLabel
+local roomViews: { RoomView } = {}
 
 local mode: "hub" | "run" = "hub"
 local islands: { IslandData } = {}
@@ -131,7 +140,6 @@ local fetchToken = 0
 local lastFetchAt = -math.huge
 local stopGlow: (() -> ())? = nil
 local firstOpenSent = false
-local runRoomsTrove = trove:Extend()
 local pinTrove = trove:Extend()
 local climbData: ClimbData? = nil
 local climbSelected = false
@@ -139,15 +147,9 @@ local selectedFloor = 1
 local climbAckSent = false
 local coralcrestLineShown = false
 
-local okColor = Color.fromHex(Palette.MintGreen)
-local hardColor = Theme.rarityColor(Protocol.Rarity.Legendary)
--- Keyed by the Config biome ids the server sends as island ids ("Glimmerwood", "Coralcrest").
-local glimmerwoodColor = Color.fromHex(Palette.Glimmerwood.Dominant)
-local islandColors: { [string]: Color3 } = {
-	[Glimmerwood.Biome.id] = glimmerwoodColor,
-	[Coralcrest.Biome.id] = Color.fromHex(Palette.Coralcrest.Dominant),
-}
 local crackColor = Color.fromHex(Palette.PrismClimb.Dominant)
+local CRACK_TAB = "crack"
+local UNKNOWN_TAB = "unknown"
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -233,13 +235,14 @@ local function isMiniBoss(bossKey: string?): boolean
 	return def ~= nil and def.miniBoss == true
 end
 
+-- ✓ (green) / ! (orange) / 🔒. Colors are read live so a color-blind preset applies on refresh.
 local function statusMarker(status: string): (string, Color3)
 	if status == "locked" then
-		return Glyphs.ActionIcon.lock, Theme.Disabled
+		return Glyphs.ActionIcon.lock, Theme.Text
 	elseif status == "hard" then
-		return "!", hardColor
+		return "!", Theme.rarityColor(Protocol.Rarity.Legendary)
 	end
-	return "✓", okColor
+	return "✓", Theme.variant("green").top
 end
 
 local function findZone(zoneId: string?): ZoneData?
@@ -287,36 +290,49 @@ end
 ---------------------------------------------------------------------------------------------
 -- Hub view: drawing
 
+-- Banner status line: your ⚡ Power, so every card's number has something to compare against.
+local function refreshStatus()
+	if mode == "hub" then
+		menu.setStatus(Glyphs.ActionIcon.power, Widgets.formatShort(ClientState.stats.power))
+	else
+		menu.setStatus(nil)
+	end
+end
+
 local function refreshButtons()
 	local z = findZone(selectedZone)
 	local canPlay = if climbSelected then climbShown() else z ~= nil and z.unlocked
 	local waiting = inParty() and not ClientState.isLeader()
-	local word = if climbSelected then "CLIMB" else "PLAY"
+	local word = if climbSelected then "CLIMB!" else string.upper(Text.get("adventure"))
+	-- The one yellow button (UI_STYLE §1.5); grey while it cannot start (taps still explain why).
 	if waiting then
-		playToy.setText("Waiting for the leader")
-		playToy.setColor(Theme.Disabled)
+		playBtn.setText("Waiting for the leader")
+		playBtn.setVariant("grey")
+		playBtn.setIcon(nil)
 	elseif not canPlay then
-		playToy.setText(Glyphs.ActionIcon.lock .. " " .. word)
-		playToy.setColor(Theme.Disabled)
+		playBtn.setText(word)
+		playBtn.setVariant("grey")
+		playBtn.setIcon(Glyphs.ActionIcon.lock)
 	elseif climbSelected and inParty() and not partyAllReady() then
-		playToy.setText("Everyone Ready?")
-		playToy.setColor(Theme.Gold)
+		playBtn.setText("Everyone Ready?")
+		playBtn.setVariant("yellow")
+		playBtn.setIcon(Glyphs.ActionIcon.flag)
 	else
-		playToy.setText(if busy then "…" else word)
-		playToy.setColor(if climbSelected then crackColor else Theme.Cyan)
+		playBtn.setText(if busy then "…" else word)
+		playBtn.setVariant("yellow")
+		playBtn.setIcon(if climbSelected then CRACK_GLYPH else Glyphs.ActionIcon.adventure)
 	end
-	playToy.label.TextColor3 = if climbSelected and canPlay and not waiting then Theme.White else Theme.Ink
-	friendsToy.button.Visible = ClientState.isUnlocked("playWithFriends") and not ClientState.isKilled("party")
-	friendsToy.setColor(if canPlay then Theme.Gold else Theme.Disabled)
-	trophyToy.button.Visible = climbSelected and not ClientState.isKilled("leaderboard")
-	-- PLAY / CLIMB takes whatever width the friends and trophy buttons leave.
-	local trophyW = if trophyToy.button.Visible then TROPHY_W + GAP else 0
-	if friendsToy.button.Visible then
-		playToy.button.Size = UDim2.new(0.5, -GAP / 2 - trophyW / 2, 1, 0)
-		friendsToy.button.Size = UDim2.new(0.5, -GAP / 2 - trophyW / 2, 1, 0)
-		friendsToy.button.Position = UDim2.new(0.5, GAP / 2 - trophyW / 2, 0, 0)
+	friendsBtn.button.Visible = ClientState.isUnlocked("playWithFriends") and not ClientState.isKilled("party")
+	friendsBtn.setVariant(if canPlay then "blue" else "grey")
+	trophyBtn.button.Visible = climbSelected and not ClientState.isKilled("leaderboard")
+	-- ADVENTURE! / CLIMB! takes whatever width the friends and trophy buttons leave.
+	local trophyW = if trophyBtn.button.Visible then TROPHY_W + GAP else 0
+	if friendsBtn.button.Visible then
+		playBtn.button.Size = UDim2.new(0.55, -GAP / 2 - trophyW * 0.55, 1, 0)
+		friendsBtn.button.Size = UDim2.new(0.45, -GAP / 2 - trophyW * 0.45, 1, 0)
+		friendsBtn.button.Position = UDim2.new(0.55, GAP / 2 - trophyW * 0.55, 0, 0)
 	else
-		playToy.button.Size = UDim2.new(1, -trophyW, 1, 0)
+		playBtn.button.Size = UDim2.new(1, -trophyW, 1, 0)
 	end
 end
 
@@ -341,15 +357,14 @@ local function refreshClimb()
 	floorPower.TextColor3 = color
 	if selectedFloor >= Climb.TwistFromFloor then
 		twistLabel.Text = TWIST_GLYPH .. " Twist! One rule changes."
-		twistLabel.TextColor3 = Theme.Gold
+		twistLabel.TextColor3 = Theme.Arcade.GoldText
 	else
 		twistLabel.Text = string.format("Twists start at Floor %d.", Climb.TwistFromFloor)
 		twistLabel.TextColor3 = Theme.Text
 	end
-	downToy.setColor(if selectedFloor > Climb.MinFloor then Theme.Parchment else Theme.Disabled)
-	upToy.setColor(if selectedFloor < top then Theme.Parchment else Theme.Disabled)
-	downToy.label.TextColor3 = Theme.Ink
-	upToy.label.TextColor3 = Theme.Ink
+	-- Grey arrows at the ends (taps still answer with a sound or the "locked" toast).
+	downBtn.setVariant(if selectedFloor > Climb.MinFloor then "blue" else "grey")
+	upBtn.setVariant(if selectedFloor < top then "blue" else "grey")
 end
 
 local function setClimbMode(on: boolean)
@@ -403,6 +418,8 @@ local function refreshInfo()
 	end
 end
 
+-- Zone cards (UI_STYLE §6: RewardCard grid): green = open, red = might be hard, slate = locked.
+-- The corner chip carries the only difficulty marker (✓ / ! / 🔒), the gold line the ⚡ Power.
 local function refreshZones()
 	if climbSelected then
 		refreshClimb()
@@ -414,23 +431,29 @@ local function refreshZones()
 	islandTitle.Text = if island then string.upper(island.name) else ""
 	for i, view in zoneViews do
 		local z = zones[i]
-		view.toy.button.Visible = z ~= nil
+		local card = view.card
+		card.root.Visible = z ~= nil
 		if z == nil then
 			continue
 		end
 		local marker, markerColor = statusMarker(z.status)
-		view.title.Text = zoneLabel(z.id)
-		if z.unlocked then
-			view.power.Text = string.format("%s%d %s", Glyphs.ActionIcon.power, z.recommendedPower, marker)
-			view.power.TextColor3 = markerColor
-			view.toy.setColor(if z.id == selectedZone then Theme.Cyan else Theme.Parchment)
-		else
-			view.power.Text = marker
-			view.power.TextColor3 = Theme.Ink
-			view.toy.setColor(Theme.Disabled)
+		card.setLabel(z.name)
+		card.setCornerChip(marker)
+		if view.mark then
+			view.mark.TextColor3 = markerColor
 		end
-		view.title.TextColor3 = Theme.Ink
-		view.badge.Visible = z.cleared
+		card.setHighlight(z.id == selectedZone)
+		if z.unlocked then
+			card.setVariant(if z.status == "hard" then "red" else "green")
+			card.setIcon(if isMiniBoss(z.boss) then Glyphs.ActionIcon.crown else Glyphs.ActionIcon.boss)
+			card.setSubtitle(string.format("%s %s", Glyphs.ActionIcon.power, Widgets.formatShort(z.recommendedPower)))
+			card.setFooter("label", (if z.cleared then "🏁 " else "") .. zoneLabel(z.id))
+		else
+			card.setVariant("slate")
+			card.setIcon(Glyphs.ActionIcon.lock)
+			card.setSubtitle(nil)
+			card.setFooter("label", zoneLabel(z.id))
+		end
 	end
 	refreshInfo()
 	refreshButtons()
@@ -441,37 +464,27 @@ local function selectZone(zoneId: string)
 	refreshZones()
 end
 
+-- The island Tabs (UI_STYLE §4 Tabs): one tab per island, the crack once the story is done, then
+-- "?" tabs. Rebuilt only when the data changes; a tap on a locked tab answers and snaps back.
 local function rebuildPins()
 	pinTrove:Clean()
+	pinTabs = nil
+	table.clear(pinActions)
 	local crack = climbShown()
 	local unknown = if crack then UNKNOWN_PINS - 1 else UNKNOWN_PINS
-	local total = #islands + (if crack then 1 else 0) + unknown
-	local width = UDim2.new(1 / total, -GAP, 1, 0)
+	local defs: { Tabs.TabDef } = {}
 	for i, island in islands do
 		local all = #island.zones > 0
 		for _, z in island.zones do
 			all = all and z.cleared
 		end
-		local text = if island.unlocked
-			then island.name .. (if all then " ✓" else "")
-			else Glyphs.ActionIcon.lock .. " " .. island.name
-		local toy = Widgets.toyButton(
-			pinRow,
-			"Island_" .. island.id,
-			width,
-			nil,
-			if island.unlocked then (islandColors[island.id] or glimmerwoodColor) else Theme.Disabled,
-			text,
-			20
-		)
-		toy.button.LayoutOrder = i
-		pinTrove:Add(toy.button)
-		if i == selectedIsland and island.unlocked and not climbSelected then
-			toy.stroke.Color = Theme.Cyan
-			toy.stroke.Thickness = 4
-		end
-		pinTrove:Connect(toy.button.Activated, function()
-			playSound("UIClick")
+		local id = "island_" .. island.id
+		table.insert(defs, {
+			id = id,
+			text = island.name .. (if island.unlocked and all then " ✓" else ""),
+			icon = if island.unlocked then nil else Glyphs.ActionIcon.lock,
+		})
+		pinActions[id] = function()
 			if not island.unlocked then
 				toast("Coming soon!", "lock")
 				return
@@ -480,38 +493,73 @@ local function rebuildPins()
 			local lit = litZone(island)
 			selectedZone = if lit then lit.id else nil
 			setClimbMode(false)
-			rebuildPins()
 			refreshZones()
-		end)
+		end
 	end
 	if crack then
-		local toy = Widgets.toyButton(pinRow, "Crack", width, nil, crackColor, CRACK_GLYPH .. " Prism Climb", 20)
-		toy.button.LayoutOrder = #islands + 1
-		pinTrove:Add(toy.button)
-		if climbSelected then
-			toy.stroke.Color = Theme.Cyan
-			toy.stroke.Thickness = 4
-		elseif not ClientState.firstOpenDone(Protocol.FirstOpen.Climb) then
-			pinTrove:Add(Widgets.glow(toy.face, crackColor)) -- the crack glows until it is first opened
-		end
-		pinTrove:Connect(toy.button.Activated, function()
+		table.insert(defs, { id = CRACK_TAB, text = "Prism Climb", icon = CRACK_GLYPH })
+		pinActions[CRACK_TAB] = function()
 			playSound("CrackOpen")
 			endGlow()
 			selectedFloor = highestFloor()
 			setClimbMode(true)
-			rebuildPins()
-		end)
+			rebuildPins() -- drops the first-open glow and badge on the crack tab
+		end
 	elseif climbSelected then
 		setClimbMode(false)
 	end
-	local offset = #islands + (if crack then 1 else 0)
 	for j = 1, unknown do
-		local toy = Widgets.toyButton(pinRow, "Unknown" .. j, width, nil, Theme.Disabled, "?", 30)
-		toy.button.LayoutOrder = offset + j
-		pinTrove:Add(toy.button)
-		toy.button.Active = false
-		toy.button.AutoButtonColor = false
+		local id = UNKNOWN_TAB .. j
+		table.insert(defs, { id = id, text = "?" })
+		pinActions[id] = function()
+			toast("Coming soon!", "lock")
+		end
 	end
+	local selectedId = if climbSelected
+		then CRACK_TAB
+		else (if islands[selectedIsland] then "island_" .. islands[selectedIsland].id else nil)
+	local tabs = Tabs.new(pinRow, {
+		name = "IslandTabs",
+		tabs = defs,
+		selected = selectedId,
+		size = UDim2.fromScale(1, 1),
+	})
+	pinTrove:Add(tabs.root)
+	pinTabs = tabs
+	if crack and not climbSelected and not ClientState.firstOpenDone(Protocol.FirstOpen.Climb) then
+		local crackBtn = tabs.buttons[CRACK_TAB]
+		if crackBtn then
+			-- The crack glows until it is first opened (a red ! too: something new).
+			pinTrove:Add(Widgets.glow(crackBtn.toy.face, crackColor))
+			tabs.setBadge(CRACK_TAB, true)
+		end
+	end
+	local previous = selectedId
+	pinTrove:Add(tabs.onChanged(function(id: string)
+		if pinTabs ~= tabs then
+			return
+		end
+		playSound("UIClick")
+		local action = pinActions[id]
+		if action then
+			action()
+		end
+		-- Locked and "?" tabs never stay selected.
+		local island = string.sub(id, 1, 7) == "island_"
+		local stays = id == CRACK_TAB
+		if island then
+			for _, isl in islands do
+				if "island_" .. isl.id == id then
+					stays = isl.unlocked
+				end
+			end
+		end
+		if stays then
+			previous = id
+		elseif previous then
+			tabs.select(previous)
+		end
+	end))
 end
 
 local function applyHubData(data: any)
@@ -609,7 +657,7 @@ local function firstOpenMoment()
 		for i, z in islands[selectedIsland].zones do
 			if z.id == lit.id and zoneViews[i] then
 				endGlow()
-				stopGlow = Widgets.glow(zoneViews[i].toy.face)
+				stopGlow = Widgets.glow(zoneViews[i].card.root)
 			end
 		end
 	end
@@ -620,10 +668,35 @@ end
 ---------------------------------------------------------------------------------------------
 -- Run view: the room map
 
+-- One pooled card + arrow per room (built on first need, re-set on every fetch).
+local function roomView(i: number): RoomView
+	local view = roomViews[i]
+	if view then
+		return view
+	end
+	local card = RewardCard.new(roomRow, {
+		name = "Room" .. i,
+		size = UDim2.fromOffset(ROOM_TILE, ROOM_H),
+		iconScale = 0.5,
+	})
+	card.root.LayoutOrder = i * 2
+	card.hit.Active = false
+	card.hit.Selectable = false
+	local link = Widgets.label(roomRow, "Link" .. i, "➜", 26, UDim2.fromOffset(24, ROOM_H), nil, true)
+	link.LayoutOrder = i * 2 + 1
+	link.TextColor3 = Color.fromHex(Palette.GoldenTrail)
+	local made: RoomView = { card = card, link = link }
+	roomViews[i] = made
+	return made
+end
+
 local function applyRunData(data: any)
-	runRoomsTrove:Clean()
 	if type(data) ~= "table" then
 		runTitle.Text = "Map"
+		for _, view in roomViews do
+			view.card.root.Visible = false
+			view.link.Visible = false
+		end
 		return
 	end
 	local level = tonumber(data.level)
@@ -633,7 +706,12 @@ local function applyRunData(data: any)
 	local n = #rooms
 	local currentKind = ""
 	for i, room in rooms do
-		if type(room) ~= "table" then
+		local view = roomView(i)
+		local card = view.card
+		local valid = type(room) == "table"
+		card.root.Visible = valid
+		view.link.Visible = valid and i < n
+		if not valid then
 			continue
 		end
 		local kind = if type(room.kind) == "string" then room.kind else "fight"
@@ -646,42 +724,20 @@ local function applyRunData(data: any)
 		if current then
 			currentKind = kind
 		end
-		local color = if current then Theme.Cyan elseif cleared then Theme.Parchment else Theme.Disabled
-		local tile = Widgets.frame(roomRow, "Room" .. i, UDim2.fromOffset(ROOM_TILE, ROOM_TILE), nil, color)
-		tile.LayoutOrder = i * 2
-		Widgets.corner(tile, 0.25)
-		local stroke = Widgets.stroke(tile, if current then 4 else 2)
-		if kind == "elite" then
-			stroke.Color = Theme.Elite
-		end
-		runRoomsTrove:Add(tile)
-		local glyph = Widgets.label(tile, "Icon", icon, 38, UDim2.fromScale(1, 0.7), nil, true)
-		glyph.TextTransparency = if cleared and not current then 0.4 else 0
-		local caption = Widgets.label(
-			tile,
-			"Caption",
-			if current then "You" else tostring(i),
-			18,
-			UDim2.fromScale(1, 0.3),
-			UDim2.fromScale(0, 0.68),
-			true
+		-- Red = boss or Elite, purple = bonus loot, slate = plain; the room you are in wears the
+		-- yellow frame, cleared rooms a ✓ chip and the dim overlay.
+		card.setVariant(
+			if kind == "arena" or kind == "elite" then "red" elseif kind == "bonus" then "purple" else "slate"
 		)
-		caption.TextColor3 = if current then Theme.Ink else Theme.Text
-		if current then
-			Widgets.noStroke(caption)
-		end
-		if cleared then
-			local tick =
-				Widgets.label(tile, "Cleared", "✓", 22, UDim2.fromOffset(28, 28), UDim2.new(1, -22, 0, -8), true)
-			tick.TextColor3 = okColor
-			tick.ZIndex = 3
-		end
-		if i < n then
-			local link = Widgets.label(roomRow, "Link" .. i, "➜", 22, UDim2.fromOffset(24, ROOM_TILE), nil, true)
-			link.LayoutOrder = i * 2 + 1
-			link.TextColor3 = Color.fromHex(Palette.GoldenTrail)
-			runRoomsTrove:Add(link)
-		end
+		card.setIcon(icon)
+		card.setLabel(if current then "You" else tostring(i))
+		card.setHighlight(current)
+		card.setCornerChip(if cleared then "✓" else nil)
+		card.setFooter(if cleared and not current then "claimed" else "none", "")
+	end
+	for i = n + 1, #roomViews do
+		roomViews[i].card.root.Visible = false
+		roomViews[i].link.Visible = false
 	end
 	runNote.Text = if currentKind == "arena"
 		then "Boss room! Dodge the red circles."
@@ -716,6 +772,7 @@ local function fetch()
 		hubView.Visible = mode == "hub"
 		runView.Visible = mode == "run"
 		menu.title.Text = if mode == "run" then "ROOM MAP" else "MAP"
+		refreshStatus()
 		if mode == "run" then
 			applyRunData(data)
 		else
@@ -902,29 +959,20 @@ local function buildHubView()
 	zoneList.SortOrder = Enum.SortOrder.LayoutOrder
 	zoneList.Padding = UDim.new(0, GAP)
 	zoneList.Parent = zoneRow
-	for i = 1, #Glimmerwood.ZoneOrder do
-		local toy = Widgets.toyButton(
-			zoneRow,
-			"Zone" .. i,
-			UDim2.new(1 / #Glimmerwood.ZoneOrder, -GAP, 1, 0),
-			nil,
-			Theme.Parchment,
-			"",
-			20
-		)
-		toy.button.LayoutOrder = i
-		toy.label.Visible = false
-		local title = Widgets.label(toy.face, "Title", "", 34, UDim2.fromScale(1, 0.55), nil, true)
-		title.ZIndex = 4
-		Widgets.noStroke(title)
-		local power = Widgets.label(toy.face, "Power", "", 22, UDim2.fromScale(1, 0.4), UDim2.fromScale(0, 0.52), true)
-		power.ZIndex = 4
-		local badge =
-			Widgets.label(toy.face, "Cleared", "🏁", 22, UDim2.fromOffset(30, 30), UDim2.new(1, -32, 0, 2), true)
-		badge.ZIndex = 4
-		badge.Visible = false
-		zoneViews[i] = { toy = toy, title = title, power = power, badge = badge }
-		trove:Connect(toy.button.Activated, function()
+	local zoneCount = #Glimmerwood.ZoneOrder
+	for i = 1, zoneCount do
+		local card = RewardCard.new(zoneRow, {
+			name = "Zone" .. i,
+			size = UDim2.new(1 / zoneCount, -GAP, 1, -10),
+			variant = "slate",
+			iconScale = 0.42,
+		})
+		card.root.LayoutOrder = i
+		-- The kit chip is a dark square; its mark is recolored per status (✓ green, ! orange).
+		local chip = card.root:FindFirstChild("Corner")
+		local mark = chip and chip:FindFirstChild("Mark")
+		zoneViews[i] = { card = card, mark = if mark and mark:IsA("TextLabel") then mark else nil }
+		trove:Connect(card.hit.Activated, function()
 			local island = islands[selectedIsland]
 			local z = island and island.zones[i]
 			if z == nil then
@@ -938,40 +986,54 @@ local function buildHubView()
 			selectZone(z.id)
 		end)
 	end
+	zoneList.VerticalAlignment = Enum.VerticalAlignment.Center
+	local zonePad = Instance.new("UIPadding")
+	zonePad.PaddingLeft = UDim.new(0, 6)
+	zonePad.Parent = zoneRow
 
-	local info = Widgets.frame(scroll, "Info", UDim2.new(1, -8, 0, INFO_H), nil, Theme.Ink)
+	-- Info strip: a dark trough with the chosen zone's name, ⚡ + marker, boss and one note.
+	local info = Widgets.frame(scroll, "Info", UDim2.new(1, -8, 0, INFO_H), nil, Theme.Arcade.Trough)
 	infoFrame = info
 	info.LayoutOrder = 4
-	info.BackgroundTransparency = 0.5
-	Widgets.corner(info, 0.15)
+	Widgets.cornerPx(info, UI.Arcade.corner.card)
+	Widgets.outline(info, true)
 	infoName = Widgets.label(info, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, 4), true)
 	infoName.TextXAlignment = Enum.TextXAlignment.Left
 	infoLine = Widgets.label(info, "Line", "", 20, UDim2.new(1, -20, 0, 24), UDim2.fromOffset(10, 36), false)
 	infoLine.TextXAlignment = Enum.TextXAlignment.Left
 	infoNote = Widgets.label(info, "Note", "", 18, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 60), false)
 	infoNote.TextXAlignment = Enum.TextXAlignment.Left
-	infoNote.TextColor3 = Theme.Gold
+	infoNote.TextColor3 = Theme.Arcade.GoldText
 
 	-- The crack's Floor picker replaces the zone row and info while the crack pin is selected.
-	climbFrame = Widgets.frame(scroll, "Climb", UDim2.new(1, -8, 0, CLIMB_H), nil, Theme.Ink)
+	climbFrame = Widgets.frame(scroll, "Climb", UDim2.new(1, -8, 0, CLIMB_H), nil, Color3.new(1, 1, 1))
 	climbFrame.LayoutOrder = 3
-	climbFrame.BackgroundTransparency = 0.45
 	climbFrame.Visible = false
-	Widgets.corner(climbFrame, 0.1)
-	Widgets.stroke(climbFrame, 3, crackColor)
+	Widgets.cornerPx(climbFrame, UI.Arcade.corner.card)
+	Widgets.outline(climbFrame)
+	local climbFill = Widgets.fill(climbFrame, Theme.card("purple"))
+	Widgets.stripes(climbFrame, UI.Arcade.stripeTransparencyBright)
+	Widgets.onRepaint(climbFrame, function()
+		climbFill.Color = Theme.sequence(Theme.card("purple"))
+	end)
 	climbBest = Widgets.label(climbFrame, "Best", "", 20, UDim2.new(1, -20, 0, 28), UDim2.fromOffset(10, 6), false)
 	climbBest.TextXAlignment = Enum.TextXAlignment.Left
 	local picker = Widgets.frame(climbFrame, "Picker", UDim2.new(1, -20, 0, 72), UDim2.fromOffset(10, 40))
-	downToy = Widgets.toyButton(picker, "Down", UDim2.new(0, ARROW_W, 1, 0), nil, Theme.Parchment, "◀", 30)
-	upToy = Widgets.toyButton(
-		picker,
-		"Up",
-		UDim2.new(0, ARROW_W, 1, 0),
-		UDim2.new(1, -ARROW_W, 0, 0),
-		Theme.Parchment,
-		"▶",
-		30
-	)
+	downBtn = ArcadeButton.new(picker, {
+		name = "Down",
+		size = UDim2.new(0, ARROW_W, 1, 0),
+		variant = "blue",
+		text = "◀",
+		textPx = 30,
+	})
+	upBtn = ArcadeButton.new(picker, {
+		name = "Up",
+		size = UDim2.new(0, ARROW_W, 1, 0),
+		position = UDim2.new(1, -ARROW_W, 0, 0),
+		variant = "blue",
+		text = "▶",
+		textPx = 30,
+	})
 	floorLabel = Widgets.label(
 		picker,
 		"Floor",
@@ -998,10 +1060,13 @@ local function buildHubView()
 		refreshButtons()
 		Widgets.pop(floorLabel, 0.15)
 	end
-	trove:Connect(downToy.button.Activated, function()
+	for _, l in { climbBest, floorLabel, floorPower, twistLabel } do
+		l.ZIndex = 3
+	end
+	trove:Connect(downBtn.button.Activated, function()
 		stepFloor(-1)
 	end)
-	trove:Connect(upToy.button.Activated, function()
+	trove:Connect(upBtn.button.Activated, function()
 		stepFloor(1)
 	end)
 
@@ -1009,32 +1074,36 @@ local function buildHubView()
 	loadingLabel.Visible = false
 
 	local bottom = Widgets.frame(hubView, "Bottom", UDim2.new(1, 0, 0, BOTTOM_H), UDim2.new(0, 0, 1, -BOTTOM_H))
-	playToy = Widgets.toyButton(bottom, "Play", UDim2.new(0.5, -GAP / 2, 1, 0), nil, Theme.Cyan, "PLAY", 30)
-	friendsToy = Widgets.toyButton(
-		bottom,
-		"PlayWithFriends",
-		UDim2.new(0.5, -GAP / 2, 1, 0),
-		UDim2.new(0.5, GAP / 2, 0, 0),
-		Theme.Gold,
-		"PLAY WITH FRIENDS",
-		24
-	)
-	friendsToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(playToy.label)
-	Widgets.noStroke(friendsToy.label)
-	trophyToy = Widgets.toyButton(
-		bottom,
-		"Leaderboard",
-		UDim2.new(0, TROPHY_W, 1, 0),
-		UDim2.new(1, -TROPHY_W, 0, 0),
-		Theme.Parchment,
-		"🏆",
-		30
-	)
-	trophyToy.button.Visible = false
-	trove:Connect(playToy.button.Activated, onPlay)
-	trove:Connect(friendsToy.button.Activated, onFriends)
-	trove:Connect(trophyToy.button.Activated, function()
+	playBtn = ArcadeButton.new(bottom, {
+		name = "Play",
+		size = UDim2.new(0.55, -GAP / 2, 1, 0),
+		variant = "yellow",
+		text = string.upper(Text.get("adventure")),
+		textPx = 32,
+		icon = Glyphs.ActionIcon.adventure,
+	})
+	friendsBtn = ArcadeButton.new(bottom, {
+		name = "PlayWithFriends",
+		size = UDim2.new(0.45, -GAP / 2, 1, 0),
+		position = UDim2.new(0.55, GAP / 2, 0, 0),
+		variant = "blue",
+		text = "PLAY WITH FRIENDS",
+		textPx = 22,
+		icon = Glyphs.ActionIcon.party,
+	})
+	trophyBtn = ArcadeButton.new(bottom, {
+		name = "Leaderboard",
+		size = UDim2.new(0, TROPHY_W, 1, 0),
+		position = UDim2.new(1, -TROPHY_W, 0, 0),
+		variant = "grey",
+		text = "",
+		icon = Glyphs.ActionIcon.trophy,
+		textPx = 34,
+	})
+	trophyBtn.button.Visible = false
+	trove:Connect(playBtn.button.Activated, onPlay)
+	trove:Connect(friendsBtn.button.Activated, onFriends)
+	trove:Connect(trophyBtn.button.Activated, function()
 		playSound("UIClick")
 		local Board = controller("LeaderboardController")
 		if Board and Board.open then
@@ -1052,7 +1121,7 @@ local function buildRunView()
 	holder.Name = "Rooms"
 	holder.BackgroundTransparency = 1
 	holder.BorderSizePixel = 0
-	holder.Size = UDim2.new(1, 0, 0, ROOM_TILE + 24)
+	holder.Size = UDim2.new(1, 0, 0, ROOM_H + 28)
 	holder.Position = UDim2.fromOffset(0, 60)
 	holder.CanvasSize = UDim2.new()
 	holder.AutomaticCanvasSize = Enum.AutomaticSize.X
@@ -1068,8 +1137,10 @@ local function buildRunView()
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	list.Padding = UDim.new(0, 6)
 	list.Parent = roomRow
-	runNote =
-		Widgets.label(runView, "Note", "", 22, UDim2.new(1, 0, 0, 34), UDim2.fromOffset(0, ROOM_TILE + 100), false)
+	local rowPad = Instance.new("UIPadding")
+	rowPad.PaddingLeft, rowPad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+	rowPad.Parent = roomRow
+	runNote = Widgets.label(runView, "Note", "", 22, UDim2.new(1, 0, 0, 34), UDim2.fromOffset(0, ROOM_H + 100), false)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1090,10 +1161,11 @@ function MapController.open()
 		return
 	end
 	refreshButtons()
+	refreshStatus()
 	fetch()
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = playToy.button
+		GuiService.SelectedObject = playBtn.button
 	end
 end
 
@@ -1134,6 +1206,7 @@ function MapController.Init(reg: Types.Registry)
 		width = MENU_W,
 		height = MENU_H,
 		controller = controller,
+		icon = "map",
 	}, trove)
 	buildHubView()
 	buildRunView()
@@ -1151,8 +1224,11 @@ function MapController.Start()
 		end
 		if what == "world" or what == "level" or what == "climb" then
 			scheduleFetch() -- a zone or Floor opened, or Power changed the ✓ / ! markers
-		elseif what == "stats" and climbSelected then
-			refreshClimb()
+		elseif what == "stats" then
+			refreshStatus()
+			if climbSelected then
+				refreshClimb()
+			end
 		elseif what == "party" then
 			refreshButtons()
 		elseif what == "live" and mode == "hub" then

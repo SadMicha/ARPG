@@ -2,7 +2,8 @@
 -- The Prism Climb leaderboard (04 §8.5, ARCHITECTURE §6.24): one board keyed by player, best Floor
 -- cleared with the clear time as the tie-break. Two tabs: **Top** (top 100) and **Friends** (online
 -- friends here and party members). Rows: rank, name, Floor, time (m:ss); your own row is pinned at
--- the bottom. The server caches both tabs (Climb.Leaderboard), so the client caches them too and
+-- the bottom with a yellow frame. Drawn in the Arcade look (UI_STYLE §6): kit Tabs, striped card
+-- rows with 🥇🥈🥉 medals for the top three and "#12" chips below. The server caches both tabs (Climb.Leaderboard), so the client caches them too and
 -- the ↻ button only asks again once the server's cache could have changed. Never touched by money.
 
 local GuiService = game:GetService("GuiService")
@@ -22,21 +23,37 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
+local Tabs = require(UIFolder.Tabs)
+local ArcadeButton = require(UIFolder.ArcadeButton)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
-local MENU_W = 640
-local MENU_H = 560
-local TAB_H = 48
-local ROW_H = 46
-local ME_H = 54
-local GAP = 8
+local L = {
+	MENU_W = 700,
+	MENU_H = 580,
+	ROW_H = 60,
+	ME_H = 66,
+	HEAD_H = 26,
+	REFRESH_W = 150,
+	GAP = 10,
+}
 
 local MEDAL = { "🥇", "🥈", "🥉" }
 
 local LeaderboardController = {}
 
-type RowView = { frame: Frame, rank: TextLabel, name: TextLabel, floor: TextLabel, time: TextLabel }
+type RowView = {
+	frame: Frame,
+	gradient: UIGradient,
+	variant: string,
+	chip: Frame,
+	rank: TextLabel,
+	medal: Widgets.IconView,
+	name: TextLabel,
+	floor: TextLabel,
+	time: TextLabel,
+}
 type TabCache = { rows: { Types.LeaderboardRow }, me: Types.LeaderboardRow?, fetchedAt: number }
 
 local registry: Types.Registry
@@ -44,8 +61,8 @@ local trove = Trove.new()
 local menu: Menu.Menu
 local localPlayer = Players.LocalPlayer
 
-local tabToys: { [string]: Widgets.ToyButton } = {}
-local refreshToy: Widgets.ToyButton
+local tabs: Tabs.Tabs
+local refreshButton: ArcadeButton.ArcadeButton
 local listScroll: ScrollingFrame
 local emptyLabel: TextLabel
 local meRow: RowView
@@ -104,37 +121,91 @@ end
 ---------------------------------------------------------------------------------------------
 -- Rows (pooled: up to Climb.Leaderboard.top frames, reused across tabs and refreshes)
 
+-- Arcade card colors per row (UI_STYLE §2): your row green, the top three purple, the rest slate.
+local function rowVariant(row: Types.LeaderboardRow): string
+	if row.userId == localPlayer.UserId then
+		return "green"
+	end
+	return if row.rank >= 1 and row.rank <= #MEDAL then "purple" else "slate"
+end
+
 local function makeRow(parent: Instance, name: string, height: number): RowView
-	local frame = Widgets.frame(parent, name, UDim2.new(1, -10, 0, height), nil, Theme.Ink)
-	frame.BackgroundTransparency = 0.5
-	Widgets.corner(frame, 0.2)
-	local rank = Widgets.label(frame, "Rank", "", 20, UDim2.fromOffset(64, height), UDim2.fromOffset(4, 0), true)
-	local who = Widgets.label(frame, "Name", "", 20, UDim2.new(1, -270, 1, 0), UDim2.fromOffset(72, 0), false)
+	local frame = Widgets.frame(parent, name, UDim2.new(1, -12, 0, height), nil, Color3.new(1, 1, 1))
+	Widgets.cornerPx(frame, UI.Arcade.corner.card)
+	Widgets.outline(frame, true)
+	local gradient = Widgets.fill(frame, Theme.card("slate"))
+	Widgets.stripes(frame, UI.Arcade.stripeTransparencyBright)
+
+	-- Rank: a medal (top three) or "#12" on a dark chip, in a fixed slot on the left.
+	local slot = height - 8
+	local chip =
+		Widgets.frame(frame, "RankChip", UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4), Theme.Arcade.Trough)
+	chip.ZIndex = 3
+	Widgets.cornerPx(chip, UI.Arcade.corner.chip)
+	Widgets.outline(chip, true)
+	local rank = Widgets.label(frame, "Rank", "", 20, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4), true)
+	rank.ZIndex = 4
+	rank.TextWrapped = false
+	Widgets.fit(rank, rank.TextSize)
+	local medal = Widgets.icon(frame, "Medal", "", slot, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4))
+	medal.root.ZIndex = 4
+	medal.text.ZIndex = 4
+	medal.image.ZIndex = 4
+
+	local left = slot + 34
+	local who = Widgets.label(frame, "Name", "", 22, UDim2.new(1, -left - 220, 1, 0), UDim2.fromOffset(left, 0), true)
 	who.TextXAlignment = Enum.TextXAlignment.Left
 	who.TextTruncate = Enum.TextTruncate.AtEnd
 	who.TextWrapped = false
-	local floor = Widgets.label(frame, "Floor", "", 20, UDim2.fromOffset(110, height), UDim2.new(1, -196, 0, 0), true)
-	local time = Widgets.label(frame, "Time", "", 18, UDim2.fromOffset(80, height), UDim2.new(1, -84, 0, 0), false)
-	return { frame = frame, rank = rank, name = who, floor = floor, time = time }
+	who.ZIndex = 3
+	local floor = Widgets.label(frame, "Floor", "", 22, UDim2.fromOffset(130, height), UDim2.new(1, -220, 0, 0), true)
+	floor.TextColor3 = Theme.Arcade.GoldText
+	floor.TextWrapped = false
+	floor.ZIndex = 3
+	Widgets.fit(floor, floor.TextSize)
+	local time = Widgets.label(frame, "Time", "", 20, UDim2.fromOffset(80, height), UDim2.new(1, -88, 0, 0), true)
+	time.ZIndex = 3
+	local view: RowView = {
+		frame = frame,
+		gradient = gradient,
+		variant = "slate",
+		chip = chip,
+		rank = rank,
+		medal = medal,
+		name = who,
+		floor = floor,
+		time = time,
+	}
+	Widgets.onRepaint(frame, function()
+		gradient.Color = Theme.sequence(Theme.card(view.variant))
+	end)
+	return view
 end
 
 local function fillRow(view: RowView, row: Types.LeaderboardRow)
-	local mine = row.userId == localPlayer.UserId
-	view.rank.Text = if row.rank >= 1 and row.rank <= #MEDAL
-		then MEDAL[row.rank]
-		elseif row.rank > 0 then "#" .. row.rank
-		else "–"
+	local isMedal = row.rank >= 1 and row.rank <= #MEDAL
+	view.medal.root.Visible = isMedal
+	view.chip.Visible = not isMedal
+	view.rank.Visible = not isMedal
+	if isMedal then
+		view.medal.set(MEDAL[row.rank])
+	else
+		view.rank.Text = if row.rank > 0 then "#" .. row.rank else "–"
+	end
 	view.name.Text = row.name
-	view.name.TextColor3 = if mine then Theme.Cyan else Theme.Text
-	view.floor.Text = if row.floor > 0 then string.format("Floor %d", row.floor) else "–"
+	view.floor.Text = if row.floor > 0 then Text.f("floor", row.floor) else "–"
 	view.time.Text = if row.floor > 0 then formatTime(row.seconds) else ""
-	view.frame.BackgroundColor3 = if mine then Theme.darken(Theme.Cyan, 0.6) else Theme.Ink
+	local variant = rowVariant(row)
+	if variant ~= view.variant then
+		view.variant = variant
+		view.gradient.Color = Theme.sequence(Theme.card(variant))
+	end
 end
 
 local function rowAt(i: number): RowView
 	local view = rowPool[i]
 	if view == nil then
-		view = makeRow(listScroll, "Row" .. i, ROW_H)
+		view = makeRow(listScroll, "Row" .. i, L.ROW_H)
 		rowPool[i] = view
 	end
 	view.frame.LayoutOrder = i
@@ -142,11 +213,6 @@ local function rowAt(i: number): RowView
 end
 
 local function draw()
-	for name, toy in tabToys do
-		local on = name == currentTab
-		toy.setColor(if on then Theme.Cyan else Theme.Disabled)
-		toy.label.TextColor3 = if on then Theme.Ink else Theme.Text
-	end
 	local data = cache[currentTab]
 	local rows: { Types.LeaderboardRow } = if data then data.rows else {}
 	for i, row in rows do
@@ -158,11 +224,13 @@ local function draw()
 		rowPool[i].frame.Visible = false
 	end
 	if data == nil then
-		emptyLabel.Text = if fetching[currentTab] then "…" else "Try again"
+		emptyLabel.Text = if fetching[currentTab] then "…" else Text.get("tryAgain")
 	elseif #rows == 0 then
-		emptyLabel.Text = if currentTab == Protocol.LeaderboardTab.Friends
-			then "No friends here yet. Invite some!"
-			else "Be the first to climb!"
+		emptyLabel.Text = Text.tr(
+			if currentTab == Protocol.LeaderboardTab.Friends
+				then "No friends here yet. Invite some!"
+				else "Be the first to climb!"
+		)
 	else
 		emptyLabel.Text = ""
 	end
@@ -173,10 +241,10 @@ local function draw()
 		else { rank = 0, userId = localPlayer.UserId, name = localPlayer.DisplayName, floor = 0, seconds = 0 }
 	fillRow(meRow, me)
 	if me.floor <= 0 then
-		meRow.floor.Text = "Not ranked yet"
+		meRow.floor.Text = Text.get("notRanked")
 	end
 	local ready = data == nil or os.clock() - data.fetchedAt >= cacheSeconds(currentTab)
-	refreshToy.setColor(if ready then Theme.Parchment else Theme.Disabled)
+	refreshButton.setVariant(if ready then "blue" else "grey")
 end
 
 ---------------------------------------------------------------------------------------------
@@ -233,88 +301,88 @@ end
 local function build()
 	menu = Menu.new({
 		name = "Leaderboard",
-		title = "🏆 PRISM CLIMB",
+		title = Text.get("prismClimb"),
 		displayOrder = 14,
-		width = MENU_W,
-		height = MENU_H,
+		width = L.MENU_W,
+		height = L.MENU_H,
 		controller = controller,
+		icon = "leaderboard",
 	}, trove)
 
-	local tabs = Widgets.frame(menu.body, "Tabs", UDim2.new(1, 0, 0, TAB_H))
-	local tabList = Instance.new("UIListLayout")
-	tabList.FillDirection = Enum.FillDirection.Horizontal
-	tabList.SortOrder = Enum.SortOrder.LayoutOrder
-	tabList.Padding = UDim.new(0, GAP)
-	tabList.Parent = tabs
-	local tabDefs = {
-		{ id = Protocol.LeaderboardTab.Top, text = "Top 100" },
-		{ id = Protocol.LeaderboardTab.Friends, text = "Friends" },
-	}
-	for i, def in tabDefs do
-		local toy = Widgets.toyButton(
-			tabs,
-			"Tab_" .. def.id,
-			UDim2.fromOffset(170, TAB_H - 4),
-			nil,
-			Theme.Disabled,
-			def.text,
-			22
-		)
-		toy.button.LayoutOrder = i
-		Widgets.noStroke(toy.label)
-		tabToys[def.id] = toy
-		local id = def.id
-		trove:Connect(toy.button.Activated, function()
-			playSound("UIClick")
-			showTab(id)
-		end)
-	end
-	refreshToy =
-		Widgets.toyButton(tabs, "Refresh", UDim2.fromOffset(104, TAB_H - 4), nil, Theme.Parchment, "Refresh", 16)
-	refreshToy.button.LayoutOrder = 3
-	refreshToy.label.TextColor3 = Theme.Ink
-	Widgets.noStroke(refreshToy.label)
-	trove:Connect(refreshToy.button.Activated, function()
+	local tabH = UI.Arcade.tabs.height
+	tabs = Tabs.new(menu.body, {
+		name = "Tabs",
+		tabs = {
+			{ id = Protocol.LeaderboardTab.Top, text = Text.get("top100"), icon = "trophy" },
+			{ id = Protocol.LeaderboardTab.Friends, text = Text.get("friends"), icon = "party" },
+		},
+		selected = currentTab,
+		size = UDim2.new(1, -L.REFRESH_W - L.GAP, 0, tabH),
+	})
+	trove:Add(tabs.onChanged(function(id: string)
+		playSound("UIClick")
+		showTab(id)
+	end))
+	refreshButton = ArcadeButton.new(menu.body, {
+		name = "Refresh",
+		size = UDim2.fromOffset(L.REFRESH_W, tabH),
+		position = UDim2.new(1, -L.REFRESH_W, 0, 0),
+		variant = "blue",
+		text = Text.get("refresh"),
+		textPx = 20,
+		icon = "↻",
+	})
+	trove:Connect(refreshButton.button.Activated, function()
 		playSound("UIClick")
 		fetch(currentTab, true)
 	end)
 
-	local header = Widgets.frame(menu.body, "Header", UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, TAB_H + GAP))
+	local header = Widgets.frame(menu.body, "Header", UDim2.new(1, -12, 0, L.HEAD_H), UDim2.fromOffset(0, tabH + L.GAP))
+	local slot = L.ROW_H - 8
 	local function head(text: string, size: UDim2, pos: UDim2)
-		local l = Widgets.label(header, "H_" .. text, text, 16, size, pos, false)
-		l.TextTransparency = 0.3
+		local l = Widgets.label(header, "H_" .. text, Text.tr(text), 18, size, pos, false)
+		l.TextTransparency = 0.25
 	end
-	head("Rank", UDim2.fromOffset(64, 24), UDim2.fromOffset(4, 0))
-	head("Player", UDim2.fromOffset(120, 24), UDim2.fromOffset(72, 0))
-	head("Best", UDim2.fromOffset(110, 24), UDim2.new(1, -196, 0, 0))
-	head("Time", UDim2.fromOffset(80, 24), UDim2.new(1, -84, 0, 0))
+	head("Rank", UDim2.fromOffset(slot + 18, L.HEAD_H), UDim2.fromOffset(6, 0))
+	head("Player", UDim2.fromOffset(120, L.HEAD_H), UDim2.fromOffset(slot + 34, 0))
+	head("Best", UDim2.fromOffset(130, L.HEAD_H), UDim2.new(1, -220, 0, 0))
+	head("Time", UDim2.fromOffset(80, L.HEAD_H), UDim2.new(1, -88, 0, 0))
 
-	local top = TAB_H + GAP + 24 + 4
+	local top = tabH + L.GAP + L.HEAD_H + 4
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Name = "Rows"
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
-	scroll.Size = UDim2.new(1, 0, 1, -top - ME_H - GAP)
+	scroll.Size = UDim2.new(1, 0, 1, -top - L.ME_H - L.GAP)
 	scroll.Position = UDim2.fromOffset(0, top)
 	scroll.CanvasSize = UDim2.new()
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
 	scroll.ScrollBarThickness = 6
+	scroll.ScrollBarImageColor3 = Theme.Arcade.SlateTop
 	scroll.Selectable = true -- gamepads scroll it with the thumbstick
 	scroll.Parent = menu.body
 	listScroll = scroll
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 4)
+	pad.PaddingLeft = UDim.new(0, 4)
+	pad.Parent = scroll
 	local list = Instance.new("UIListLayout")
 	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Padding = UDim.new(0, 6)
+	list.Padding = UDim.new(0, 8)
 	list.Parent = scroll
 
-	emptyLabel = Widgets.label(scroll, "Empty", "", 22, UDim2.new(1, -10, 0, 60), nil, true)
+	emptyLabel = Widgets.label(scroll, "Empty", "", 22, UDim2.new(1, -12, 0, 60), nil, true)
 	emptyLabel.LayoutOrder = 0
 
-	meRow = makeRow(menu.body, "Me", ME_H)
-	meRow.frame.Position = UDim2.new(0, 0, 1, -ME_H)
-	meRow.frame.Size = UDim2.new(1, 0, 0, ME_H)
-	Widgets.stroke(meRow.frame, 3, Theme.Cyan)
+	-- Your own row, pinned at the bottom with the yellow "you" frame.
+	meRow = makeRow(menu.body, "Me", L.ME_H)
+	meRow.frame.Position = UDim2.new(0, 4, 1, -L.ME_H - 4)
+	meRow.frame.Size = UDim2.new(1, -8, 0, L.ME_H)
+	local ring = Widgets.frame(meRow.frame, "Highlight", UDim2.new(1, 8, 1, 8), UDim2.fromOffset(-4, -4))
+	Widgets.cornerPx(ring, UI.Arcade.corner.card + 4)
+	Widgets.stroke(ring, UI.Arcade.card.highlightPx, Theme.Arcade.Highlight)
+	ring.ZIndex = 12
 end
 
 ---------------------------------------------------------------------------------------------
@@ -336,7 +404,7 @@ function LeaderboardController.open()
 	showTab(currentTab)
 	local Input = controller("InputController")
 	if Input and Input.getInputKind and Input.getInputKind() == "Gamepad" then
-		GuiService.SelectedObject = tabToys[currentTab].button
+		GuiService.SelectedObject = tabs.buttons[currentTab].button
 	end
 	if not firstOpenSent and not ClientState.firstOpenDone(Protocol.FirstOpen.Leaderboard) then
 		firstOpenSent = true
