@@ -37,7 +37,7 @@ local CLOSE = closeWidth(HEADER)
 -- the font size, so 0.78 gives the reference's X at about 55% of the banner height.
 local CLOSE_GLYPH = 0.78
 -- The reference X glyph has a heavier, rounder black stroke than the titles.
-local CLOSE_GLYPH_STROKE = 0.12
+local CLOSE_GLYPH_STROKE = 0.085
 -- The dark divider between the banner and the X is wider than the outline in the reference.
 local CLOSE_DIVIDER = 7
 local ICON = WIN.iconPx
