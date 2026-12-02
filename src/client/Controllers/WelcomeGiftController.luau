@@ -30,6 +30,7 @@ local Widgets = require(UIFolder.Widgets)
 local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local RewardCard = require(UIFolder.RewardCard)
+local ItemSlot = require(UIFolder.ItemSlot)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 820
@@ -53,6 +54,8 @@ local trove = Trove.new()
 local menu: Menu.Menu
 
 local cards: { RewardCard.RewardCard } = {}
+-- An item gift shows as the kit's Bag slot (rarity border + marker) in its card's icon spot.
+local slots: { ItemSlot.ItemSlot } = {}
 local sparkle: TextLabel
 local sparkleScale: UIScale
 
@@ -220,6 +223,22 @@ local function drawCard(i: number, card: RewardCard.RewardCard, claimed: number,
 		card.icon.image.ImageTransparency = if isTomorrow then 0.55 else 0
 		card.setCornerChip(if isTomorrow then "?" else nil)
 	end
+	-- An opened or today's item gift is drawn as an ItemSlot (UI_STYLE §4 v2); the card's own icon
+	-- hides under it. Tomorrow's silhouette and the "?" surprises keep the plain icon.
+	local slot = slots[i]
+	local asItem = g.kind == "item" and (opened or isToday)
+	slot.button.Visible = asItem
+	if asItem then
+		slot.setItem(giftGlyph(g), g.rarity or 3)
+		local image = AssetIds.content((AssetIds.Images :: any)[g.icon])
+		if image then
+			slot.icon.image.Image = image
+			slot.icon.image.Visible = true
+			slot.icon.text.Visible = false
+		end
+		card.icon.text.Visible = false
+		card.icon.image.Visible = false
+	end
 	if opened then
 		card.setFooter("claimed", Text.get("claimed"))
 	elseif isToday then
@@ -363,6 +382,17 @@ local function buildCard()
 			end
 		end)
 		cards[i] = card
+		-- Built once per card and re-set by drawCard; it fills the card's icon square.
+		local slot = ItemSlot.new(card.icon.root, { name = "ItemSlot" })
+		slot.button.Size = UDim2.fromScale(1, 1)
+		slot.button.Selectable = false
+		slot.button.Visible = false
+		trove:Connect(slot.button.Activated, function()
+			if card.claim.button.Visible then
+				claim()
+			end
+		end)
+		slots[i] = slot
 	end
 	local function placeCards(compact: boolean)
 		local x = 0

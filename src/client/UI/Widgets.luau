@@ -1,7 +1,8 @@
 --!strict
 -- Small builders for the "Chunky Arcade" UI (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md): Ink
--- outlines on everything, soft 45° stripes, glossy buttons that drop into a darker lip, chunky
--- bars and stroked FredokaOne text. All UI is built in code (no image assets); icons are emoji
+-- outlines on everything, soft 45° stripes, glossy boxy buttons that drop into a darker lip,
+-- chunky bars and stroked Montserrat Black text (UI_STYLE v2: 4 px corners, nothing round except
+-- badges, coins and the level disc). All UI is built in code (no image assets); icons are emoji
 -- or Glyphs until Assets/AssetIds.Icons get real ids. The bigger components (ArcadeButton,
 -- RewardCard, IconTile, Tabs, ...) live in their own files next to this one and build on these.
 
@@ -33,6 +34,9 @@ export type ToyButton = {
 	setPressed: (boolean) -> (),
 	gradient: UIGradient, -- the face's vertical gradient (tint mode or an exact variant)
 	setVariant: (variant: string) -> (), -- paint with a Theme.variant pair (green/yellow/grey/red/blue)
+	-- Flat (no lip): the face fills the whole button with square corners and the given Ink outline,
+	-- and a press shrinks it a little instead of dropping it (the window banner's built-in X).
+	setFlat: (outlinePx: number) -> (),
 }
 
 local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -162,41 +166,70 @@ function Widgets.fill(surface: GuiObject, pair: Theme.Pair): UIGradient
 	return gradient
 end
 
--- Soft 45° diagonal stripes (UI_STYLE §1.2) as an overlay frame under `parent`'s content: a white
--- frame whose UIGradient alternates transparency. ZIndex 0 keeps it under siblings at ZIndex 1+.
-local stripeCache: { [number]: NumberSequence } = {}
-local function stripeSequence(transparency: number): NumberSequence
-	local cached = stripeCache[transparency]
+-- Crisp 45° diagonal stripes (UI_STYLE §1.2) as an overlay under `parent`'s content. The overlay is
+-- a clipping frame holding a centered square (so the 45° gradient is never skewed by a wide frame)
+-- whose UIGradient switches transparency in hard steps (two keypoints per edge), not a soft wave.
+-- The stripe count follows the element's size so small and mid-size parts get about the same
+-- pitch; a NumberSequence holds at most 20 keypoints, so very large windows get at most
+-- STRIPE_MAX_PERIODS wider bands. ZIndex 0 keeps it under siblings at ZIndex 1+.
+local STRIPE_MAX_PERIODS = 4 -- 2 + 2 × (2 × 4 − 1) = 16 keypoints
+local STRIPE_EDGE = 0.002
+local stripeCache: { [string]: NumberSequence } = {}
+local function stripeSequence(transparency: number, periods: number): NumberSequence
+	local key = string.format("%.3f:%d", transparency, periods)
+	local cached = stripeCache[key]
 	if cached then
 		return cached
 	end
-	local periods = math.clamp(ARCADE.stripePeriods, 1, 9)
-	local points = {}
 	local steps = periods * 2
-	for i = 0, steps do
-		local value = if i % 2 == 0 then transparency else 1
-		table.insert(points, NumberSequenceKeypoint.new(i / steps, value))
+	local points = { NumberSequenceKeypoint.new(0, transparency) }
+	for i = 1, steps - 1 do
+		local t = i / steps
+		local before = if i % 2 == 1 then transparency else 1
+		local after = if i % 2 == 1 then 1 else transparency
+		table.insert(points, NumberSequenceKeypoint.new(t - STRIPE_EDGE, before))
+		table.insert(points, NumberSequenceKeypoint.new(t, after))
 	end
+	table.insert(points, NumberSequenceKeypoint.new(1, if steps % 2 == 1 then transparency else 1))
 	local seq = NumberSequence.new(points)
-	stripeCache[transparency] = seq
+	stripeCache[key] = seq
 	return seq
 end
 
 function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: number?): Frame
-	local overlay = Widgets.frame(parent, "Stripes", UDim2.fromScale(1, 1), nil, Theme.Arcade.Stripe)
-	overlay.BackgroundTransparency = 0
+	local overlay = Widgets.frame(parent, "Stripes", UDim2.fromScale(1, 1))
 	overlay.ZIndex = 0
 	overlay.Active = false
+	overlay.ClipsDescendants = true
 	local parentCorner = parent:FindFirstChildOfClass("UICorner")
 	if cornerPx then
 		Widgets.cornerPx(overlay, cornerPx)
 	elseif parentCorner then
 		Widgets.corner(overlay, 0).CornerRadius = parentCorner.CornerRadius
 	end
+	-- A square of the larger side × √2, so the diagonal bands reach every corner of the frame.
+	local square = Widgets.frame(overlay, "Square", UDim2.fromScale(1.42, 1.42), nil, Theme.Arcade.Stripe)
+	square.BackgroundTransparency = 0
+	square.AnchorPoint = Vector2.new(0.5, 0.5)
+	square.Position = UDim2.fromScale(0.5, 0.5)
+	square.ZIndex = 0
+	square.Active = false
 	local g = Instance.new("UIGradient")
 	g.Rotation = 45
-	g.Transparency = stripeSequence(transparency or ARCADE.stripeTransparency)
-	g.Parent = overlay
+	g.Parent = square
+	local alpha = transparency or ARCADE.stripeTransparency
+	local function fit()
+		local size = overlay.AbsoluteSize
+		local wide = size.X >= size.Y
+		square.SizeConstraint = if wide then Enum.SizeConstraint.RelativeXX else Enum.SizeConstraint.RelativeYY
+		-- Pitch in pixels follows the UI scale; the square's side decides how many periods fit.
+		local side = math.max(size.X, size.Y) * 1.42
+		local pitch = ARCADE.stripePitchPx * Scale.get()
+		local periods = math.clamp(math.floor(side / math.max(1, pitch) + 0.5), 1, STRIPE_MAX_PERIODS)
+		g.Transparency = stripeSequence(alpha, periods)
+	end
+	fit()
+	overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 	return overlay
 end
 
@@ -295,7 +328,8 @@ function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number):
 	return header
 end
 
--- Text with an Ink outline so it reads on any background. `title` picks FredokaOne.
+-- Text with an Ink outline so it reads on any background. `title` (default) picks Montserrat
+-- Black; `title == false` picks Montserrat Bold for body text and small captions.
 function Widgets.label(
 	parent: Instance?,
 	name: string,
@@ -318,7 +352,7 @@ function Widgets.label(
 	l.TextWrapped = true
 	l.RichText = false
 	local s = Instance.new("UIStroke")
-	-- UI_STYLE §3: titles stroke at 8% of the size (min 2 px), body text at 1.5 px.
+	-- UI_STYLE §3: titles stroke at 9% of the size (min 2 px), body text at 1.75 px.
 	s.Thickness = Theme.strokeFor(textPx, title ~= false)
 	s.Color = Theme.Ink
 	s.LineJoinMode = Enum.LineJoinMode.Round
@@ -346,9 +380,10 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 end
 
 -- An arcade button: a glossy face over a darker lip it drops into when pressed, Ink outline, a
--- slight grow on PC hover (UI_STYLE §1.3). `round` makes it a circle (HUD action buttons); others
--- use the 10 px button corner. `color` tints the face (setColor keeps working); setVariant paints an
--- exact Arcade variant gradient instead. ArcadeButton.new adds price rows and badges on top.
+-- slight grow on PC hover (UI_STYLE §1.3). Every button is boxy (4 px corner, UI_STYLE §2 v2):
+-- `round` is kept for old callers and now means a square tile (the HUD action buttons). `color`
+-- tints the face (setColor keeps working); setVariant paints an exact Arcade variant gradient
+-- instead. ArcadeButton.new adds price rows and badges on top; ActionButton.new adds cooldowns.
 function Widgets.toyButton(
 	parent: Instance?,
 	name: string,
@@ -359,13 +394,10 @@ function Widgets.toyButton(
 	textPx: number,
 	round: boolean?
 ): ToyButton
-	local radius: number = if round then 0.5 else ARCADE.corner.button
+	local _ = round -- v2: square tiles only
+	local radius: number = ARCADE.corner.button
 	local function rounded(target: Instance)
-		if round then
-			Widgets.corner(target, 0.5)
-		else
-			Widgets.cornerPx(target, ARCADE.corner.button)
-		end
+		Widgets.cornerPx(target, ARCADE.corner.button)
 	end
 	local button = Instance.new("TextButton")
 	button.Name = name
@@ -401,11 +433,18 @@ function Widgets.toyButton(
 	inset.Parent = label
 
 	local pressed = false
+	local flatOutline: number? = nil
 	local function setPressed(on: boolean)
 		if on == pressed then
 			return
 		end
 		pressed = on
+		if flatOutline then
+			-- Flat buttons have no lip to drop into: a quick squeeze instead.
+			local target = if on and not reducedMotion then 0.92 else 1
+			TweenService:Create(bounce, QUICK, { Scale = target }):Play()
+			return
+		end
 		local y = if on then Theme.PressDropPx else 0
 		TweenService:Create(face, QUICK, { Position = UDim2.fromOffset(0, y) }):Play()
 		if not on and not reducedMotion then
@@ -436,7 +475,7 @@ function Widgets.toyButton(
 	end)
 	button.SelectionLost:Connect(function()
 		stroke.Color = Theme.Ink
-		stroke.Thickness = Theme.StrokePx
+		stroke.Thickness = flatOutline or Theme.StrokePx
 	end)
 
 	local variantName: string? = nil
@@ -470,6 +509,17 @@ function Widgets.toyButton(
 			label.Text = t
 		end,
 		setPressed = setPressed,
+		setFlat = function(outlinePx: number)
+			flatOutline = outlinePx
+			base.Visible = false
+			face.Size = UDim2.fromScale(1, 1)
+			face.Position = UDim2.new()
+			local corner = face:FindFirstChildOfClass("UICorner")
+			if corner then
+				corner.CornerRadius = UDim.new(0, 0)
+			end
+			stroke.Thickness = outlinePx
+		end,
 		setVariant = function(v: string)
 			variantName = v
 			if stopRepaint == nil then
@@ -701,45 +751,102 @@ function Widgets.keyChip(parent: Instance?, name: string, text: string, textPx: 
 	return chip, l
 end
 
--- Radial cooldown sweep built from two half-clips and rotating UIGradients (no image assets).
+-- Cooldown overlay (UI_STYLE §4 ActionButton): a dark layer over the whole face that drains from
+-- the top down as the cooldown runs out, with a thin light edge on its top. Boxy like the button
+-- (it copies the parent's corner). The name and API stay from the old radial sweep.
 export type Sweep = {
 	frame: Frame,
-	set: (fraction: number) -> (), -- 0 = hidden, 1 = full circle darkened
+	set: (fraction: number) -> (), -- 0 = hidden, 1 = the whole face darkened
 }
 
 function Widgets.sweep(parent: Instance, color: Color3, transparency: number): Sweep
 	local frame = Widgets.frame(parent, "Sweep", UDim2.fromScale(1, 1))
 	frame.ZIndex = 5
-	local halves: { UIGradient } = {}
-	for i = 1, 2 do
-		-- i = 1 right half (first 180° clockwise from 12 o'clock), i = 2 left half.
-		local clip = Widgets.frame(frame, if i == 1 then "Right" else "Left", UDim2.fromScale(0.5, 1))
-		clip.Position = if i == 1 then UDim2.fromScale(0.5, 0) else UDim2.new()
-		clip.ClipsDescendants = true
-		clip.ZIndex = 5
-		local disc = Widgets.frame(clip, "Disc", UDim2.fromScale(2, 1), nil, color)
-		disc.Position = if i == 1 then UDim2.fromScale(-1, 0) else UDim2.new()
-		disc.BackgroundTransparency = transparency
-		disc.ZIndex = 5
-		Widgets.corner(disc, 0.5)
-		local g = Instance.new("UIGradient")
-		g.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0),
-			NumberSequenceKeypoint.new(0.5, 0),
-			NumberSequenceKeypoint.new(0.501, 1),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		g.Parent = disc
-		halves[i] = g
+	frame.ClipsDescendants = true
+	local fill = Widgets.frame(frame, "Drain", UDim2.fromScale(1, 1), UDim2.fromScale(0, 1), color)
+	fill.AnchorPoint = Vector2.new(0, 1)
+	fill.BackgroundTransparency = transparency
+	fill.ZIndex = 5
+	local parentCorner = parent:FindFirstChildOfClass("UICorner")
+	if parentCorner then
+		Widgets.corner(fill, 0).CornerRadius = parentCorner.CornerRadius
+	else
+		Widgets.cornerPx(fill, ARCADE.corner.button)
 	end
+	local edge = Widgets.frame(fill, "Edge", UDim2.new(1, 0, 0, 2), nil, WHITE)
+	edge.BackgroundTransparency = 0.55
+	edge.ZIndex = 6
+	-- Called every frame by the HUD: quantized to 1/200 and skipped while unchanged, so an idle or
+	-- slowly draining button writes (and allocates) nothing (UI_KIT §11b).
+	local last = -1
 	local function set(fraction: number)
-		local angle = math.clamp(fraction, 0, 1) * 360
-		frame.Visible = angle > 0.5
-		halves[1].Rotation = math.min(angle, 180)
-		halves[2].Rotation = 180 + math.clamp(angle - 180, 0, 180)
+		local f = math.floor(math.clamp(fraction, 0, 1) * 200 + 0.5) / 200
+		if f == last then
+			return
+		end
+		last = f
+		frame.Visible = f > 0
+		fill.Size = UDim2.fromScale(1, f)
+		edge.Visible = f < 0.995
 	end
 	set(0)
 	return { frame = frame, set = set }
+end
+
+-- A coin drawn in code (UI_STYLE §4: coins stay round): gold gradient disc, Ink rim, an inner
+-- embossed ring and a shine. Used by Widgets.icon for "gold" / "coin" until AssetIds.Icons.gold
+-- holds an illustrated coin. A UIAspectRatioConstraint keeps it round in any `size`.
+function Widgets.coin(parent: Instance?, name: string, size: UDim2): Frame
+	local cfg = ARCADE.coin
+	local root = Widgets.frame(parent, name, size, nil, WHITE)
+	root.BackgroundTransparency = 0
+	Widgets.corner(root, 0.5)
+	Widgets.stroke(root, cfg.rimPx, Theme.Arcade.Ink)
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(Theme.Arcade.CoinTop, Theme.Arcade.CoinBottom)
+	g.Rotation = 60
+	g.Parent = root
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = 1
+	aspect.Parent = root
+	local r = cfg.innerRatio
+	local inner = Widgets.frame(root, "Inner", UDim2.fromScale(r, r), UDim2.fromScale(0.5, 0.5), WHITE)
+	inner.AnchorPoint = Vector2.new(0.5, 0.5)
+	inner.BackgroundTransparency = 0
+	Widgets.corner(inner, 0.5)
+	local ig = Instance.new("UIGradient")
+	ig.Color = ColorSequence.new(Theme.Arcade.CoinBottom, Theme.Arcade.CoinTop)
+	ig.Rotation = 60
+	ig.Parent = inner
+	local ring = Instance.new("UIStroke")
+	ring.Thickness = 2
+	ring.Color = Theme.Arcade.CoinRim
+	ring.Transparency = 0.2
+	ring.Parent = inner
+	local shine = Widgets.frame(root, "Shine", UDim2.fromScale(0.28, 0.16), UDim2.fromScale(0.2, 0.16), WHITE)
+	shine.BackgroundTransparency = 0.35
+	shine.Rotation = -35
+	Widgets.corner(shine, 0.5)
+	return root
+end
+
+-- A dark inset panel (UI_STYLE §6 Bag: the item grid's well, the blue-slate gear panel). `tone`
+-- "blue" gives the blue-slate gradient; default is the near-black Inset. Ink outline, 4 px corner.
+function Widgets.inset(parent: Instance?, name: string, size: UDim2, position: UDim2?, tone: string?): Frame
+	local f = Widgets.frame(parent, name, size, position, Theme.Arcade.Inset)
+	f.BackgroundTransparency = 0
+	Widgets.cornerPx(f, ARCADE.corner.card)
+	Widgets.outline(f, true)
+	if tone == "blue" then
+		Widgets.fill(f, { top = Theme.Arcade.InsetBlueTop, bottom = Theme.Arcade.InsetBlueBottom })
+		Widgets.stripes(f)
+	end
+	-- A faint light edge just inside the outline (the inset look of the references).
+	local edge = Widgets.frame(f, "Edge", UDim2.new(1, -4, 1, -4), UDim2.fromOffset(2, 2))
+	Widgets.cornerPx(edge, math.max(1, ARCADE.corner.card - 2))
+	Widgets.stroke(edge, 1.5, WHITE, 0.9)
+	edge.ZIndex = 0
+	return f
 end
 
 export type IconView = {
@@ -775,12 +882,26 @@ function Widgets.icon(
 		iconFit.MinTextSize = math.max(1, math.floor(px * FIT_MIN_RATIO))
 	end
 	text.TextTruncate = Enum.TextTruncate.None
+	-- "gold" / "coin" without an uploaded image draw the code-built coin instead of the emoji.
+	local coin: Frame? = nil
 	local function set(key: string)
 		local content, emoji = Glyphs.resolve(key)
+		local drawCoin = content == nil and (key == "gold" or key == "coin")
 		image.Image = content or ""
 		image.Visible = content ~= nil
-		text.Text = if content then "" else emoji
-		text.Visible = content == nil
+		text.Text = if content or drawCoin then "" else emoji
+		text.Visible = content == nil and not drawCoin
+		if drawCoin and coin == nil then
+			local made = Widgets.coin(root, "Coin", UDim2.fromScale(0.86, 0.86))
+			made.AnchorPoint = Vector2.new(0.5, 0.5)
+			made.Position = UDim2.fromScale(0.5, 0.5)
+			coin = made
+		end
+		local c = coin
+		if c then
+			c.Visible = drawCoin
+			c.ZIndex = text.ZIndex
+		end
 	end
 	set(icon)
 	return { root = root, image = image, text = text, set = set }
@@ -805,12 +926,10 @@ function Widgets.formatGrouped(n: number): string
 	return if n < 0 then "-" .. grouped else grouped
 end
 
--- Timer text (UI_STYLE §3): "07:05" under an hour, "18h 26m" above.
+-- Short in-run clock (UI_STYLE §3): "07:05" (party countdown, Prism Climb floor). There are no
+-- long countdowns in Shardfall (GDD "no timers, no push"), so there is no hour form.
 function Widgets.formatTime(seconds: number): string
 	local s = math.max(0, math.floor(seconds))
-	if s >= 3600 then
-		return string.format("%dh %02dm", s // 3600, (s % 3600) // 60)
-	end
 	return string.format("%02d:%02d", s // 60, s % 60)
 end
 
@@ -822,7 +941,7 @@ function Widgets.escape(text: string): string
 	return out
 end
 
--- "Next in <gold>18h 26m</gold>": a RichText line with the value in GoldText (status lines).
+-- "Gold <gold>12,500</gold>": a RichText line with the value in GoldText (banner status lines).
 function Widgets.goldRich(prefix: string, value: string?): string
 	if value == nil or value == "" then
 		return Widgets.escape(prefix)

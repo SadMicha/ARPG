@@ -186,7 +186,7 @@ local function refreshMeter()
 	local count = math.clamp(math.floor(pityAt), 0, 20)
 	for i = #meterSegments + 1, count do
 		local seg = Widgets.frame(meterFrame, "Seg" .. i, UDim2.fromOffset(10, METER_H), nil, legendColor)
-		Widgets.corner(seg, 0.3)
+		Widgets.cornerPx(seg, 2)
 		Widgets.stroke(seg, 1)
 		meterSegments[i] = seg
 	end

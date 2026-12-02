@@ -74,6 +74,19 @@ local Palette = {
 		BossFill = "#F0414B", -- BossBar fill
 		BossText = "#FF4A55", -- "BOSS FIGHT!"
 		Dim = "#0B0C10", -- claimed / locked overlays (UI.Arcade.dimTransparency)
+		-- v2 (owner review 2026-12-02): coin bar, Bag item slots, inset panels, coin drawing.
+		CurrencyText = "#F4D68A", -- pale gold number on the CurrencyBar
+		CurrencyBar = "#0E1015", -- the bar behind the coin (fades to transparent)
+		SlotFill = "#1E222B", -- ItemSlot face
+		SlotEmpty = "#5A606E", -- empty gear slot frame
+		SlotLocked = "#2B2F38", -- locked slot face
+		Inset = "#191C23", -- dark inset panel (the Bag grid)
+		InsetBlueTop = "#3A5277", -- blue-slate gear panel (Bag left panel)
+		InsetBlueBottom = "#1F2B42",
+		CoinTop = "#FFE15A", -- the code-drawn coin
+		CoinBottom = "#E99A0B",
+		CoinRim = "#B86A00",
+		ActionLip = "#0B0C10", -- shadow under action buttons
 	},
 
 	-- 7.1 Hero accents

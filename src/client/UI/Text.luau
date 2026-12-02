@@ -215,6 +215,16 @@ local S: { [string]: string } = {
 	upgradeCost = "Upgrade  %s %s",
 	lockedNeverSold = "Locked items are never sold.",
 
+	-- Kit words used across screens (UI_STYLE v2 review)
+	locked = "Locked",
+	tabBag = "Bag",
+	tabStash = "Stash",
+	emptySlot = "Empty",
+	founder = "Founder",
+	supporter = "Supporter",
+	partyLeaveAsk = "Leave your party?",
+	legendaryMoment = "Legendary!",
+
 	-- Tutorial (05 §2)
 	stillThere = "Still there? 👋",
 	crownStrong = "Crown = strong enemy!",
@@ -256,6 +266,8 @@ local FIT: { [string]: number } = {
 	buy = 10,
 	wear = 10,
 	stay = 10,
+	tabBag = 10,
+	tabStash = 10,
 }
 Text.FIT = FIT
 

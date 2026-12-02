@@ -32,7 +32,7 @@ export type Options = {
 	icon: string?, -- Glyphs key or emoji drawn left of the label
 	price: string?, -- shown under the label with a coin ("179"); nil = no price row
 	priceIcon: string?, -- Glyphs key for the price row (default "gold"; "" = no coin, e.g. "R$ 99")
-	round: boolean?, -- circle (HUD action buttons)
+	round: boolean?, -- legacy flag: v2 buttons are all boxy (use ActionButton for the HUD's square tiles)
 	badge: boolean?, -- start with the "!" badge visible
 }
 

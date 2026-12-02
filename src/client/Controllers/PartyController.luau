@@ -737,7 +737,8 @@ end
 
 local function onLeave()
 	playSound("UIClick")
-	confirm.show({ text = "Leave your party?", yes = "Leave", no = "Stay", yesColor = Theme.Danger }, function()
+	local ask = { text = Text.get("partyLeaveAsk"), yes = Text.get("leave"), no = Text.get("stay"), yesVariant = "red" }
+	confirm.show(ask, function()
 		task.spawn(function()
 			if run(Protocol.RequestKind.PartyLeave, nil) then
 				pendingZone = nil

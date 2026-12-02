@@ -26,7 +26,7 @@ local CHECK = "✓ "
 
 local RewardCard = {}
 
-export type Footer = "none" | "label" | "timer" | "claim" | "claimed"
+export type Footer = "none" | "label" | "gold" | "claim" | "claimed"
 
 export type Options = {
 	name: string,
@@ -47,14 +47,14 @@ export type RewardCard = {
 	label: TextLabel,
 	icon: Widgets.IconView,
 	subtitle: TextLabel,
-	footer: TextLabel, -- day / timer / claimed text
+	footer: TextLabel, -- day / gold / claimed text
 	claim: ArcadeButton.ArcadeButton, -- shown by setFooter("claim", text)
 	badge: Badge.Badge,
 	setVariant: (variant: string) -> (),
 	setLabel: (text: string) -> (),
 	setIcon: (icon: string) -> (),
 	setSubtitle: (text: string?) -> (),
-	setFooter: (kind: string, text: string?) -> (), -- a Footer value; "timer" text is drawn in GoldText
+	setFooter: (kind: string, text: string?) -> (), -- a Footer value; "gold" text (an amount) is drawn in GoldText
 	setHighlight: (on: boolean) -> (),
 	setCornerChip: (text: string?) -> (),
 }
@@ -202,8 +202,8 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 		local t = text or ""
 		dim.Visible = kind == "claimed"
 		claim.button.Visible = kind == "claim"
-		footer.Visible = kind == "label" or kind == "timer" or kind == "claimed"
-		footer.TextColor3 = if kind == "timer" then Theme.Arcade.GoldText else Theme.Text
+		footer.Visible = kind == "label" or kind == "gold" or kind == "claimed"
+		footer.TextColor3 = if kind == "gold" then Theme.Arcade.GoldText else Theme.Text
 		if kind == "claim" then
 			claim.setText(t)
 		elseif kind == "claimed" then

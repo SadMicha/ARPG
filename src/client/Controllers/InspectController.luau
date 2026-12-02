@@ -36,7 +36,7 @@ local MENU_H = 520
 local CARD_H = 92
 local GAP = 8
 local SPIN_SPEED = 0.5
-local TILE = 64 -- outlined rarity tile on each gear card
+local TILE = 72 -- the ItemSlot on each gear card
 
 local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
 
@@ -133,9 +133,9 @@ local function drawGear(gear: { [string]: any })
 		local card = gearCards[slot]
 		local item = cleanItem(gear[slot])
 		if item == nil then
-			card.tile.placeholder(Glyphs.SlotIcon[slot] or "?", nil, false)
+			card.tile.placeholder(Glyphs.slotKey(slot), nil, false)
 			card.tile.button.Selectable = false
-			card.name.Text = "Empty"
+			card.name.Text = Text.get("emptySlot")
 			card.name.TextColor3 = Theme.Disabled
 			card.power.Text = ""
 			card.line.Text = ""
@@ -171,10 +171,10 @@ local function drawView(view: { [string]: any })
 	end
 	nameLabel.Text = if type(view.name) == "string" then view.name else "?"
 	infoLabel.Text = string.format(
-		"%s %s  ·  Lv %d  ·  %s%d",
+		"%s %s  ·  %s  ·  %s%d",
 		HERO_GLYPH[heroId] or "",
-		if heroDef then heroDef.name else heroId,
-		tonumber(view.level) or 1,
+		if heroDef then Text.tr(heroDef.name) else heroId,
+		Text.f("lvN", tonumber(view.level) or 1),
 		Glyphs.ActionIcon.power,
 		tonumber(view.power) or 0
 	)
@@ -184,10 +184,10 @@ local function drawView(view: { [string]: any })
 		table.insert(badges, "“" .. title .. "”")
 	end
 	if view.founder == true then
-		table.insert(badges, "Founder")
+		table.insert(badges, Text.get("founder"))
 	end
 	if view.supporter == true then
-		table.insert(badges, "Supporter")
+		table.insert(badges, Text.get("supporter"))
 	end
 	titleLabel.Text = table.concat(badges, "  ·  ")
 	-- Supporter gold wins over Founder lilac; nobody else gets a frame color.
@@ -289,7 +289,9 @@ local function build()
 		Widgets.outline(card, true)
 		Widgets.fill(card, Theme.card("slate"))
 		Widgets.stripes(card)
-		local tile = ItemInfo.tile(card, "Tile", 30)
+		local tile = ItemInfo.tile(card, "Tile", TILE)
+		-- Inspect is read-only: the slot is a picture, not a button (no hover, no taps eaten).
+		tile.button.Interactable = false
 		tile.button.Size = UDim2.fromOffset(TILE, TILE)
 		tile.button.AnchorPoint = Vector2.new(0, 0.5)
 		tile.button.Position = UDim2.new(0, 6, 0.5, 0)
@@ -369,7 +371,7 @@ function InspectController.open(userId: number)
 			drawView(result.data)
 		else
 			local err = if ok and type(result) == "table" then result.err else nil
-			toast((err and (UI.Errors :: any)[err]) or "Try again")
+			toast((err and (UI.Errors :: any)[err]) or Text.get("tryAgain"))
 			menu.close()
 		end
 	end)

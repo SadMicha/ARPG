@@ -35,7 +35,7 @@ local BUTTON = 64 -- an IconTile like the HUD's top-right row
 local BUTTON_TOP_RUN = 72 + 12 + 180 + 30 -- under the Bag button, the minimap and its meter
 local WHEEL_RADIUS = 130
 local WHEEL_BUTTON = 108
-local WHEEL_HUB = 92 -- the slate disc in the middle of the wheel
+local WHEEL_HUB = 92 -- the slate square in the middle of the wheel
 local BUBBLE_W = 190
 local BUBBLE_H = 58
 local BUBBLE_OFFSET = Vector3.new(0, 4.2, 0) -- above the head
@@ -328,14 +328,13 @@ local function build()
 		-- Start at 12 o'clock and go clockwise.
 		local a = (i - 1) / #lines * math.pi * 2
 		local ox, oy = math.sin(a) * WHEEL_RADIUS, -math.cos(a) * WHEEL_RADIUS
-		-- Round chunky green buttons (grey while the cooldown runs): icon on top, stroked line below.
+		-- Square chunky green buttons (grey while the cooldown runs): icon on top, stroked line below.
 		local b = ArcadeButton.new(wheel, {
 			name = "Line" .. i,
 			size = UDim2.fromOffset(WHEEL_BUTTON, WHEEL_BUTTON),
 			position = UDim2.new(0.5, ox - WHEEL_BUTTON / 2, 0.5, oy - WHEEL_BUTTON / 2),
 			variant = "green",
 			text = "",
-			round = true,
 		})
 		b.button.ZIndex = 21
 		b.label.Visible = false
@@ -363,7 +362,7 @@ local function build()
 		end)
 		wheelButtons[i] = b
 	end
-	-- The wheel's hub: a slate striped disc with the chat icon.
+	-- The wheel's hub: a boxy slate striped panel with the chat icon (UI_STYLE §2 v2: no circles).
 	local hub = Widgets.panel(
 		wheel,
 		"Hub",
@@ -371,12 +370,6 @@ local function build()
 		UDim2.new(0.5, -WHEEL_HUB / 2, 0.5, -WHEEL_HUB / 2)
 	)
 	hub.ZIndex = 21
-	-- Round the panel and its stripe overlay (both carry the kit's window corner).
-	for _, corner in hub:GetDescendants() do
-		if corner:IsA("UICorner") then
-			corner.CornerRadius = UDim.new(0.5, 0)
-		end
-	end
 	local hint = Widgets.label(hub, "Hint", "💬", 40, UDim2.fromScale(1, 1), nil, true)
 	hint.ZIndex = 22
 

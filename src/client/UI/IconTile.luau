@@ -1,6 +1,6 @@
 --!strict
 -- IconTile (UI_STYLE §4, §5): a square slate tile with a big icon, a stroked label over its bottom
--- edge, an optional red "!" badge and an optional small timer line ("26:05", "Ready!") above it.
+-- edge, an optional red "!" badge and an optional small status line ("Ready!", "Day 3") above it.
 -- The whole tile is a button: hover grows it (PC), a press pops it. Used for the hub's left grid,
 -- the top-right row and the run's compact column.
 --
@@ -30,9 +30,14 @@ export type Options = {
 	label: string?, -- stroked label over the bottom edge (nil = icon only)
 	size: number?, -- square side in phone points (default UI.Arcade.tile.size, never below 56)
 	position: UDim2?,
-	timer: string?, -- small line above the tile ("26:05" / "Ready!")
+	timer: string?, -- small status line above the tile ("Ready!" / "Day 3"); never a countdown
 	badge: boolean?,
 	layoutOrder: number?,
+	-- How far the label may overhang each side (points). Default 20% of the side; tiles packed in
+	-- a grid or row pass half their gap so neighbouring labels never overlap.
+	labelOverhang: number?,
+	-- 2 = a long label wraps onto a second line at the text floor instead of being cut off.
+	labelLines: number?,
 }
 
 export type IconTile = {
@@ -76,18 +81,22 @@ function IconTile.new(parent: Instance?, opts: Options): IconTile
 	icon.text.ZIndex = 2
 	icon.image.ZIndex = 2
 
-	-- The label may overhang the tile up to 1.4x its width (like the references) so long
-	-- translations stay at the text floor instead of shrinking below it.
+	-- The label overhangs the tile (like the references) so long translations stay at the text
+	-- floor instead of shrinking below it; with labelLines = 2 it wraps up over the icon.
+	local overhang = opts.labelOverhang or math.floor(side * 0.2)
+	local lines = math.clamp(opts.labelLines or 1, 1, 2)
+	local labelH = lines * (CFG.labelPx + 4) + 2
 	local label = Widgets.label(
 		face,
 		"Label",
 		opts.label or "",
 		CFG.labelPx,
-		UDim2.new(1.4, 0, 0, CFG.labelPx + 6),
-		UDim2.new(-0.2, 0, 1, -CFG.labelPx - 6),
+		UDim2.new(1, overhang * 2, 0, labelH),
+		UDim2.new(0, -overhang, 1, -labelH),
 		true
 	)
-	label.TextWrapped = false
+	label.TextWrapped = lines > 1
+	label.TextYAlignment = Enum.TextYAlignment.Bottom
 	label.ZIndex = 3
 	Widgets.fit(label, label.TextSize)
 

@@ -57,22 +57,35 @@ local Pool = require(Shared.Util.Pool)
 local Trove = require(Shared.Util.Trove)
 
 -- Local constants (not design numbers; reported as gaps where relevant).
-local SPAWN_RISE_SECONDS = 0.4 -- enemies pop out of the ground instead of blinking in
-local SUMMON_DROP_STUDS = 3 -- summons drop in from above instead
-local TOMBSTONE_SECONDS = 0.5 -- ignore stale "alive" samples of an id that just died
-local FLASH_BACKUP_GAP = 0.15 -- snapshot HitFlash only flashes if no CombatEvent did recently
-local PLATE_GAP = 1.2 -- studs between the model top and its nameplate
-local PLATE_MAX_DISTANCE = 140
-local STALE_SNAPSHOT_SECONDS = 2 -- no snapshot this long: whatever is drawn left with the area
-local BLINK_HZ = 8 -- Bomber body blink while its pop is telegraphed
-local SUPPORT_HOVER = 1.2 -- studs a lantern keeper floats (× its rig unit)
-local SUMMON_RING_SCALE = 1.35 -- owner ring radius × the summon's radius
-local OWN_RING_TRANSPARENCY = 0.25
-local DIZZY_STARS = 3
-local DIZZY_SPIN_HZ = 0.8
-local PROJECTILE_Y_PLAYER = 2.5 -- chest height of a hero
-local PROJECTILE_Y_ENEMY = 2.2
-local PROJECTILE_SPIN = 18 -- rad/s, the wrench tumbles
+-- Grouped in one table: this file sits near Luau's 200-locals-per-scope limit.
+local K = {
+	SPAWN_RISE_SECONDS = 0.4, -- enemies pop out of the ground instead of blinking in
+	SUMMON_DROP_STUDS = 3, -- summons drop in from above instead
+	TOMBSTONE_SECONDS = 0.5, -- ignore stale "alive" samples of an id that just died
+	FLASH_BACKUP_GAP = 0.15, -- snapshot HitFlash only flashes if no CombatEvent did recently
+	PLATE_GAP = 1.2, -- studs between the model top and its nameplate
+	PLATE_MAX_DISTANCE = 140,
+	STALE_SNAPSHOT_SECONDS = 2, -- no snapshot this long: whatever is drawn left with the area
+	BLINK_HZ = 8, -- Bomber body blink while its pop is telegraphed
+	SUPPORT_HOVER = 1.2, -- studs a lantern keeper floats (× its rig unit)
+	SUMMON_RING_SCALE = 1.35, -- owner ring radius × the summon's radius
+	OWN_RING_TRANSPARENCY = 0.25,
+	DIZZY_STARS = 3,
+	DIZZY_SPIN_HZ = 0.8,
+	PROJECTILE_Y_PLAYER = 2.5, -- chest height of a hero
+	PROJECTILE_Y_ENEMY = 2.2,
+	PROJECTILE_SPIN = 18, -- rad/s, the wrench tumbles
+	DEFAULT_PARK = 8,
+	REDUCED_FLASH_GAP = 0.25, -- reduceFlashes: at most one hit flash per entity per this many seconds
+	REDUCED_FLASH_MIX = 0.45, -- ... and a soft lighten instead of a full white neon flash
+	SHIELD_BUBBLE_SCALE = 1.25, -- bubble diameter × the model's widest radius × 2
+	SHIELD_BUBBLE_TRANSPARENCY = 0.65,
+	KEEPER_TINT = 0.45, -- how far a Keeper's body leans toward its crack tint
+	DECOY_TRANSPARENCY = 0.35, -- star glass: see-through, so nobody mistakes it for Vela
+	-- Nameplates, elite crowns and the target chevron use the UI's heavy geometric sans
+	-- (Montserrat Black, UI_STYLE §3), like the reference's world text.
+	WORLD_FONT = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Heavy, Enum.FontStyle.Normal),
+}
 local POOL_PARK: { [number]: number } = {
 	[1] = 30,
 	[2] = 10,
@@ -91,14 +104,7 @@ local POOL_PARK: { [number]: number } = {
 	[41] = 1,
 }
 local POOL_PREWARM: { [number]: number } = { [1] = 8, [2] = 2 }
-local DEFAULT_PARK = 8
 -- [v3]
-local REDUCED_FLASH_GAP = 0.25 -- reduceFlashes: at most one hit flash per entity per this many seconds
-local REDUCED_FLASH_MIX = 0.45 -- ... and a soft lighten instead of a full white neon flash
-local SHIELD_BUBBLE_SCALE = 1.25 -- bubble diameter × the model's widest radius × 2
-local SHIELD_BUBBLE_TRANSPARENCY = 0.65
-local KEEPER_TINT = 0.45 -- how far a Keeper's body leans toward its crack tint
-local DECOY_TRANSPARENCY = 0.35 -- star glass: see-through, so nobody mistakes it for Vela
 
 local State = Protocol.EntityState
 local Flag = Protocol.EntityFlag
@@ -323,7 +329,7 @@ local function newData(typeId: number, radius: number): ModelData
 	plate.Size = UDim2.fromOffset(150, 52)
 	plate.AlwaysOnTop = true
 	plate.LightInfluence = 0
-	plate.MaxDistance = PLATE_MAX_DISTANCE
+	plate.MaxDistance = K.PLATE_MAX_DISTANCE
 	plate.ResetOnSpawn = false
 	plate.Enabled = false
 	plate.Parent = root
@@ -332,7 +338,7 @@ local function newData(typeId: number, radius: number): ModelData
 	crown.Name = "Crown"
 	crown.BackgroundTransparency = 1
 	crown.Size = UDim2.new(1, 0, 0, 20)
-	crown.Font = Enum.Font.FredokaOne
+	crown.FontFace = K.WORLD_FONT
 	crown.TextSize = 18
 	crown.TextColor3 = ELITE
 	crown.TextStrokeColor3 = INK
@@ -346,7 +352,7 @@ local function newData(typeId: number, radius: number): ModelData
 	nameLabel.BackgroundTransparency = 1
 	nameLabel.Position = UDim2.fromOffset(0, 18)
 	nameLabel.Size = UDim2.new(1, 0, 0, 22)
-	nameLabel.Font = Enum.Font.FredokaOne
+	nameLabel.FontFace = K.WORLD_FONT
 	nameLabel.TextSize = 20
 	nameLabel.TextColor3 = Color.fromHex(Palette.Text)
 	nameLabel.TextStrokeColor3 = INK
@@ -736,7 +742,7 @@ local function rigSupport(d: ModelData, s: Skin)
 	end
 	piece(d, "ball", Vector3.new(0.75, 0.75, 0.75), Vector3.new(0, 0.35, 0.5), s.accent, nil, NEON) -- firefly tail
 	d.height = 3.3
-	d.hover = SUPPORT_HOVER * d.unit
+	d.hover = K.SUPPORT_HOVER * d.unit
 end
 
 -- Spawner: static nest. Glimmerwood: the Hollow Log Nest (critters peek from the dark hole).
@@ -1109,7 +1115,7 @@ local function skinFor(def: any): Skin
 	local body = if skin and skin.body then skin.body elseif coral then C.EnemyBody else G.EnemyBody
 	local crack = ""
 	if type(def.tintHex) == "string" then
-		body = "#" .. Color.lerpHex(body, def.tintHex, KEEPER_TINT):ToHex()
+		body = "#" .. Color.lerpHex(body, def.tintHex, K.KEEPER_TINT):ToHex()
 		crack = Palette.PrismClimb.Accent
 	end
 	return {
@@ -1162,11 +1168,11 @@ local function ownerRing(d: ModelData)
 	local ring = Instance.new("Part")
 	ring.Name = "OwnerRing"
 	ring.Shape = Enum.PartType.Cylinder
-	local diameter = d.radius * SUMMON_RING_SCALE * 2
+	local diameter = d.radius * K.SUMMON_RING_SCALE * 2
 	ring.Size = Vector3.new(0.08, diameter, diameter)
 	ring.Material = NEON
 	ring.Color = CYAN
-	ring.Transparency = OWN_RING_TRANSPARENCY
+	ring.Transparency = K.OWN_RING_TRANSPARENCY
 	ring.Anchored = false
 	ring.Massless = true
 	ring.CanCollide = false
@@ -1262,7 +1268,7 @@ local function buildDecoy(typeId: number, radius: number): ModelData
 	piece(d, "wedge", Vector3.new(1.4, 2.2, 0.3), Vector3.new(0, 2.6, 0.5), star, CFrame.Angles(0, math.pi, 0), glass) -- cape
 	piece(d, "ball", Vector3.new(0.4, 0.4, 0.4), Vector3.new(0, 5.1, 0), star, nil, NEON) -- star glint
 	for _, part in d.parts do
-		part.Transparency = DECOY_TRANSPARENCY
+		part.Transparency = K.DECOY_TRANSPARENCY
 	end
 	d.height = 5.3
 	ownerRing(d)
@@ -1335,7 +1341,7 @@ local function poolFor(typeId: number): Pool.Pool<ModelData>
 			return build(typeId, radius)
 		end,
 		resetData,
-		POOL_PARK[typeId] or DEFAULT_PARK,
+		POOL_PARK[typeId] or K.DEFAULT_PARK,
 		function(d: ModelData)
 			d.model:Destroy()
 		end
@@ -1357,7 +1363,7 @@ local function setTint(view: View, tint: number)
 	for i, part in d.parts do
 		if tint == 1 and reduceFlashes then
 			-- Reduce Flashes (05 §7): a soft lighten in the model's own material, no neon pop.
-			part.Color = d.colors[i]:Lerp(WHITE, REDUCED_FLASH_MIX)
+			part.Color = d.colors[i]:Lerp(WHITE, K.REDUCED_FLASH_MIX)
 			part.Material = d.materials[i]
 		elseif tint == 1 then
 			part.Color = WHITE
@@ -1384,14 +1390,14 @@ local function applyOwner(view: View)
 	end
 	local color, mine = ownerColor(owner)
 	ring.Color = color
-	ring.Transparency = if mine then OWN_RING_TRANSPARENCY else 1 - VFX.AllyOpacity
+	ring.Transparency = if mine then K.OWN_RING_TRANSPARENCY else 1 - VFX.AllyOpacity
 end
 
 local function updatePlate(view: View)
 	local d = view.data
 	local elite = hasFlag(view.flags, Flag.Elite)
 	local boss = hasFlag(view.flags, Flag.Boss)
-	local top = d.height * d.scale + d.hover + PLATE_GAP
+	local top = d.height * d.scale + d.hover + K.PLATE_GAP
 	d.plate.StudsOffsetWorldSpace = Vector3.new(0, top, 0)
 	if view.summonKind then
 		-- Only summons that can break show Health, in their owner's color.
@@ -1437,7 +1443,7 @@ local function placeChevron()
 	if view then
 		local d = view.data
 		chevron.Adornee = d.root
-		chevron.StudsOffsetWorldSpace = Vector3.new(0, d.height * d.scale + d.hover + PLATE_GAP + 1.4, 0)
+		chevron.StudsOffsetWorldSpace = Vector3.new(0, d.height * d.scale + d.hover + K.PLATE_GAP + 1.4, 0)
 		chevron.Enabled = true
 	else
 		-- Roblox accepts nil here, but the definitions type BillboardGui.Adornee as non-optional.
@@ -1467,7 +1473,7 @@ local function bubbleFor(d: ModelData): BasePart
 	end
 	-- Built at the model's current scale: a later Model:ScaleTo resizes it with everything else.
 	local widest = math.max(d.radius, d.height / 2)
-	local dia = widest * 2 * SHIELD_BUBBLE_SCALE * d.scale
+	local dia = widest * 2 * K.SHIELD_BUBBLE_SCALE * d.scale
 	local bubble = Instance.new("Part")
 	bubble.Name = "ShieldBubble"
 	bubble.Shape = Enum.PartType.Ball
@@ -1504,7 +1510,7 @@ end
 local function applyBubble(view: View)
 	local d = view.data
 	if isShielded(view) then
-		bubbleFor(d).Transparency = SHIELD_BUBBLE_TRANSPARENCY
+		bubbleFor(d).Transparency = K.SHIELD_BUBBLE_TRANSPARENCY
 	elseif d.bubble then
 		d.bubble.Transparency = 1
 	end
@@ -1604,7 +1610,7 @@ local function burstFor(typeId: number, scale: number, x: number, z: number, hei
 end
 
 local function killView(view: View, burst: boolean)
-	tombstones[view.id] = os.clock() + TOMBSTONE_SECONDS
+	tombstones[view.id] = os.clock() + K.TOMBSTONE_SECONDS
 	if burst then
 		local d = view.data
 		burstFor(view.typeId, d.scale, view.px, view.pz, d.height * d.scale)
@@ -1650,7 +1656,7 @@ local function applySample(e: SnapshotCodec.Entity, time: number)
 	local scaleDirty = e.variant ~= view.variant or e.flags ~= view.flags
 	view.hpFrac = e.hpFrac
 	view.variant = e.variant
-	if hasFlag(e.flags, Flag.HitFlash) and view.flashUntil < os.clock() - FLASH_BACKUP_GAP then
+	if hasFlag(e.flags, Flag.HitFlash) and view.flashUntil < os.clock() - K.FLASH_BACKUP_GAP then
 		EntityRenderer.flash(e.id)
 	end
 	view.flags = e.flags
@@ -1893,9 +1899,9 @@ local ENEMY_KINDS: { [number]: boolean } = {
 }
 -- Kinds that spin around their flight axis (the wrench tumbles, star glints twinkle).
 local SPIN_KINDS: { [number]: number } = {
-	[PKind.Wrench] = PROJECTILE_SPIN,
-	[PKind.BigStarBolt] = PROJECTILE_SPIN * 0.5,
-	[PKind.StarBolt] = PROJECTILE_SPIN * 0.7,
+	[PKind.Wrench] = K.PROJECTILE_SPIN,
+	[PKind.BigStarBolt] = K.PROJECTILE_SPIN * 0.5,
+	[PKind.StarBolt] = K.PROJECTILE_SPIN * 0.7,
 }
 
 local function resetProjModel(pm: ProjModel)
@@ -2040,7 +2046,7 @@ local function spawnProjectile(ev: { [string]: any })
 		}
 	p.id, p.kind, p.ownerUserId, p.path, p.speed = id, kind, owner, path, speed
 	p.born = os.clock()
-	p.y = if isEnemyKind(kind) then PROJECTILE_Y_ENEMY else PROJECTILE_Y_PLAYER
+	p.y = if isEnemyKind(kind) then K.PROJECTILE_Y_ENEMY else K.PROJECTILE_Y_PLAYER
 	p.total = ProjectilePath.length(path)
 	p.x, p.z = path[1], path[2]
 	arrived[id] = nil
@@ -2170,10 +2176,10 @@ local function pose(view: View, moved: number): (number, number, number, number)
 	local h = d.height * d.scale
 	local rig = d.rig
 	local y, pitch, roll, yawWobble = d.hover * d.scale, 0, 0, 0
-	local spawnT = (animClock - view.spawnedAt) / SPAWN_RISE_SECONDS
+	local spawnT = (animClock - view.spawnedAt) / K.SPAWN_RISE_SECONDS
 	if spawnT < 1 then
 		if view.summonKind then
-			y += (1 - spawnT) * (1 - spawnT) * SUMMON_DROP_STUDS -- drops in and lands
+			y += (1 - spawnT) * (1 - spawnT) * K.SUMMON_DROP_STUDS -- drops in and lands
 		else
 			y -= (1 - spawnT) * h
 		end
@@ -2235,7 +2241,7 @@ local function updateStars(view: View, now: number)
 	local stars = view.stars
 	if stars == nil then
 		local list: { BasePart } = {}
-		for i = 1, DIZZY_STARS do
+		for i = 1, K.DIZZY_STARS do
 			list[i] = starPool:Get()
 		end
 		stars = list
@@ -2245,9 +2251,9 @@ local function updateStars(view: View, now: number)
 	local d = view.data
 	local top = d.height * d.scale + d.hover * d.scale + 0.6
 	local r = math.max(1.2, d.radius * d.scale * 0.5)
-	local spin = now * DIZZY_SPIN_HZ * 2 * math.pi
+	local spin = now * K.DIZZY_SPIN_HZ * 2 * math.pi
 	for i, star in stars do
-		local a = spin + i * (2 * math.pi / DIZZY_STARS)
+		local a = spin + i * (2 * math.pi / K.DIZZY_STARS)
 		star.CFrame = CFrame.new(view.px + math.cos(a) * r, top + math.sin(a * 2) * 0.3, view.pz + math.sin(a) * r)
 			* CFrame.Angles(0, a * 2, math.pi / 4)
 	end
@@ -2257,14 +2263,14 @@ local function onRender(dt: number)
 	animClock += dt * timeScale
 	local nowClock = os.clock()
 	local frozen = nowClock < hitStopUntil
-	if next(views) ~= nil and nowClock - lastSnapshotAt > STALE_SNAPSHOT_SECONDS then
+	if next(views) ~= nil and nowClock - lastSnapshotAt > K.STALE_SNAPSHOT_SECONDS then
 		releaseAllViews() -- the stream stopped (left the run in the Dev place, lost connection)
 	end
 	local rt = Workspace:GetServerTimeNow() - Combat.Lag.interpDelay
 	for _, view in views do
 		local blink = view.state == State.Telegraph
 			and view.data.rig == "Bomber"
-			and math.floor(animClock * BLINK_HZ) % 2 == 0
+			and math.floor(animClock * K.BLINK_HZ) % 2 == 0
 		if nowClock < view.flashUntil then
 			setTint(view, 1)
 		else
@@ -2352,7 +2358,7 @@ function EntityRenderer.flash(id: number)
 		return
 	end
 	local now = os.clock()
-	if reduceFlashes and now < view.flashUntil + REDUCED_FLASH_GAP then
+	if reduceFlashes and now < view.flashUntil + K.REDUCED_FLASH_GAP then
 		return -- a fast hit stream would strobe; one soft flash per gap is enough feedback
 	end
 	view.flashUntil = now + VFX.HitFlashSeconds
@@ -2492,7 +2498,7 @@ function EntityRenderer.Init(reg: Types.Registry)
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.FredokaOne
+	label.FontFace = K.WORLD_FONT
 	label.TextScaled = true
 	label.Text = "▼"
 	label.TextColor3 = WHITE
@@ -2507,7 +2513,7 @@ function EntityRenderer.Init(reg: Types.Registry)
 		return star
 	end, function(star: BasePart)
 		star.CFrame = CFrame.new(0, -5000, 0)
-	end, DIZZY_STARS * 2)
+	end, K.DIZZY_STARS * 2)
 
 	for typeId, count in POOL_PREWARM do
 		poolFor(typeId):Prewarm(count)
@@ -2527,7 +2533,7 @@ function EntityRenderer.Start()
 		if view then
 			killView(view, true)
 		elseif type(id) == "number" and type(ev.x) == "number" and type(ev.z) == "number" then
-			tombstones[id] = os.clock() + TOMBSTONE_SECONDS
+			tombstones[id] = os.clock() + K.TOMBSTONE_SECONDS
 			local typeId = tonumber(ev.typeId) or 0
 			local scale = if ev.elite then modifierScale(1) else 1
 			local height = defRadius(typeId) * 2

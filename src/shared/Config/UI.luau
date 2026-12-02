@@ -3,7 +3,14 @@
 -- in pixels at 1080p-equivalent scale; UIScale adapts them. Zero requires.
 
 local UI = {
-	Fonts = { title = "FredokaOne", body = "BuilderSans" },
+	-- title/body are Enum.Font names for the server-built world signs. The 2D UI and the client's
+	-- world text (nameplates, damage numbers) use the Montserrat family (UI_STYLE §3 v2): Black for
+	-- titles, buttons and numbers, Bold for body text.
+	Fonts = {
+		title = "FredokaOne",
+		body = "BuilderSans",
+		uiFamily = "rbxasset://fonts/families/Montserrat.json",
+	},
 	MinTextPx = { phone = 18, tv = 24 },
 	ScaleRange = { 0.8, 1.3 },
 
@@ -15,7 +22,7 @@ local UI = {
 		spacing = 12,
 		joystickArea = 0.4, -- left 40% of the screen
 	},
-	ButtonCorner = 0.25, -- round-ish corners (scale) for old callers; Arcade buttons use Arcade.corner
+	ButtonCorner = 0.08, -- boxy corners (scale) for old callers (UI_STYLE v2); Arcade parts use Arcade.corner
 	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
 	ButtonBasePx = 5, -- the darker lip under every button face
 	PressDropPx = 4, -- the face drops into its lip when pressed
@@ -28,24 +35,27 @@ local UI = {
 	Arcade = {
 		outlinePx = 4, -- panels, windows, cards, tiles, bars
 		outlineSmallPx = 3, -- buttons, chips, badges
-		corner = { window = 10, card = 8, button = 10, tile = 8, chip = 6 },
+		-- Boxy (UI_STYLE §2 v2): 4 px at most, windows 6 px. Only badges, coins and the level disc are round.
+		corner = { window = 6, card = 4, button = 4, tile = 4, chip = 4 },
 		stripeTransparency = 0.94, -- white stripes over slate
 		stripeTransparencyBright = 0.88, -- white stripes over banners and cards
-		stripePeriods = 9, -- soft 45° stripes per overlay (NumberSequence holds at most 20 keypoints)
-		textStrokeRatio = 0.08, -- title stroke = 8% of the text size...
+		stripePitchPx = 28, -- crisp 45° stripes: one stripe + gap along the diagonal (UI scale 1)
+		textStrokeRatio = 0.09, -- title stroke = 9% of the text size...
 		textStrokeMinPx = 2, -- ...never thinner than this
-		bodyStrokePx = 1.5,
+		bodyStrokePx = 1.75, -- body / small labels (1.5–2 px)
 		hoverGrow = 1.05, -- PC hover scale on buttons and tiles
 		glossTransparency = 0.7,
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)
 
 		window = {
-			bannerPx = 64, -- title banner height (the red X is a square of this size)
-			iconPx = 84, -- big icon overlapping the banner's left end
+			bannerPx = 76, -- title banner height (the red X is a square of this size)
+			bannerCompactPx = 60, -- phones (full-screen windows) keep more room for content
+			iconPx = 104, -- big icon overlapping the banner's left end
 			iconTilt = -8, -- degrees
-			titlePx = 34,
-			statusPx = 22,
+			titlePx = 52, -- about 1.6x the v1 title (UI_STYLE §3)
+			titleCompactPx = 40,
+			statusPx = 24,
 			pad = 14,
 			bodyGap = 12,
 			phoneMargin = 0, -- phones: full-screen windows (05 §5)
@@ -57,7 +67,11 @@ local UI = {
 		tabs = { height = 56, textPx = 22, gap = 8, minWidth = 120 },
 		progress = { height = 30, textPx = 20 },
 		chip = { size = 64, amountPx = 18 },
-		pill = { height = 48, coinPx = 64, textPx = 30, minWidth = 170 },
+		-- CurrencyBar (was the pill): coin about 1.3x the bar height, no outline, fading bar.
+		pill = { height = 48, coinPx = 64, textPx = 38, minWidth = 220, fadeFrom = 0.35 },
+		slot = { size = 96, borderPx = 4, captionPx = 16, markerPx = 18, selectedPx = 3, emptyIconAlpha = 0.6 },
+		action = { keyPx = 16, cooldownPx = 34, cooldownBigPx = 44, lockPx = 18, drainTransparency = 0.35 },
+		coin = { rimPx = 3, innerRatio = 0.68 },
 		stageTrack = { smallNode = 46, bigNode = 72, dots = 3, numberPx = 22, bigNumberPx = 34, gap = 10 },
 		bossBar = { width = 440, height = 40, portraitPx = 60, textPx = 20, titlePx = 28 },
 	},

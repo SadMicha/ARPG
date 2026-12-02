@@ -1,6 +1,7 @@
 --!strict
 -- Studio-only visual check for the Chunky Arcade kit (docs/tech/UI_KIT.md): every component and
--- variant on one scrollable screen, plus a "Window" button that opens a sample Menu window. It is
+-- variant on one scrollable screen (v2: boxy shapes, Montserrat, CurrencyBar, ItemSlot,
+-- ActionButton), plus a "Window" button that opens a sample Menu window. It is
 -- built only in Studio while the local player has the attribute UIGallery = true (set it in the
 -- Explorer or the command bar: game.Players.LocalPlayer:SetAttribute("UIGallery", true)); turning
 -- the attribute off destroys it again. Never runs in a live server.
@@ -27,7 +28,11 @@ local Badge = require(UIFolder.Badge)
 local Tabs = require(UIFolder.Tabs)
 local ProgressBar = require(UIFolder.ProgressBar)
 local RewardChip = require(UIFolder.RewardChip)
-local CurrencyPill = require(UIFolder.CurrencyPill)
+local CurrencyBar = require(UIFolder.CurrencyBar)
+local ItemSlot = require(UIFolder.ItemSlot)
+local ActionButton = require(UIFolder.ActionButton)
+local Glyphs = require(UIFolder.Glyphs)
+local Text = require(UIFolder.Text)
 local StageTrack = require(UIFolder.StageTrack)
 local BossBar = require(UIFolder.BossBar)
 
@@ -36,33 +41,39 @@ local DISPLAY_ORDER = 200
 local SECTION_GAP = 18
 local PAD = 16
 
--- Developer-only sample copy (Studio gallery).
+-- Sample copy for the Studio gallery. Player-facing words come from UI/Text (the gallery is what
+-- builders copy from); the gallery title and the section headings are developer-only kit names.
 local DEMO = {
 	title = "UI Gallery",
-	window = "Sample Window",
+	window = Text.get("welcomeGifts"),
 	statusGold = "🪙",
-	claim = "CLAIM!",
-	claimAll = "CLAIM ALL",
-	claimed = "CLAIMED!",
-	adventure = "ADVENTURE!",
-	day = "Day %d",
-	gold = "%s Gold",
-	boss = "Old Thornhorn",
-	bossFight = "BOSS FIGHT!",
-	ready = "Ready!",
-	locked = "Locked",
-	tabs = { "Daily", "Weekly", "Lifetime" },
+	claim = Text.get("claim"),
+	claimAll = Text.get("claimAll"),
+	claimed = Text.get("claimed"),
+	adventure = string.upper(Text.get("adventure")),
+	day = Text.get("dayN"),
+	gold = Text.get("goldAmount"),
+	boss = Text.get("boss"),
+	bossFight = Text.get("bossFight"),
+	ready = Text.get("ready"),
+	locked = Text.get("locked"),
+	tabs = { Text.get("tabBag"), Text.get("tabStash"), Text.get("forge") },
 	sections = {
 		"ArcadeButton",
 		"RewardCard",
 		"IconTile + Badge",
 		"Tabs",
 		"ProgressBar + RewardChip",
-		"CurrencyPill",
+		"CurrencyBar",
 		"StageTrack",
 		"BossBar",
 		"Widgets (old API, restyled)",
+		"ItemSlot + inset panels",
+		"ActionButton",
 	},
+	lv = Text.f("lvN", 20),
+	slotName = Text.tr("Weapon"),
+	delta = (Theme.deltaShort(42)),
 }
 
 local UIGalleryController = {}
@@ -188,10 +199,74 @@ local function build(t: Trove.Trove)
 	})
 	round.button.LayoutOrder = 13
 
+	-- ItemSlot: every rarity, empty, locked, selected, plus the two inset panels of the Bag
+	heading(scroll, DEMO.sections[10], nextOrder())
+	local slots = row(scroll, "Slots", 110, nextOrder())
+	for rarity = 1, 4 do
+		local slot = ItemSlot.new(slots, { name = "Rarity" .. rarity, layoutOrder = rarity })
+		slot.setItem(Glyphs.slotKey("Weapon"), rarity, if rarity == 4 then DEMO.delta else "x1.5")
+		if rarity == 2 then
+			slot.setMarker("x2")
+		elseif rarity == 3 then
+			slot.setSelected(true, Theme.Arcade.Highlight)
+		elseif rarity == 4 then
+			slot.setCaption(DEMO.delta, Theme.Better)
+			slot.badge.set(true)
+		end
+	end
+	local empty = ItemSlot.new(slots, { name = "Empty", layoutOrder = 5 })
+	empty.setEmpty(Glyphs.slotKey("Helmet"), DEMO.slotName)
+	local lockedSlot = ItemSlot.new(slots, { name = "Locked", layoutOrder = 6 })
+	lockedSlot.setLocked(DEMO.lv)
+	local selected = ItemSlot.new(slots, { name = "Selected", layoutOrder = 7 })
+	selected.setItem("gold", 3, Widgets.formatShort(1250))
+	selected.setSelected(true)
+	local insets = row(scroll, "Insets", 150, nextOrder())
+	Widgets.inset(insets, "GearPanel", UDim2.fromOffset(260, 140), nil, "blue").LayoutOrder = 1
+	Widgets.inset(insets, "GridWell", UDim2.fromOffset(260, 140)).LayoutOrder = 2
+	Widgets.coin(insets, "Coin", UDim2.fromOffset(64, 64)).LayoutOrder = 3
+
+	-- ActionButton: attack, skills, cooldown, locked, key chips
+	heading(scroll, DEMO.sections[11], nextOrder())
+	local actions = row(scroll, "Actions", 130, nextOrder())
+	local actionDefs = {
+		{ slot = "attack", size = 90, variant = "yellow", key = "LMB" },
+		{ slot = "skill1", size = 64, variant = "blue", key = "Q" },
+		{ slot = "skill2", size = 64, variant = "blue", key = "E" },
+		{ slot = "super", size = 64, variant = "blue", key = "R" },
+		{ slot = "dodge", size = 64, variant = "blue", key = "Space" },
+	}
+	local actionButtons: { ActionButton.ActionButton } = {}
+	for i, def in actionDefs do
+		local b = ActionButton.new(actions, {
+			name = def.slot,
+			icon = Glyphs.skillIcon("brann", def.slot),
+			size = def.size,
+			variant = def.variant,
+			key = def.key,
+		})
+		b.button.LayoutOrder = i
+		actionButtons[i] = b
+	end
+	actionButtons[3].setLocked(true, DEMO.lv)
+	actionButtons[5].badge.set(true)
+	-- A looping demo cooldown on Skill 1 and Super.
+	local cdTotal = 6
+	local cdStart = os.clock()
+	t:Connect(RunService.Heartbeat, function()
+		local remaining = cdTotal - (os.clock() - cdStart)
+		if remaining < -1 then
+			cdStart = os.clock()
+			remaining = cdTotal
+		end
+		actionButtons[2].setCooldown(remaining, cdTotal)
+		actionButtons[4].setCooldown(remaining * 0.5, cdTotal * 0.5)
+	end)
+
 	-- RewardCard: every variant and footer
 	heading(scroll, DEMO.sections[2], nextOrder())
 	local cards = row(scroll, "Cards", 250, nextOrder())
-	local footers = { "claimed", "claim", "label", "timer", "none" }
+	local footers = { "claimed", "claim", "label", "gold", "none" }
 	for i, v in { "green", "red", "purple", "slate", "green" } do
 		local card = RewardCard.new(cards, {
 			name = "Card" .. i,
@@ -207,7 +282,7 @@ local function build(t: Trove.Trove)
 		local text = if kind == "claimed"
 			then DEMO.claimed
 			elseif kind == "claim" then DEMO.claim
-			elseif kind == "timer" then Widgets.formatTime(425)
+			elseif kind == "gold" then Widgets.formatShort(i * 1250)
 			else string.format(DEMO.day, i)
 		card.setFooter(kind, text)
 	end
@@ -228,13 +303,15 @@ local function build(t: Trove.Trove)
 	-- IconTile + Badge
 	heading(scroll, DEMO.sections[3], nextOrder())
 	local tiles = row(scroll, "Tiles", 120, nextOrder())
+	local tileLabels = { "actHero", "actBag", "actMap", "forge", "goals", "party" }
 	for i, key in { "hero", "bag", "map", "forge", "board", "party" } do
 		local tile = IconTile.new(tiles, {
 			name = key,
 			icon = key,
-			label = string.upper(string.sub(key, 1, 1)) .. string.sub(key, 2),
+			label = Text.get(tileLabels[i]),
 			badge = i % 2 == 1,
-			timer = if i == 2 then Widgets.formatTime(26 * 60 + 5) elseif i == 3 then DEMO.ready else nil,
+			-- Status lines only, never countdowns (GDD "no timers, no push").
+			timer = if i == 2 then string.format(DEMO.day, 3) elseif i == 3 then DEMO.ready else nil,
 			layoutOrder = i,
 		})
 		if i == 6 then
@@ -279,10 +356,10 @@ local function build(t: Trove.Trove)
 	local _ = gold
 	local _ = item
 
-	-- CurrencyPill
+	-- CurrencyBar
 	heading(scroll, DEMO.sections[6], nextOrder())
 	local pills = row(scroll, "Pills", 70, nextOrder())
-	local pill = CurrencyPill.new(pills, { name = "Gold", value = 40700 })
+	local pill = CurrencyBar.new(pills, { name = "Gold", value = 40700 })
 	pill.root.LayoutOrder = 1
 	t:Connect(pill.coin.root.InputBegan, function(input: InputObject)
 		if
@@ -314,7 +391,7 @@ local function build(t: Trove.Trove)
 	local bosses = row(scroll, "Bosses", 120, nextOrder())
 	local boss = BossBar.new(bosses, { name = "Boss", title = DEMO.bossFight })
 	boss.root.AnchorPoint = Vector2.new(0, 0)
-	boss.set(DEMO.boss, 0.63, Widgets.formatShort(3900) .. " HP")
+	boss.set(DEMO.boss, 0.63, Glyphs.ActionIcon.heart .. " " .. Widgets.formatShort(3900))
 
 	-- Old Widgets API, restyled in place
 	heading(scroll, DEMO.sections[9], nextOrder())

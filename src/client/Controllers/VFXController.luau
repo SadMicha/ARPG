@@ -75,6 +75,9 @@ local Trove = require(Shared.Util.Trove)
 
 -- Local constants (visual tuning, not design numbers; listed as gaps).
 local K = {
+	-- Damage numbers, revive markers and the Legendary moment use the UI's Montserrat Black
+	-- (UI_STYLE §3), like the reference's heavy geometric sans.
+	WORLD_FONT = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Heavy, Enum.FontStyle.Normal),
 	FAR = CFrame.new(0, -5000, 0),
 	PIECE_THICKNESS = 0.06,
 	Y_OWN = 0.03, -- own ground VFX sit below telegraphs (06 §7.2: telegraphs draw on top)
@@ -1501,7 +1504,7 @@ function Num.newNumber(): NumberEntry
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.FredokaOne
+	label.FontFace = K.WORLD_FONT
 	label.TextSize = K.NUMBER_TEXT
 	label.TextStrokeColor3 = C.INK
 	label.TextStrokeTransparency = 0
@@ -2884,7 +2887,7 @@ local function newReviveGui(attach: Attachment, mine: boolean): BillboardGui
 	label.Name = "Icon"
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.FredokaOne
+	label.FontFace = K.WORLD_FONT
 	label.TextScaled = true
 	label.Text = K.REVIVE_ICON_TEXT
 	label.TextColor3 = C.CYAN
@@ -3137,12 +3140,16 @@ local function ensureMomentGui(): ScreenGui?
 	title.Position = UDim2.fromScale(0.5, 0.3)
 	title.Size = UDim2.fromScale(0.8, 0.1)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.FredokaOne
+	-- A 2D overlay: the UI's Montserrat Black with a UIStroke, like every other screen (UI_STYLE §3).
+	title.FontFace = K.WORLD_FONT
 	title.TextScaled = true
-	title.Text = "Legendary!"
+	title.Text = require(script.Parent.Parent.UI.Text).get("legendaryMoment")
 	title.TextColor3 = C.AMBER
-	title.TextStrokeColor3 = C.INK
-	title.TextStrokeTransparency = 0
+	title.TextStrokeTransparency = 1
+	local titleStroke = Instance.new("UIStroke")
+	titleStroke.Color = C.INK
+	titleStroke.Thickness = 4
+	titleStroke.Parent = title
 	title.Parent = gui
 	local nameLabel = Instance.new("TextLabel")
 	nameLabel.Name = "ItemName"
@@ -3150,11 +3157,14 @@ local function ensureMomentGui(): ScreenGui?
 	nameLabel.Position = UDim2.fromScale(0.5, 0.38)
 	nameLabel.Size = UDim2.fromScale(0.7, 0.06)
 	nameLabel.BackgroundTransparency = 1
-	nameLabel.Font = Enum.Font.FredokaOne
+	nameLabel.FontFace = K.WORLD_FONT
 	nameLabel.TextScaled = true
 	nameLabel.TextColor3 = C.SKY
-	nameLabel.TextStrokeColor3 = C.INK
-	nameLabel.TextStrokeTransparency = 0
+	nameLabel.TextStrokeTransparency = 1
+	local nameStroke = Instance.new("UIStroke")
+	nameStroke.Color = C.INK
+	nameStroke.Thickness = 3
+	nameStroke.Parent = nameLabel
 	nameLabel.Parent = gui
 	gui.Parent = playerGui
 	trove:Add(gui)

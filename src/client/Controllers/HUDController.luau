@@ -1,14 +1,16 @@
 --!strict
 -- The HUD (05 §4, 06 §8; ARCHITECTURE §6.8) in the "Chunky Arcade" look (docs/tech/UI_STYLE.md §5).
 --
--- Hub (Lumen Square): the CurrencyPill bottom-left, a 2-wide grid of IconTiles on the left (Forge,
+-- Hub (Lumen Square): the CurrencyBar bottom-left (on touch: under the left grid, clear of the
+-- thumbstick), a 2-wide grid of IconTiles on the left (Forge,
 -- Goals, Party: each appears once the unlock ladder reaches it and pops in), the bottom dock (Bag ·
--- Shop · the yellow ADVENTURE! · Hero · Map), the top-right row (Welcome Gift with its countdown or
--- "Ready!", the Ranks; the Settings gear keeps its slot between them) and the hero chip top-center.
+-- Shop · the yellow ADVENTURE! · Hero · Map), the top-right row (Welcome Gift with "Ready!" when a gift
+-- waits, the Ranks; the Settings gear keeps its slot between them) and the hero chip top-center.
 -- Runs: Health + level/XP + Power top-left with a compact row of 3 small IconTiles (Bag, Map,
 -- Party), ally portraits, the StageTrack top-center (rooms, or endless Prism Climb floors) that the
--- BossBar replaces during a boss, round chunky action buttons with cooldown sweeps (touch arc or
--- PC/console bar), the CurrencyPill bottom-left. Red "!" badges sit on anything that wants a tap.
+-- BossBar replaces during a boss, square ActionButtons with draining cooldowns (touch arc or
+-- PC/console bar with key chips), the CurrencyBar under the run tiles. Red "!" badges sit on
+-- anything that wants a tap.
 --
 -- Also here: the prompt anchor the tutorial fills, the toast banner queue, Lumi's bubble, the travel
 -- screen, countdowns, "Still there?", the revive chip and the bonus room banner. Pure view: numbers
@@ -47,6 +49,7 @@ local LanternConfig = require(Shared.Config.Lantern)
 local SparksConfig = require(Shared.Config.Sparks)
 local AssetIds = require(Shared.Assets.AssetIds)
 local Color = require(Shared.Util.Color)
+local TouchLayout = require(Shared.Logic.TouchLayout)
 local Trove = require(Shared.Util.Trove)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
@@ -60,7 +63,8 @@ local BetaHud = require(UIFolder.BetaHud)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local Badge = require(UIFolder.Badge)
 local IconTile = require(UIFolder.IconTile)
-local CurrencyPill = require(UIFolder.CurrencyPill)
+local CurrencyBar = require(UIFolder.CurrencyBar)
+local ActionButtonKit = require(UIFolder.ActionButton)
 local StageTrack = require(UIFolder.StageTrack)
 local BossBar = require(UIFolder.BossBar)
 
@@ -74,9 +78,7 @@ local K = {
 	XP_HEIGHT = 16,
 	POWER_H = 34,
 	BOSS_WIDTH = 440,
-	ARC_RADIUS = 105, -- skill arc around the Attack button
-	ARC_ANGLES = { skill1 = 160, skill2 = 120, super = 80 } :: { [string]: number }, -- degrees, 0 = right, 90 = up
-	DODGE_OFFSET = Vector2.new(-185, 10), -- from the Attack button center
+	-- The skill arc and the Dodge spot around Attack live in Logic/TouchLayout (tested: no overlaps).
 	PC_BUTTON = 62,
 	DRAG_MIN = 18, -- px before a touch skill press becomes drag-to-aim (01 §4)
 	DRAG_MAX = 110, -- px of drag that maps to the full cast range
@@ -122,7 +124,7 @@ local K = {
 	TOAST_ICON = 64,
 }
 
--- Round action buttons: yellow = the main action (Attack), blue = the rest; grey while locked.
+-- Square action buttons: yellow = the main action (Attack), blue = the rest; grey while locked.
 local ACTION_VARIANT: { [string]: string } = {
 	attack = "yellow",
 	skill1 = "blue",
@@ -138,26 +140,20 @@ local HUDController = {}
 
 type ActionButton = {
 	slot: string,
+	view: ActionButtonKit.ActionButton, -- the kit's square button (key chip, drain, lock)
 	toy: Widgets.ToyButton,
-	sweep: Widgets.Sweep,
-	lock: Frame,
-	lockText: TextLabel,
-	cd: TextLabel,
-	glow: Frame,
-	glowTween: Tween?,
+	glowStop: (() -> ())?, -- stops the "press this" pulse
 	pips: { Frame },
 	usesPips: { Frame },
 	sparkBadge: Badge.Badge, -- "!" = a Spark waits for this skill
 	sparkChip: TextLabel, -- ✦ = a Spark is picked
 	sparkState: string,
 	aimDot: Frame?,
-	keyChip: Frame?,
-	keyLabel: TextLabel?,
 	starPips: { Frame },
 	center: Vector2,
 	size: number,
 	unlocked: boolean,
-	lastShown: number,
+	lastCharges: number, -- dodge charges last painted (skip unchanged writes)
 	cooling: boolean,
 }
 
@@ -348,7 +344,7 @@ type UiRefs = {
 	row: Frame,
 	tiles: { [string]: Tile },
 	adventure: ArcadeButton.ArcadeButton,
-	gold: CurrencyPill.CurrencyPill,
+	gold: CurrencyBar.CurrencyBar,
 	storyLabel: TextLabel,
 	stage: StageTrack.StageTrack,
 	boss: BossBar.BossBar,
@@ -512,7 +508,9 @@ local function paint(surface: GuiObject, pair: () -> Theme.Pair): UIGradient
 end
 
 ---------------------------------------------------------------------------------------------
--- Action buttons (round, chunky, Ink outline, gloss, cooldown sweep)
+-- Action buttons: the kit's square ActionButton (4 px corner, gloss, lip, Ink outline, key chip
+-- on PC, draining cooldown overlay with big stroked seconds). Extra marks (Spark chip, uses /
+-- charge pips, Star Count) are small squares on top (UI_KIT §11b).
 
 local function newActionButton(
 	parent: Instance,
@@ -524,43 +522,18 @@ local function newActionButton(
 	local pos = if anchorCorner
 		then UDim2.new(1, center.X - sizePx / 2, 1, center.Y - sizePx / 2)
 		else UDim2.fromOffset(center.X - sizePx / 2, center.Y - sizePx / 2)
-	local glow = Widgets.frame(parent, slot .. "Glow", UDim2.fromOffset(sizePx + 22, sizePx + 22), nil, Theme.Cyan)
-	glow.Position = pos - UDim2.fromOffset(11, 11)
-	glow.BackgroundTransparency = 1
-	Widgets.corner(glow, 0.5)
-
-	local textPx = if sizePx >= 80 then 42 else 30
-	local toy = Widgets.toyButton(
-		parent,
-		slot,
-		UDim2.fromOffset(sizePx, sizePx),
-		pos,
-		Theme.White,
-		Glyphs.ActionIcon[slot] or "?",
-		textPx,
-		true
-	)
-	toy.setVariant(ACTION_VARIANT[slot] or "blue")
+	local view = ActionButtonKit.new(parent, {
+		name = slot,
+		icon = Glyphs.ActionIcon[slot] or "?",
+		size = sizePx,
+		position = pos,
+		variant = ACTION_VARIANT[slot] or "blue",
+		bigNumberBelow = UI.Cooldown.bigNumberBelow,
+	})
+	local toy = view.toy
 	toy.button.ZIndex = 2
 
-	local sweep = Widgets.sweep(toy.face, Theme.Arcade.Ink, 0.35)
-
-	local cd =
-		Widgets.label(toy.face, "Cooldown", "", if sizePx >= 80 then 42 else 32, UDim2.fromScale(1, 1), nil, true)
-	cd.ZIndex = 7
-	cd.Visible = false
-
-	local lock = Widgets.frame(toy.face, "Lock", UDim2.fromScale(1, 1), nil, Theme.Arcade.Ink)
-	lock.BackgroundTransparency = 0.35
-	lock.ZIndex = 8
-	Widgets.corner(lock, 0.5)
-	local lockIcon = Widgets.label(lock, "Icon", Glyphs.ActionIcon.lock, 22, UDim2.fromScale(1, 0.6), nil, true)
-	lockIcon.ZIndex = 9
-	local lockText = Widgets.label(lock, "Level", "", 18, UDim2.fromScale(1, 0.4), UDim2.fromScale(0, 0.55), true)
-	lockText.ZIndex = 9
-
 	-- "!" = a Spark waits (the kit's bobbing red badge), ✦ = a Spark is picked (02 §3, 05 §8).
-	local sparkBadge = Badge.new(toy.button, { size = 26 })
 	local sparkChip =
 		Widgets.label(toy.button, "Spark", Glyphs.ActionIcon.spark, 18, UDim2.fromOffset(26, 26), nil, true)
 	sparkChip.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -569,7 +542,7 @@ local function newActionButton(
 	sparkChip.BackgroundTransparency = 0
 	sparkChip.TextColor3 = Theme.Cyan
 	sparkChip.ZIndex = 11
-	Widgets.corner(sparkChip, 0.5)
+	Widgets.cornerPx(sparkChip, UI.Arcade.corner.chip)
 	Widgets.outline(sparkChip, true)
 	sparkChip.Visible = false
 
@@ -580,13 +553,13 @@ local function newActionButton(
 			local pip = Widgets.frame(toy.button, "Use" .. i, UDim2.fromOffset(11, 11), nil, Theme.White)
 			pip.ZIndex = 6
 			pip.Visible = false
-			Widgets.corner(pip, 0.5)
+			Widgets.cornerPx(pip, 2)
 			Widgets.stroke(pip, 2, Theme.Arcade.Ink)
 			usesPips[i] = pip
 		end
 	end
 
-	-- Star Count (Vela's Special): a row of small stars over the Attack button.
+	-- Star Count (Vela's Special): a row of small diamonds over the Attack button.
 	local starPips: { Frame } = {}
 	if slot == "attack" then
 		for i = 1, K.MAX_STAR_PIPS do
@@ -606,7 +579,7 @@ local function newActionButton(
 			local pip = Widgets.frame(toy.button, "Pip" .. i, UDim2.fromOffset(13, 13), nil, Theme.Cyan)
 			pip.Position = UDim2.new(0.5, (i - (Skills.Dodge.charges + 1) / 2) * 17 - 6, 1, 2)
 			pip.ZIndex = 6
-			Widgets.corner(pip, 0.5)
+			Widgets.cornerPx(pip, 2)
 			Widgets.stroke(pip, 2, Theme.Arcade.Ink)
 			pips[i] = pip
 		end
@@ -614,43 +587,36 @@ local function newActionButton(
 
 	return {
 		slot = slot,
+		view = view,
 		toy = toy,
-		sweep = sweep,
-		lock = lock,
-		lockText = lockText,
-		cd = cd,
-		glow = glow,
-		glowTween = nil,
+		glowStop = nil,
 		pips = pips,
 		usesPips = usesPips,
-		sparkBadge = sparkBadge,
+		sparkBadge = view.badge,
 		sparkChip = sparkChip,
 		sparkState = "none",
 		aimDot = nil,
-		keyChip = nil,
-		keyLabel = nil,
 		starPips = starPips,
 		center = center,
 		size = sizePx,
 		unlocked = true,
-		lastShown = -1,
+		lastCharges = -1,
 		cooling = false,
 	}
 end
 
 local function stopGlow(b: ActionButton)
-	if b.glowTween then
-		b.glowTween:Cancel()
-		b.glowTween = nil
+	local stop = b.glowStop
+	if stop then
+		b.glowStop = nil
+		stop()
 	end
-	b.glow.BackgroundTransparency = 1
 end
 
+-- The kit's "press this" pulse on the button's Ink outline; it follows Reduced Motion by itself.
 local function startGlow(b: ActionButton)
 	stopGlow(b)
-	-- Reduced Motion keeps a steady halo: still says "press this", without pulsing.
-	b.glow.BackgroundTransparency = if Widgets.isReducedMotion() then 0.45 else 0.2
-	b.glowTween = loopTween(b.glow, 0.6, { BackgroundTransparency = 0.85 })
+	b.glowStop = Widgets.glow(b.toy.face, Theme.Cyan)
 end
 
 -- Touch: press on touch-down, drag skills to aim, release casts (InputController decides).
@@ -665,7 +631,7 @@ local function wireTouch(b: ActionButton)
 		dot.AnchorPoint = Vector2.new(0.5, 0.5)
 		dot.Visible = false
 		dot.ZIndex = 10
-		Widgets.corner(dot, 0.5)
+		Widgets.cornerPx(dot, UI.Arcade.corner.chip)
 		Widgets.outline(dot, true)
 		b.aimDot = dot
 	end
@@ -755,38 +721,28 @@ local function refreshLocks()
 	for _, set in { touchButtons, pcButtons } do
 		for slot, b in set do
 			local unlocked = ClientState.isUnlocked(slot)
+			-- The kit's lock look, kept interactable (a tap on a locked skill explains itself), so
+			-- view.isLocked() stays true while the button looks locked.
+			b.view.setLocked(not unlocked, Text.f("lvN", unlockLevel(slot)), true)
 			if unlocked ~= b.unlocked then
 				b.unlocked = unlocked
-				b.lock.Visible = not unlocked
-				b.toy.setVariant(if unlocked then ACTION_VARIANT[slot] or "blue" else "grey")
 				if unlocked then
 					Widgets.pop(b.toy.button, 0.3)
 				else
 					stopGlow(b)
 				end
 			end
-			b.lockText.Text = Text.f("lvN", unlockLevel(slot))
 		end
 	end
 end
 
 local function updateButton(b: ActionButton, Input: any)
 	if not b.unlocked then
-		b.sweep.set(0)
-		b.cd.Visible = false
-		return
+		return -- the kit's lock already cleared the drain and the seconds
 	end
 	local remaining, total = Input.getCooldown(b.slot)
-	local fraction = if total > 0 then remaining / total else 0
-	b.sweep.set(fraction)
-	local show = if remaining > 0 and remaining < UI.Cooldown.bigNumberBelow then math.ceil(remaining) else 0
-	if show ~= b.lastShown then
-		b.lastShown = show
-		b.cd.Visible = show > 0
-		if show > 0 then
-			b.cd.Text = tostring(show)
-		end
-	end
+	-- The kit's setCooldown skips every write while nothing visible changes (no per-frame allocs).
+	b.view.setCooldown(remaining, total)
 	local cooling = remaining > 0
 	if b.cooling and not cooling and b.slot ~= "attack" then
 		Widgets.pop(b.toy.button, 0.15) -- ready again
@@ -797,8 +753,11 @@ local function updateButton(b: ActionButton, Input: any)
 	b.cooling = cooling
 	if #b.pips > 0 then
 		local charges = Input.getDodgeCharges()
-		for i, pip in b.pips do
-			pip.BackgroundColor3 = if charges >= i then Theme.Cyan else Theme.Disabled
+		if charges ~= b.lastCharges then
+			b.lastCharges = charges
+			for i, pip in b.pips do
+				pip.BackgroundColor3 = if charges >= i then Theme.Cyan else Theme.Disabled
+			end
 		end
 	end
 	if #b.usesPips > 0 and Input.getUses then
@@ -861,7 +820,7 @@ local function refreshSkillIcons()
 	for _, set in { touchButtons, pcButtons } do
 		for slot, b in set do
 			if slot ~= "dodge" then
-				b.toy.setText(Glyphs.skillIcon(heroId, slot))
+				b.view.setIcon(Glyphs.skillIcon(heroId, slot))
 			end
 		end
 	end
@@ -877,11 +836,7 @@ local function refreshButtonSet()
 	Ui.pcRoot.Visible = S.combatVisible and not touch
 	local kind = inputKind()
 	for slot, b in pcButtons do
-		if b.keyLabel and b.keyChip then
-			local key = Glyphs.keyFor(slot, kind) or ""
-			b.keyLabel.Text = key
-			b.keyChip.Size = UDim2.fromOffset(math.max(30, #key * 11 + 14), 26)
-		end
+		b.view.setKey(Glyphs.keyFor(slot, kind))
 	end
 end
 
@@ -904,23 +859,24 @@ local function layoutTouch()
 	Ui.touchCluster.AnchorPoint = Vector2.new(1, 1)
 	Ui.touchCluster.Position = UDim2.fromScale(1, 1)
 	Ui.touchScale.Scale = scale
-	local fade = 1 - opacity
+	local soft = (1 - opacity) * 0.6
 	for _, b in touchButtons do
 		local half = b.size / 2
 		local pos = UDim2.new(1, b.center.X - half, 1, b.center.Y - half)
 		b.toy.button.Position = pos
-		b.glow.Position = pos - UDim2.fromOffset(11, 11)
-		b.toy.face.BackgroundTransparency = fade
-		b.toy.base.BackgroundTransparency = fade
-		b.toy.label.TextTransparency = fade * 0.6
-		b.toy.stroke.Transparency = fade * 0.6
-		local gloss = b.toy.face:FindFirstChild("Gloss")
-		if gloss and gloss:IsA("Frame") then
-			gloss.BackgroundTransparency = UI.Arcade.glossTransparency + (1 - UI.Arcade.glossTransparency) * fade
-		end
-		local baseStroke = b.toy.base:FindFirstChildOfClass("UIStroke")
-		if baseStroke then
-			baseStroke.Transparency = fade * 0.6
+		-- The kit fades its own parts (face, lip, icon, gloss, drain, seconds, lock); the HUD's
+		-- extras (Spark chip, pips) follow here.
+		b.view.setOpacity(opacity)
+		b.sparkChip.TextTransparency = soft
+		b.sparkChip.BackgroundTransparency = soft
+		for _, list in { b.pips, b.usesPips, b.starPips } do
+			for _, pip in list do
+				pip.BackgroundTransparency = soft
+				local stroke = pip:FindFirstChildOfClass("UIStroke")
+				if stroke then
+					stroke.Transparency = soft
+				end
+			end
 		end
 	end
 end
@@ -1085,7 +1041,7 @@ local function buildHeroChip()
 		Color3.new(1, 1, 1)
 	)
 	disc.ZIndex = 4
-	Widgets.corner(disc, 0.5)
+	Widgets.cornerPx(disc, UI.Arcade.corner.tile)
 	Widgets.outline(disc)
 	paint(disc, function()
 		return Theme.variant("blue")
@@ -1129,7 +1085,7 @@ local function buildParty()
 		)
 		local portrait =
 			Widgets.frame(frame, "Portrait", UDim2.fromOffset(K.PARTY_ROW_H, K.PARTY_ROW_H), nil, Theme.Panel)
-		Widgets.corner(portrait, 0.5)
+		Widgets.cornerPx(portrait, UI.Arcade.corner.tile)
 		Widgets.outline(portrait, true)
 		local portraitIcon = Widgets.label(portrait, "Icon", "", 20, UDim2.fromScale(1, 1), nil, true)
 		local name = Widgets.label(
@@ -1369,6 +1325,10 @@ local function buildTiles()
 			label = if def.word ~= "" then Text.get(def.word) else nil,
 			size = size,
 			layoutOrder = def.order,
+			-- Packed tiles: labels overhang at most half the gap, and long words wrap to a second
+			-- line at the text floor instead of running into the neighbour (UI_KIT IconTile).
+			labelOverhang = if def.group == "dock" then nil else math.floor(K.GAP / 2),
+			labelLines = 2,
 		})
 		view.button.Visible = false
 		if def.variant then
@@ -1403,13 +1363,13 @@ local function buildTiles()
 end
 
 local function buildGold()
-	Ui.gold = CurrencyPill.new(Ui.canvas, {
+	Ui.gold = CurrencyBar.new(Ui.canvas, {
 		name = "Gold",
 		position = UDim2.new(0, K.EDGE, 1, -K.EDGE),
 		anchor = Vector2.new(0, 1),
 		icon = "gold",
 	})
-	-- Hub only: the one story line (05 §4.5 "Story: Heal Glimmerwood (n/3)"), right above the pill.
+	-- Hub only: the one story line (05 §4.5 "Story: Heal Glimmerwood (n/3)"), right above the Gold bar.
 	Ui.storyLabel = Widgets.label(Ui.canvas, "Story", "", 18, UDim2.fromOffset(380, 26), nil, false)
 	Ui.storyLabel.AnchorPoint = Vector2.new(0, 1)
 	Ui.storyLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -1479,7 +1439,7 @@ local function buildLumi(parent: Frame)
 	)
 	portrait.ZIndex = 4
 	portrait.Rotation = UI.Arcade.window.iconTilt
-	Widgets.corner(portrait, 0.5)
+	Widgets.cornerPx(portrait, UI.Arcade.corner.tile)
 	Widgets.outline(portrait)
 	paint(portrait, function()
 		return Theme.variant("yellow")
@@ -1602,12 +1562,17 @@ local function buildTouchButtons()
 	local attackSize = UI.TouchButtons.attack
 	local center = Vector2.new(-K.EDGE - attackSize / 2 - 8, -K.EDGE - attackSize / 2 - 8)
 	touchButtons.attack = newActionButton(Ui.touchCluster, "attack", attackSize, center, true)
-	for slot, deg in K.ARC_ANGLES do
-		local a = math.rad(deg)
-		local c = center + Vector2.new(math.cos(a), -math.sin(a)) * K.ARC_RADIUS
-		touchButtons[slot] = newActionButton(Ui.touchCluster, slot, UI.TouchButtons.skill, c, true)
+	local boxes = TouchLayout.boxes({
+		attack = attackSize,
+		skill = UI.TouchButtons.skill,
+		dodge = UI.TouchButtons.dodge,
+	})
+	for slot, box in boxes do
+		if slot ~= "attack" then
+			local c = center + Vector2.new(box.x, box.y)
+			touchButtons[slot] = newActionButton(Ui.touchCluster, slot, box.w, c, true)
+		end
 	end
-	touchButtons.dodge = newActionButton(Ui.touchCluster, "dodge", UI.TouchButtons.dodge, center + K.DODGE_OFFSET, true)
 	for _, b in touchButtons do
 		wireTouch(b)
 	end
@@ -1620,19 +1585,12 @@ local function buildPcBar()
 	Ui.pcRoot = Widgets.frame(
 		Ui.canvas,
 		"PcBar",
-		UDim2.fromOffset(width, K.PC_BUTTON + 32),
-		UDim2.new(0.5, -width / 2, 1, -K.EDGE - K.PC_BUTTON - 32)
+		UDim2.fromOffset(width, K.PC_BUTTON + 36),
+		UDim2.new(0.5, -width / 2, 1, -K.EDGE - K.PC_BUTTON - 36)
 	)
 	for i, slot in Glyphs.ActionOrder do
 		local x = (i - 1) * (K.PC_BUTTON + spacing) + K.PC_BUTTON / 2
-		local b = newActionButton(Ui.pcRoot, slot, K.PC_BUTTON, Vector2.new(x, 28 + K.PC_BUTTON / 2), false)
-		local chip, glyph = Widgets.keyChip(Ui.pcRoot, slot .. "Key", "", 16)
-		chip.AnchorPoint = Vector2.new(0.5, 0)
-		chip.Position = UDim2.fromOffset(x, 0)
-		chip.ZIndex = 4
-		glyph.ZIndex = 5
-		b.keyChip = chip
-		b.keyLabel = glyph
+		local b = newActionButton(Ui.pcRoot, slot, K.PC_BUTTON, Vector2.new(x, 36 + K.PC_BUTTON / 2), false)
 		pcButtons[slot] = b
 		-- Clicking the bar works like the key (InputController casts at once on PC).
 		trove:Connect(b.toy.button.MouseButton1Down, function()
@@ -1834,13 +1792,18 @@ local function relayout()
 	local hub = not S.combatVisible
 	local rowLeft = W - K.EDGE - rowWidth()
 
-	-- BossBar (runs): the free band between the Health bar and the top-right row.
-	local bandL = K.EDGE + 40 + healthW + 12
+	-- BossBar and StageTrack (runs): the free band between the Health bar (or the XP line with its
+	-- icons and the Lantern chip, whichever ends further right) and the top-right row.
+	local leftEnd = math.max(40 + healthW, xpEnd + 66 + 44)
+	local bandL = K.EDGE + leftEnd + 12
 	local bandR = rowLeft - 12
 	local overhang = math.floor(UI.Arcade.bossBar.portraitPx * 0.4)
 	local bossW = math.clamp(bandR - bandL - overhang, K.BOSS_MIN_W, K.BOSS_WIDTH)
 	Ui.boss.setWidth(bossW)
 	Ui.boss.root.Position = UDim2.fromOffset(centerInBand(W, bossW + overhang, bandL, bandR), K.EDGE - 4)
+	-- The StageTrack drops its dots, then scales down, when the band is narrow (notched phones).
+	local stageW = Ui.stage.fit(math.max(0, bandR - bandL))
+	Ui.stage.root.Position = UDim2.fromOffset(centerInBand(W, stageW, bandL, bandR), K.EDGE - 6)
 
 	-- Hero chip (hub): between the left grid and the top-right row; shrinks on narrow canvases.
 	local T = S.tileSize
@@ -1873,13 +1836,6 @@ local function relayout()
 	local pillW = Ui.gold.root.Size.X.Offset
 	local pillH = Ui.gold.root.Size.Y.Offset
 	if hub then
-		-- Gold bottom-left, lifted over the dock when both would meet.
-		local freeLeft = (W - dockW * dockScale) / 2
-		local lifted = count > 0 and freeLeft < K.EDGE + pillW + 8
-		local pillBottom = if lifted then H - K.EDGE - dockH - 10 else H - K.EDGE
-		Ui.gold.root.Position = UDim2.fromOffset(K.EDGE, pillBottom)
-		-- The story line goes above the pill when the band under the grid has room, else to the
-		-- right of the pill (a lifted pill has the full width there; a low one only up to the dock).
 		local shownGrid = 0
 		for _, tile in Ui.tiles do
 			if tile.def.group == "grid" and tile.shown then
@@ -1890,8 +1846,25 @@ local function relayout()
 		local gridBottom = K.EDGE + 4 + rows * T + math.max(0, rows - 1) * K.GAP
 		local storyH = 26
 		local storyW = 380
+		-- Touch: the thumbstick lives in the bottom-left corner (the hero walks in the hub too), so
+		-- Gold sits under the left grid, the story line under it (UI_STYLE §5 touch exception).
+		-- Mouse and gamepad: Gold bottom-left, lifted over the dock when both would meet.
+		local freeLeft = (W - dockW * dockScale) / 2
+		local touch = inputKind() == "Touch"
+		local lifted = not touch and count > 0 and freeLeft < K.EDGE + pillW + 8
+		local pillBottom = if touch
+			then gridBottom + (if rows > 0 then 8 else 0) + pillH
+			elseif lifted then H - K.EDGE - dockH - 10
+			else H - K.EDGE
+		Ui.gold.root.Position = UDim2.fromOffset(K.EDGE, pillBottom)
+		-- The story line goes above the pill when the band under the grid has room, else to the
+		-- right of the pill (a lifted pill has the full width there; a low one only up to the dock).
 		local aboveTop = pillBottom - pillH - 2 - storyH
-		if aboveTop >= gridBottom + 6 then
+		if touch then
+			Ui.storyLabel.Position = UDim2.fromOffset(K.EDGE, pillBottom + 4 + storyH)
+			Ui.storyLabel.Size = UDim2.fromOffset(math.min(storyW, W - 2 * K.EDGE), storyH)
+			S.storyFits = pillBottom + 4 + storyH <= H - K.EDGE - dockH
+		elseif aboveTop >= gridBottom + 6 then
 			Ui.storyLabel.Position = UDim2.fromOffset(K.EDGE, pillBottom - pillH - 2)
 			Ui.storyLabel.Size = UDim2.fromOffset(math.min(storyW, W - 2 * K.EDGE), storyH)
 			S.storyFits = true
@@ -2171,6 +2144,7 @@ local function refreshStage()
 	if S.stageMode == "climb" then
 		Ui.stage.setIcons("floor", "floor", "floor")
 		Ui.stage.set(S.climbFloor, nil)
+		relayout() -- the first and last rooms hide a node: re-fit the track in its band
 		return
 	end
 	local idx = table.find(S.roomIds, ClientState.room()) or S.roomIndex
@@ -2180,6 +2154,7 @@ local function refreshStage()
 	end
 	Ui.stage.setIcons(icon(idx - 1), icon(idx), icon(idx + 1))
 	Ui.stage.set(idx, math.max(idx, #S.roomIds))
+	relayout()
 end
 
 local function onHeartbeat(dt: number)
@@ -3261,15 +3236,9 @@ local function listen()
 		end
 	end)
 	trove:Connect(Ui.canvas:GetPropertyChangedSignal("AbsoluteSize"), relayout)
-	-- Reduced Motion toggled mid-loop: restart or settle the looping glows.
+	-- Reduced Motion toggled mid-loop: settle or restart the low-health pulse (the button glows
+	-- follow Reduced Motion inside Widgets.glow).
 	trove:Add(Widgets.onReducedMotionChanged(function()
-		for _, set in { touchButtons, pcButtons } do
-			for _, b in set do
-				if b.glow.BackgroundTransparency < 1 then
-					startGlow(b)
-				end
-			end
-		end
 		if Ui.lowHealthEdge.Visible then
 			Ui.lowHealthEdge.Visible = false
 			setLowHealth(true)
@@ -3295,23 +3264,32 @@ function HUDController.Init(reg: Types.Registry)
 	buildOverlay()
 	wireAdventure()
 	Ui.betaHud = BetaHud.new(Ui.canvas, Ui.overlayCanvas, trove, playSound)
+	-- A running glow holds a Reduced Motion listener: stop every glow when the HUD goes away.
+	trove:Add(function()
+		for _, set in { touchButtons, pcButtons } do
+			for _, b in set do
+				stopGlow(b)
+			end
+		end
+	end)
 	-- Start every button as locked; refreshLocks unlocks what the level allows.
 	for _, set in { touchButtons, pcButtons } do
 		for _, b in set do
 			b.unlocked = false
-			b.lock.Visible = true
-			b.toy.setVariant("grey")
+			b.view.setLocked(true, nil, true)
 		end
 	end
 end
 
 function HUDController.Start()
+	Theme.checkFonts() -- warns once if the Montserrat family fails to load
 	listen()
 	listenBeta()
 	local Input = controller("InputController")
 	if Input and Input.onInputKindChanged then
 		trove:Add(Input.onInputKindChanged(function()
 			refreshButtonSet()
+			relayout() -- the hub Gold bar moves out of the thumbstick corner on touch
 		end))
 	end
 	trove:Connect(RunService.Heartbeat, onHeartbeat)

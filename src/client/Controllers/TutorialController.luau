@@ -262,8 +262,8 @@ local function buildBubble()
 	bubble.Visible = false
 end
 
--- The prompt (UI_STYLE §6 "Toasts and unlocks"): a slate striped banner with a big round blue
--- icon disc tilted over its left end and one white stroked line (≤ 8 words).
+-- The prompt (UI_STYLE §6 "Toasts and unlocks"): a slate striped banner with a big square blue
+-- icon tile tilted over its left end and one white stroked line (≤ 8 words).
 local function buildPrompt(anchor: GuiObject)
 	promptChip = Widgets.panel(anchor, "Prompt", UDim2.fromScale(1, 1))
 	promptChip.Visible = false
@@ -276,7 +276,7 @@ local function buildPrompt(anchor: GuiObject)
 	)
 	disc.ZIndex = 4
 	disc.Rotation = UI.Arcade.window.iconTilt
-	Widgets.corner(disc, 0.5)
+	Widgets.cornerPx(disc, UI.Arcade.corner.tile)
 	Widgets.outline(disc)
 	local fill = Widgets.fill(disc, Theme.variant("blue"))
 	Widgets.onRepaint(disc, function()

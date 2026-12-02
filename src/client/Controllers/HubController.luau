@@ -351,7 +351,6 @@ local function buildMarker(id: string)
 	local accent = Color.fromHex(def.color or Palette.PlayerCyan)
 	local strip =
 		Widgets.frame(frame, "Accent", UDim2.new(1, -16, 0, 4), UDim2.fromOffset(8, MARKER_BANNER_H + 6), accent)
-	Widgets.corner(strip, 0.5)
 	strip.ZIndex = 2
 	local name = Widgets.label(
 		banner,

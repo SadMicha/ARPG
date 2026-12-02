@@ -21,6 +21,7 @@ local Items = require(Shared.Config.Items)
 local ForgeConfig = require(Shared.Config.Forge)
 local UI = require(Shared.Config.UI)
 local Progression = require(Shared.Config.Progression)
+local Hub = require(Shared.Config.Hub)
 local Forge = require(Shared.Logic.Forge)
 local LootRoll = require(Shared.Logic.LootRoll)
 local Damage = require(Shared.Logic.Damage)
@@ -40,8 +41,9 @@ type Item = Types.Item
 
 -- Local layout/feel constants (not in Config/UI; reported as contract gaps).
 local LIST_W = 360
-local ROW_H = 64
-local ROW_TILE = 54 -- outlined rarity tile at the left of each row
+local ROW_H = 70
+local ROW_TILE = 62 -- the ItemSlot at the left of each row (56 pt inside the row)
+local WELL_EDGE = 4 -- the list sits this far inside its dark inset well
 local UPGRADE_H = 84 -- the one big yellow button
 local SELL_H = 56
 local SHORT_ROW_H = 64 -- Upgrade + Sell side by side on short screens
@@ -68,6 +70,7 @@ local trove = Trove.new()
 local menu: Menu.Menu
 local confirm: ConfirmDialog.Dialog
 local list: ScrollingFrame
+local listWell: Frame
 local headers: { [string]: TextLabel } = {}
 local rows: { Row } = {}
 local entries: { Entry } = {}
@@ -210,8 +213,8 @@ local function newRow(): Row
 	local stroke = Widgets.outline(face, true)
 	Widgets.fill(face, Theme.card("slate"))
 	Widgets.stripes(face)
-	local tile = ItemInfo.tile(face, "Tile", 26)
-	tile.button.Size = UDim2.fromOffset(ROW_TILE - 8, ROW_TILE - 8)
+	local tile = ItemInfo.tile(face, "Tile", ROW_TILE - 6)
+	tile.button.Size = UDim2.fromOffset(ROW_TILE - 6, ROW_TILE - 6)
 	tile.button.AnchorPoint = Vector2.new(0, 0.5)
 	tile.button.Position = UDim2.new(0, 4, 0.5, 0)
 	tile.button.Selectable = false
@@ -261,14 +264,21 @@ local function buildList()
 	list.ScrollingDirection = Enum.ScrollingDirection.Y
 	list.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	list.CanvasSize = UDim2.new()
-	list.Size = UDim2.new(0, LIST_W, 1, 0)
-	list.Parent = menu.body
+	-- The list sits in a dark inset well, like the Bag grid (UI_STYLE §6).
+	local well = Widgets.inset(menu.body, "ItemsWell", UDim2.new(0, LIST_W, 1, 0))
+	listWell = well
+	list.Position = UDim2.fromOffset(WELL_EDGE, WELL_EDGE)
+	list.Size = UDim2.new(1, -2 * WELL_EDGE, 1, -2 * WELL_EDGE)
+	list.Parent = well
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Padding = UDim.new(0, 2)
 	layout.Parent = list
 	for _, key in { "worn", "bag", "stash" } do
-		local text = if key == "worn" then "WORN" elseif key == "bag" then "BAG" else "STASH"
+		local text = if key == "worn"
+			then Text.get("worn")
+			elseif key == "bag" then Text.get("actBag")
+			else Text.tr(Hub.Stations.stash.name)
 		local h = Widgets.label(list, "Header_" .. key, text, 18, UDim2.new(1, -10, 0, HEADER_ROW_H), nil, true)
 		h.TextXAlignment = Enum.TextXAlignment.Left
 		h.TextColor3 = Theme.Arcade.GoldText
@@ -691,14 +701,11 @@ function ForgeController.Init(reg: Types.Registry)
 	trove:Add(menu.onLayout(function(compact: boolean)
 		-- Phones: a narrower list keeps the card (and its big button) readable.
 		local listW = if compact then math.floor(menu.panel.Size.X.Offset * 0.4) else LIST_W
-		list.Size = UDim2.new(0, listW, 1, 0)
+		listWell.Size = UDim2.new(0, listW, 1, 0)
 		card.Size = UDim2.new(1, -(listW + GAP), 1, 0)
 		card.Position = UDim2.fromOffset(listW + GAP, 0)
 		-- Short screens (phones in landscape): Upgrade and Sell share one row so the stats keep room.
-		local bodyH = menu.panel.Size.Y.Offset
-			- UI.Arcade.window.bannerPx
-			- UI.Arcade.window.pad
-			- UI.Arcade.window.bodyGap
+		local bodyH = menu.panel.Size.Y.Offset - menu.headerPx() - UI.Arcade.window.pad - UI.Arcade.window.bodyGap
 		local short = bodyH < cardTop + UPGRADE_H + SELL_H + 52 + 90
 		local buttonsH = if short then SHORT_ROW_H + 8 else UPGRADE_H + SELL_H + 16
 		statsBox.Size = UDim2.new(1, -20, 1, -(cardTop + buttonsH + 36))

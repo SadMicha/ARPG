@@ -1,7 +1,8 @@
 --!strict
--- BossBar (UI_STYLE §4, §5): a dark pill with the boss portrait on its left end, the boss name and
--- Health text inside, a red fill (with the white damage trail) and a red stroked title such as
--- "BOSS FIGHT!" under it. During a boss it replaces the StageTrack at the top center.
+-- BossBar (UI_STYLE §4, §5): a dark boxy bar with the boss portrait tile on its left end, the boss name
+-- across the whole bar, a red fill (with the white damage trail), and under it a red stroked title
+-- such as "BOSS FIGHT!" on the left with the Health text on the right (so long boss names, and
+-- their translations, keep the full bar width even at the 260 pt phone minimum). During a boss it replaces the StageTrack at the top center.
 --
 --   local boss = BossBar.new(canvas, { name = "Boss", position = UDim2.new(0.5, 0, 0, 12),
 --       title = Text.get("bossFight") })
@@ -70,7 +71,7 @@ function BossBar.new(parent: Instance?, opts: Options): BossBar
 		"BossName",
 		"",
 		CFG.textPx,
-		UDim2.new(0.62, -inset, 1, 0),
+		UDim2.new(1, -inset - 8, 1, 0),
 		UDim2.fromOffset(inset, 0),
 		true
 	)
@@ -78,8 +79,16 @@ function BossBar.new(parent: Instance?, opts: Options): BossBar
 	nameLabel.TextWrapped = false
 	nameLabel.ZIndex = 4
 	Widgets.fit(nameLabel, nameLabel.TextSize)
-	local hpLabel =
-		Widgets.label(bar.frame, "Hp", "", CFG.textPx, UDim2.new(0.38, -10, 1, 0), UDim2.fromScale(0.62, 0), true)
+	-- Health sits in the title row under the bar, right-aligned.
+	local hpLabel = Widgets.label(
+		root,
+		"Hp",
+		"",
+		CFG.textPx,
+		UDim2.new(0.4, -overhang, 0, CFG.titlePx + 4),
+		UDim2.new(0.6, overhang - 4, 0, CFG.portraitPx),
+		true
+	)
 	hpLabel.TextXAlignment = Enum.TextXAlignment.Right
 	hpLabel.TextWrapped = false
 	hpLabel.ZIndex = 4
@@ -88,7 +97,7 @@ function BossBar.new(parent: Instance?, opts: Options): BossBar
 	local disc =
 		Widgets.frame(root, "Portrait", UDim2.fromOffset(CFG.portraitPx, CFG.portraitPx), nil, Color3.new(1, 1, 1))
 	disc.ZIndex = 5
-	Widgets.corner(disc, 0.5)
+	Widgets.cornerPx(disc, A.corner.tile) -- a square portrait tile (UI_STYLE §2 v2: boxy)
 	Widgets.outline(disc)
 	Widgets.fill(disc, Theme.card("red"))
 	local portrait =
@@ -103,10 +112,11 @@ function BossBar.new(parent: Instance?, opts: Options): BossBar
 		"Title",
 		"",
 		CFG.titlePx,
-		UDim2.new(1, -overhang, 0, CFG.titlePx + 4),
-		UDim2.fromOffset(overhang, CFG.portraitPx),
+		UDim2.new(0.6, -overhang - 8, 0, CFG.titlePx + 4),
+		UDim2.fromOffset(overhang + 4, CFG.portraitPx),
 		true
 	)
+	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextColor3 = Theme.Arcade.BossText
 	title.TextWrapped = false
 	Widgets.fit(title, title.TextSize)

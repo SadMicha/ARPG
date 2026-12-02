@@ -123,12 +123,7 @@ function BetaHud.new(hud: Frame, overlay: Frame, trove: Trove.Trove, playSound: 
 	-- Lantern chip: on the level/XP line next to the Health bar so "you are stronger" reads where
 	-- Health is (the HUD places it with placeLantern).
 	local lanternChip = chip(hud, "Lantern", UDim2.fromOffset(44, 44), UDim2.fromOffset(EDGE + 352, EDGE - 6))
-	-- Round chip: the panel and its stripe overlay both get a full corner.
-	for _, corner in lanternChip:GetDescendants() do
-		if corner:IsA("UICorner") then
-			corner.CornerRadius = UDim.new(0.5, 0)
-		end
-	end
+	-- A square chip like every other HUD chip (UI_STYLE §2 v2: no circles but badges and coins).
 	local lanternImage = AssetIds.content((AssetIds.Images :: any)[Lantern.Icon])
 	if lanternImage then
 		local img = Instance.new("ImageLabel")

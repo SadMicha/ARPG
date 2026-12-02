@@ -380,7 +380,7 @@ local function build()
 	meRow.frame.Position = UDim2.new(0, 4, 1, -L.ME_H - 4)
 	meRow.frame.Size = UDim2.new(1, -8, 0, L.ME_H)
 	local ring = Widgets.frame(meRow.frame, "Highlight", UDim2.new(1, 8, 1, 8), UDim2.fromOffset(-4, -4))
-	Widgets.cornerPx(ring, UI.Arcade.corner.card + 4)
+	Widgets.cornerPx(ring, UI.Arcade.corner.card)
 	Widgets.stroke(ring, UI.Arcade.card.highlightPx, Theme.Arcade.Highlight)
 	ring.ZIndex = 12
 end

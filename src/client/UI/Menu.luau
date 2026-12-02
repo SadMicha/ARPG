@@ -1,7 +1,7 @@
 --!strict
 -- The one window shell every station screen uses (05 §5 menu rule, UI_STYLE §4 "Window"): a slate
 -- striped body, a blue striped title banner with a big tilted icon over its left end, the title,
--- an optional right status line ("Next in 18h 26m", time in gold) and a red square X flush right
+-- an optional right status line (such as the Gold balance, value in gold) and a red square X flush right
 -- at banner height. Full-screen on phones, a centered window elsewhere, Esc / B to close, never
 -- pauses, and a red pulsing edge while enemies are within UI.EnemyNearWarning studs. Controllers
 -- build their content into `body` and get open/close bookkeeping (an `openTrove` cleaned on every
@@ -24,6 +24,7 @@ local Scale = require(script.Parent.Scale)
 local WIN = UI.Arcade.window
 local PAD = WIN.pad
 local HEADER = WIN.bannerPx
+local HEADER_COMPACT = WIN.bannerCompactPx
 local CORNER_PX = UI.Arcade.corner.window
 local BODY_GAP = WIN.bodyGap
 local CLOSE = math.max(UI.MenuCloseButton, HEADER)
@@ -62,8 +63,9 @@ export type Menu = {
 	isCompact: () -> boolean, -- phone-sized: panel fills the screen
 	onClosed: (fn: () -> ()) -> () -> (),
 	onLayout: (fn: (compact: boolean) -> ()) -> () -> (),
-	setStatus: (prefix: string?, value: string?) -> (), -- "Next in" + gold "18h 26m"; nil hides it
+	setStatus: (prefix: string?, value: string?) -> (), -- prefix + gold value (never a countdown); nil hides it
 	setIcon: (icon: string?) -> (), -- Glyphs key or emoji; nil removes the banner icon
+	headerPx: () -> number, -- the banner height right now (smaller on phones, UI.Arcade.window)
 	destroy: () -> (),
 }
 
@@ -110,11 +112,12 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	status.Visible = false
 	Widgets.fit(status, status.TextSize)
 
-	-- Red square X flush right at banner height (the arcade "close" convention).
+	-- Red square X built into the banner (UI_STYLE §4 v2): its right end, exactly the banner's height,
+	-- sharing the banner's top and bottom edges and its 4 px Ink outline, with no lip or shadow.
 	local closeToy = Widgets.toyButton(
 		panel,
 		"Close",
-		UDim2.fromOffset(CLOSE, HEADER + OUTLINE),
+		UDim2.fromOffset(CLOSE, HEADER),
 		UDim2.new(1, -CLOSE, 0, 0),
 		Theme.Danger,
 		"X",
@@ -122,6 +125,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		false
 	)
 	closeToy.setVariant("red")
+	closeToy.setFlat(OUTLINE)
 	closeToy.button.ZIndex = 5
 
 	-- BODY_GAP keeps content off the line under the header banner.
@@ -133,9 +137,33 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	)
 	body.ZIndex = 2
 
+	-- Banner height, title size, close button and body follow full-screen (phone) mode: phones get
+	-- a lower banner and a smaller title so the content keeps its room.
+	local headerLine = panel:FindFirstChild("HeaderLine") :: Frame?
+	local currentHeader = HEADER
+	local function setHeader(h: number, titlePx: number)
+		currentHeader = h
+		banner.Size = UDim2.new(1, 0, 0, h)
+		if headerLine then
+			headerLine.Position = UDim2.fromOffset(0, h)
+		end
+		closeToy.button.Size = UDim2.fromOffset(math.max(UI.MenuCloseButton, h), h)
+		closeToy.button.Position = UDim2.new(1, -math.max(UI.MenuCloseButton, h), 0, 0)
+		Widgets.fit(closeToy.label, titlePx + 4)
+		Widgets.fit(title, titlePx)
+		Widgets.fit(status, WIN.statusPx)
+		body.Size = UDim2.new(1, -PAD * 2, 1, -h - PAD - BODY_GAP)
+		body.Position = UDim2.fromOffset(PAD, h + BODY_GAP)
+	end
+
 	-- Title/status/icon placement depends on the icon and on full-screen mode.
 	local function placeHeader(isCompact: boolean)
-		local iconSize = if isCompact then HEADER - 4 else ICON
+		local h = if isCompact then HEADER_COMPACT else HEADER
+		if h ~= currentHeader then
+			setHeader(h, if isCompact then WIN.titleCompactPx else WIN.titlePx)
+		end
+		local close = math.max(UI.MenuCloseButton, h)
+		local iconSize = if isCompact then h - 4 else ICON
 		local iconRight = 0
 		if icon.root.Visible then
 			icon.root.Size = UDim2.fromOffset(iconSize, iconSize)
@@ -145,18 +173,17 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 			else
 				-- Overhangs the window's top-left corner like the reference windows.
 				local x = -math.floor(iconSize * 0.3)
-				icon.root.Position = UDim2.fromOffset(x, math.floor((HEADER - iconSize) / 2) - 6)
+				icon.root.Position = UDim2.fromOffset(x, math.floor((h - iconSize) / 2) - 6)
 				iconRight = x + iconSize
 			end
 		end
 		local left = math.max(PAD, iconRight + 8)
 		local statusShown = status.Visible
-		local right = CLOSE + PAD
+		local right = close + PAD
+		status.Size = UDim2.new(0.45, 0, 0, h)
 		status.Position = UDim2.new(0.55, -right, 0, 0)
 		title.Position = UDim2.fromOffset(left, 0)
-		title.Size = if statusShown
-			then UDim2.new(0.55, -left - right - 8, 0, HEADER)
-			else UDim2.new(1, -left - right, 0, HEADER)
+		title.Size = if statusShown then UDim2.new(0.55, -left - right - 8, 0, h) else UDim2.new(1, -left - right, 0, h)
 	end
 	placeHeader(false)
 
@@ -336,6 +363,9 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 				status.Visible = shown
 				placeHeader(compact)
 			end
+		end,
+		headerPx = function(): number
+			return currentHeader
 		end,
 		setIcon = function(newIcon: string?)
 			local shown = newIcon ~= nil and newIcon ~= ""

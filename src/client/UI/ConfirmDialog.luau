@@ -37,8 +37,11 @@ export type Dialog = {
 
 local A = UI.Arcade
 local WIDTH = 420
-local HEIGHT = 250
-local BANNER = 52
+-- The question is the dialog's title: it uses the kit's (compact) window banner and title size
+-- (UI_STYLE §3 v2 "window titles are big"); a long question shrinks to fit, never below the floor.
+local BANNER = A.window.bannerCompactPx
+local TITLE_PX = A.window.titleCompactPx
+local HEIGHT = BANNER + 198
 local BUTTON_H = 64
 local SHORT_HEIGHT = BANNER + BUTTON_H + 44
 
@@ -74,7 +77,8 @@ function ConfirmDialog.new(canvas: Frame, trove: Trove.Trove): Dialog
 	Widgets.windowChrome(card, BANNER, A.corner.window)
 
 	-- The question sits in the blue banner like a window title.
-	local text = Widgets.label(card, "Text", "", 24, UDim2.new(1, -24, 0, BANNER - 6), UDim2.fromOffset(12, 3), true)
+	local text =
+		Widgets.label(card, "Text", "", TITLE_PX, UDim2.new(1, -24, 0, BANNER - 6), UDim2.fromOffset(12, 3), true)
 	text.ZIndex = 4
 	Widgets.fit(text, text.TextSize)
 

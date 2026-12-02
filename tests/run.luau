@@ -13,6 +13,12 @@ local SPECS: { { any } } = {
 		end,
 	},
 	{
+		"TouchLayout",
+		function()
+			return require("./specs/TouchLayout")
+		end,
+	},
+	{
 		"AutoAim",
 		function()
 			return require("./specs/AutoAim")

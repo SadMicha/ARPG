@@ -1,8 +1,9 @@
 --!strict
--- The toy-like UI look in one place (06 §8, 05 §4/§7): colors from Config/Palette, fonts and
+-- The "Chunky Arcade" UI look in one place (06 §8, 05 §4/§7): colors from Config/Palette, fonts and
 -- button metrics from Config/UI. Every client-ui file reads its colors and fonts from here, so a
 -- palette or font change never needs a hunt through four controllers.
 
+local ContentProvider = game:GetService("ContentProvider")
 local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -13,21 +14,43 @@ local Color = require(Shared.Util.Color)
 
 local Theme = {}
 
-local function fontFace(name: string, fallback: Enum.Font, weight: Enum.FontWeight?): Font
-	local ok, enumFont = pcall(function()
-		return (Enum.Font :: any)[name]
-	end)
-	local base = if ok and typeof(enumFont) == "EnumItem" then enumFont else fallback
-	local face = Font.fromEnum(base :: Enum.Font)
-	if weight then
-		face.Weight = weight
-	end
-	return face
-end
+-- Montserrat (UI_STYLE §3 v2): Black for titles, buttons and numbers, Bold for body text. The
+-- family ships with the Roblox client (rbxasset://fonts/families/Montserrat.json). Font.new never
+-- throws for a well-formed family string, so there is no fallback here; Theme.checkFonts() preloads
+-- the family once at startup and warns if it does not load.
+Theme.TitleFont = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Heavy, Enum.FontStyle.Normal)
+Theme.BodyFont = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Bold, Enum.FontStyle.Normal)
+Theme.NumberFont = Theme.TitleFont
+-- Client world text (nameplates, damage numbers) uses the same heavy sans as the menus. Server-built
+-- signs keep UI.Fonts.title (an Enum.Font name).
+Theme.WorldFont = Theme.TitleFont
 
--- FredokaOne for titles, numbers and buttons; BuilderSans (bold for readability) for body text.
-Theme.TitleFont = fontFace(UI.Fonts.title, Enum.Font.FredokaOne)
-Theme.BodyFont = fontFace(UI.Fonts.body, Enum.Font.GothamMedium, Enum.FontWeight.Bold)
+-- Preloads the UI font family once and warns when it fails (a misnamed family would otherwise fall
+-- back to Roblox's default font silently). Call from the client bootstrap; never yields the caller.
+local fontsChecked = false
+function Theme.checkFonts()
+	if fontsChecked then
+		return
+	end
+	fontsChecked = true
+	task.spawn(function()
+		local probe = Instance.new("TextLabel")
+		probe.FontFace = Theme.TitleFont
+		probe.Text = "Aa"
+		local failed = false
+		pcall(function()
+			ContentProvider:PreloadAsync({ probe }, function(_, status: Enum.AssetFetchStatus)
+				if status == Enum.AssetFetchStatus.Failure then
+					failed = true
+				end
+			end)
+		end)
+		probe:Destroy()
+		if failed then
+			warn("[Theme] UI font family failed to load:", UI.Fonts.uiFamily)
+		end
+	end)
+end
 
 -- "Chunky Arcade" (docs/tech/UI_STYLE.md): every outline is the near-black Arcade Ink, windows are
 -- slate, banners blue. The world keeps Palette.Ink; only the 2D UI moves.
@@ -70,6 +93,18 @@ export type ArcadeColors = {
 	BossFill: Color3,
 	BossText: Color3,
 	Dim: Color3,
+	CurrencyText: Color3,
+	CurrencyBar: Color3,
+	SlotFill: Color3,
+	SlotEmpty: Color3,
+	SlotLocked: Color3,
+	Inset: Color3,
+	InsetBlueTop: Color3,
+	InsetBlueBottom: Color3,
+	CoinTop: Color3,
+	CoinBottom: Color3,
+	CoinRim: Color3,
+	ActionLip: Color3,
 }
 Theme.Arcade = {
 	Ink = Color.fromHex(A.Ink),
@@ -87,6 +122,18 @@ Theme.Arcade = {
 	BossFill = Color.fromHex(A.BossFill),
 	BossText = Color.fromHex(A.BossText),
 	Dim = Color.fromHex(A.Dim),
+	CurrencyText = Color.fromHex(A.CurrencyText),
+	CurrencyBar = Color.fromHex(A.CurrencyBar),
+	SlotFill = Color.fromHex(A.SlotFill),
+	SlotEmpty = Color.fromHex(A.SlotEmpty),
+	SlotLocked = Color.fromHex(A.SlotLocked),
+	Inset = Color.fromHex(A.Inset),
+	InsetBlueTop = Color.fromHex(A.InsetBlueTop),
+	InsetBlueBottom = Color.fromHex(A.InsetBlueBottom),
+	CoinTop = Color.fromHex(A.CoinTop),
+	CoinBottom = Color.fromHex(A.CoinBottom),
+	CoinRim = Color.fromHex(A.CoinRim),
+	ActionLip = Color.fromHex(A.ActionLip),
 } :: ArcadeColors
 
 -- Button / tab / bar variants and card variants: name -> { top, bottom } gradient colors.
@@ -148,7 +195,7 @@ function Theme.sequence(pair: Pair): ColorSequence
 	return ColorSequence.new(pair.top, pair.bottom)
 end
 
--- Text stroke for a size (UI_STYLE §3): titles 8% of the size, at least 2 px; body 1.5 px.
+-- Text stroke for a size (UI_STYLE §3): titles 9% of the size, at least 2 px; body 1.75 px.
 function Theme.strokeFor(textPx: number, title: boolean): number
 	if not title then
 		return UI.Arcade.bodyStrokePx
@@ -231,6 +278,20 @@ function Theme.deltaText(delta: number): (string, Color3)
 		return string.format("▼ %d", delta), Theme.Worse
 	end
 	return "=", Theme.Disabled
+end
+
+-- The compact form for ItemSlot captions ("▲42", "▼7", "▲1.2k"): no space or sign, so it fits a
+-- 56 pt phone slot at the minimum text size.
+function Theme.deltaShort(delta: number): (string, Color3)
+	if delta == 0 then
+		return "=", Theme.Disabled
+	end
+	local n = math.abs(delta)
+	local num = if n >= 1000 then string.format("%.1fk", n / 1000) else string.format("%d", n)
+	if delta > 0 then
+		return "▲" .. num, Theme.Better
+	end
+	return "▼" .. num, Theme.Worse
 end
 
 return Theme

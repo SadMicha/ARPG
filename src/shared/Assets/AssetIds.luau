@@ -284,6 +284,14 @@ local AssetIds = {
 		skull = 0,
 		floor = 0,
 		room = 0,
+		-- v2 kit (UI_STYLE §4): coin and gear slot icons
+		coin = 0,
+		weapon = 0,
+		helmet = 0,
+		armor = 0,
+		gloves = 0,
+		boots = 0,
+		charm = 0,
 	},
 }
 

@@ -103,18 +103,34 @@ local ActionIcon: { [string]: string } = {
 	skull = "💀",
 	floor = "🔺",
 	room = "🚪",
+	-- v2 kit: coin (drawn in code by Widgets.icon until an image exists) and the gear slots
+	-- (ItemSlot.setEmpty), so illustrated slot icons can replace the emoji via AssetIds.Icons.
+	coin = "🪙",
+	weapon = "🔨",
+	helmet = "⛑️",
+	armor = "🛡️",
+	gloves = "🧤",
+	boots = "👢",
+	charm = "💎",
 }
 Glyphs.ActionIcon = ActionIcon
 
 local SlotIcon: { [string]: string } = {
-	Weapon = "🔨",
-	Helmet = "⛑️",
-	Armor = "🛡️",
-	Gloves = "🧤",
-	Boots = "👢",
-	Charm = "💎",
+	Weapon = ActionIcon.weapon,
+	Helmet = ActionIcon.helmet,
+	Armor = ActionIcon.armor,
+	Gloves = ActionIcon.gloves,
+	Boots = ActionIcon.boots,
+	Charm = ActionIcon.charm,
 }
 Glyphs.SlotIcon = SlotIcon
+
+-- Icon key for a gear slot ("Weapon" -> "weapon"): pass it to ItemSlot.setEmpty / Widgets.icon so
+-- an uploaded slot image (AssetIds.Icons.weapon, ...) shows instead of the emoji.
+function Glyphs.slotKey(slot: string): string
+	local key = string.lower(slot)
+	return if ActionIcon[key] then key else (SlotIcon[slot] or "?")
+end
 
 -- Per-hero skill icons (emoji stand-ins until AssetIds.Images exist). Dodge is the same for all.
 local HeroSkillIcon: { [string]: { [string]: string } } = {
