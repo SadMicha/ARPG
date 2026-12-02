@@ -141,10 +141,10 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 		local tight = subtitle.Visible and (bottom - LABEL_BOTTOM - SUB_H) < 48
 		if subtitle.Visible and not tight then
 			bottom -= SUB_H
-			subtitle.Position = UDim2.new(0, 6, 0, bottom)
+			subtitle.Position = UDim2.fromOffset(6, bottom)
 			subtitle.TextXAlignment = Enum.TextXAlignment.Center
 		elseif tight then
-			subtitle.Position = UDim2.new(0, 6, 0, bottom - SUB_H)
+			subtitle.Position = UDim2.fromOffset(6, bottom - SUB_H)
 			subtitle.TextXAlignment = Enum.TextXAlignment.Right
 		end
 		local band = math.max(16, bottom - LABEL_BOTTOM)
