@@ -139,8 +139,9 @@ function Widgets.stroke(parent: Instance, thickness: number?, color: Color3?, tr
 	s.Color = color or Theme.Ink
 	s.Transparency = transparency or 0
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	-- Miter keeps the outline's outer corners square (UI_STYLE §2 v3); Round would round them.
-	s.LineJoinMode = Enum.LineJoinMode.Miter
+	-- Round joins give the outline the slightly soft outer corners of the references (owner
+	-- review v3.3); the shapes inside stay square.
+	s.LineJoinMode = Enum.LineJoinMode.Round
 	s.Parent = parent
 	return s
 end
@@ -197,16 +198,20 @@ local function stripeSequence(transparency: number, periods: number): NumberSequ
 	if cached then
 		return cached
 	end
-	local steps = periods * 2
+	-- Each period: a thin stripe line (ARCADE.stripeDuty of the period), then a wide clear gap.
+	local duty = ARCADE.stripeDuty or 0.5
 	local points = { NumberSequenceKeypoint.new(0, transparency) }
-	for i = 1, steps - 1 do
-		local t = i / steps
-		local before = if i % 2 == 1 then transparency else 1
-		local after = if i % 2 == 1 then 1 else transparency
-		table.insert(points, NumberSequenceKeypoint.new(t - STRIPE_EDGE, before))
-		table.insert(points, NumberSequenceKeypoint.new(t, after))
+	for p = 0, periods - 1 do
+		local start = p / periods
+		local lineEnd = start + duty / periods
+		if p > 0 then
+			table.insert(points, NumberSequenceKeypoint.new(start - STRIPE_EDGE, 1))
+			table.insert(points, NumberSequenceKeypoint.new(start, transparency))
+		end
+		table.insert(points, NumberSequenceKeypoint.new(lineEnd, transparency))
+		table.insert(points, NumberSequenceKeypoint.new(lineEnd + STRIPE_EDGE, 1))
 	end
-	table.insert(points, NumberSequenceKeypoint.new(1, if steps % 2 == 1 then transparency else 1))
+	table.insert(points, NumberSequenceKeypoint.new(1, 1))
 	local seq = NumberSequence.new(points)
 	stripeCache[key] = seq
 	return seq
@@ -778,7 +783,7 @@ function Widgets.glow(target: GuiObject, color: Color3?): () -> ()
 		made.Thickness = 5
 		made.Transparency = 0
 		made.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		made.LineJoinMode = Enum.LineJoinMode.Miter
+		made.LineJoinMode = Enum.LineJoinMode.Round
 		made.Parent = target
 		ring = made
 	end

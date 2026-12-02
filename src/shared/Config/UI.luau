@@ -32,14 +32,15 @@ local UI = {
 	Arcade = {
 		-- Outlines as light as the references' (owner review v3.1): about 3 px on panels and windows
 		-- (the banner and its X share it), 2.5 px on small parts.
-		outlinePx = 3, -- panels, windows, cards, tiles, bars
-		outlineSmallPx = 2.5, -- buttons, chips, badges
+		outlinePx = 4, -- panels, windows, cards, tiles, bars (the references' heavy outline)
+		outlineSmallPx = 3, -- buttons, chips, badges
 		-- Square (UI_STYLE §2 v3): no UICorner on windows, cards, buttons, tiles or chips. Only badges,
 		-- coins, the level disc and tiny status dots are round.
 		corner = { window = 0, card = 0, button = 0, tile = 0, chip = 0 },
 		stripeTransparency = 0.965, -- white stripes over window bodies and slate: very faint
 		stripeTransparencyBright = 0.9, -- white stripes over banners, cards and rows
-		stripePitchPx = 10, -- fine 45° stripes: one stripe + gap, measured across them (UI scale 1)
+		stripePitchPx = 22, -- 45° stripes: a thin line + a wide gap, measured across them (UI scale 1)
+		stripeDuty = 0.28, -- share of each pitch that is the stripe line (the references: thin lines, wide gaps)
 		stripeTileBudget = 256, -- stripe tiles per overlay; a bigger area widens the pitch instead
 		textStrokeRatio = 0.085, -- title stroke = 8.5% of the text size (the references' ExtraBold)...
 		textStrokeMinPx = 2, -- ...never thinner than this

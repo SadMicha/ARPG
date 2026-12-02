@@ -27,7 +27,14 @@ local HEADER = WIN.bannerPx
 local HEADER_COMPACT = WIN.bannerCompactPx
 local CORNER_PX = UI.Arcade.corner.window
 local BODY_GAP = WIN.bodyGap
-local CLOSE = math.max(UI.MenuCloseButton, HEADER)
+-- The reference X is a touch wider than the banner is tall (owner review v3.3).
+local CLOSE_WIDE = 1.2
+local function closeWidth(h: number): number
+	return math.max(UI.MenuCloseButton, math.floor(h * CLOSE_WIDE + 0.5))
+end
+local CLOSE = closeWidth(HEADER)
+-- The X glyph fills about half the banner height, like the reference.
+local CLOSE_GLYPH = 0.52
 local ICON = WIN.iconPx
 local MENU_ATTR = "ShardfallMenu"
 local PHONE_MARGIN = WIN.phoneMargin -- full-screen windows on phones (05 §5)
@@ -123,16 +130,20 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		UDim2.new(1, -CLOSE, 0, 0),
 		Theme.Danger,
 		"X",
-		WIN.titlePx + 4,
+		math.floor(HEADER * CLOSE_GLYPH),
 		false
 	)
 	closeToy.setVariant("red")
 	closeToy.setFlat(OUTLINE)
 	closeToy.button.ZIndex = 5
-	-- The reference X has a thin light-pink frame just inside its Ink outline (banner-closeup.jpg).
-	local closeInner = Widgets.frame(closeToy.face, "InnerFrame", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3))
+	-- The reference X (banner-closeup.jpg): a dark maroon bottom band with NO light line on it, and
+	-- a thin light-pink frame around the red face only, ending where the band starts.
+	closeToy.band.line.Visible = false
+	local bandRatio = UI.Arcade.bandRatio
+	local closeInner =
+		Widgets.frame(closeToy.face, "InnerFrame", UDim2.new(1, -8, 1 - bandRatio, -6), UDim2.fromOffset(4, 4))
 	closeInner.ZIndex = closeToy.label.ZIndex - 1
-	Widgets.stroke(closeInner, 2, Theme.band("red").line, 0.35)
+	Widgets.stroke(closeInner, 2, Theme.band("red").line, 0.2)
 
 	-- BODY_GAP keeps content off the line under the header banner.
 	local body = Widgets.frame(
@@ -153,9 +164,9 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		if headerLine then
 			headerLine.Position = UDim2.fromOffset(0, h)
 		end
-		closeToy.button.Size = UDim2.fromOffset(math.max(UI.MenuCloseButton, h), h)
-		closeToy.button.Position = UDim2.new(1, -math.max(UI.MenuCloseButton, h), 0, 0)
-		Widgets.fit(closeToy.label, titlePx + 4)
+		closeToy.button.Size = UDim2.fromOffset(closeWidth(h), h)
+		closeToy.button.Position = UDim2.new(1, -closeWidth(h), 0, 0)
+		Widgets.fit(closeToy.label, math.floor(h * CLOSE_GLYPH))
 		Widgets.fit(title, titlePx)
 		Widgets.fit(status, WIN.statusPx)
 		body.Size = UDim2.new(1, -PAD * 2, 1, -h - PAD - BODY_GAP)
@@ -168,7 +179,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		if h ~= currentHeader then
 			setHeader(h, if isCompact then WIN.titleCompactPx else WIN.titlePx)
 		end
-		local close = math.max(UI.MenuCloseButton, h)
+		local close = closeWidth(h)
 		local iconSize = if isCompact then h - 4 else ICON
 		local iconRight = 0
 		if icon.root.Visible then

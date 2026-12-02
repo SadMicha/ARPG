@@ -19,6 +19,8 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 8. **English base text.** All UI text is written in English; Roblox auto-translation is on and translates it for other languages, so labels shrink instead of clipping (owner decision 2026-12-02).
 9. **Not copied:** Robux skip buttons on timers, "leaving resets progress", luck-potion stacks, "1 in X" roll odds, and any paid randomness. They clash with the GDD's fair-play rules (`07`).
 
+10. **v3.3 details (owner review, banner-closeup.jpg).** Outlines are 4 px (small parts 3 px) with **round line joins**, so the outer corners of the stroke are slightly soft while the shapes stay square. Gradients are **stepped**: a lighter upper ~40%, a soft step around the middle, a darker lower part. Stripes are **thin lines with wide gaps** (about 28% line, 22 px pitch). **The X**: about 1.2× wider than tall, a glyph about half the banner height, a **dark maroon bottom band with no light line**, and a thin light-pink frame around the red face only (it stops where the band starts). The banner keeps its light line above the band.
+
 ## 2. Tokens (add to `Config/Palette` and `Config/UI`)
 
 | Token | Hex | Use |

@@ -62,7 +62,7 @@ local Palette = {
 		-- <Variant>BandLine the 2 px lighter line between the face and the band.
 		BannerBand = "#2154C4",
 		BannerBandLine = "#86BEFF",
-		CloseBand = "#B01A2B",
+		CloseBand = "#7E1518",
 		CloseBandLine = "#FF9AA2",
 		GreenBand = "#2C7F10",
 		GreenBandLine = "#B4F57A",

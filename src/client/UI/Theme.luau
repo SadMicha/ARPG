@@ -213,9 +213,17 @@ function Theme.card(name: string): Pair
 	return cardPairs[name] or cardPairs.slate
 end
 
--- Vertical gradient from `top` to `bottom` on a white surface (sets the exact colors).
+-- Vertical gradient from `top` to `bottom` on a white surface (sets the exact colors). Like the
+-- references it is stepped, not linear: a lighter upper part (about 40%), a soft step around the
+-- middle, then the darker lower part (owner review v3.3).
 function Theme.sequence(pair: Pair): ColorSequence
-	return ColorSequence.new(pair.top, pair.bottom)
+	local top, bottom = pair.top, pair.bottom
+	return ColorSequence.new({
+		ColorSequenceKeypoint.new(0, top),
+		ColorSequenceKeypoint.new(0.4, top:Lerp(bottom, 0.18)),
+		ColorSequenceKeypoint.new(0.56, top:Lerp(bottom, 0.62)),
+		ColorSequenceKeypoint.new(1, bottom),
+	})
 end
 
 -- Text stroke for a size (UI_STYLE §3): titles 6% of the size, at least 1.5 px; body 1.75 px.
