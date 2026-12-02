@@ -106,11 +106,30 @@ function ArcadeButton.new(parent: Instance?, opts: Options): ArcadeButton
 
 	local badge = Badge.new(toy.button, { visible = opts.badge == true })
 
+	-- Icon and label are centred together as one group (reference tabs: Daily, Weekly): the label
+	-- is centred in the space right of the icon slot, and the icon then sits just left of the
+	-- label's drawn text, measured from TextBounds (a ratio, so UI scale does not matter).
+	local function placeIcon()
+		if not icon.root.Visible then
+			return
+		end
+		local faceW = face.AbsoluteSize.X
+		if faceW <= 0 then
+			return
+		end
+		local d = textPx + 18
+		local half = (label.TextBounds.X / 2) / faceW
+		icon.root.Position = UDim2.new(0.5 - half, -d / 2 - 2, 0, 4)
+	end
+	label:GetPropertyChangedSignal("TextBounds"):Connect(placeIcon)
+	face:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeIcon)
+
 	local function layoutLabel()
 		local hasIcon = icon.root.Visible
 		local hasPrice = priceRow.Visible
 		local left = if hasIcon then textPx + 18 else 0
 		label.Position = UDim2.fromOffset(left, 0)
+		placeIcon()
 		label.Size = if hasPrice then UDim2.new(1, -left, 1, -CFG.priceRowPx - 2) else UDim2.new(1, -left, 1, 0)
 		-- Without a price row the label centers above the bottom band; with one, the price row
 		-- already sits over the band.
@@ -141,7 +160,9 @@ function ArcadeButton.new(parent: Instance?, opts: Options): ArcadeButton
 		enabled = on == true
 		toy.button.Interactable = enabled -- no Activated while disabled
 		toy.setVariant(if enabled then variant else "grey")
-		label.TextTransparency = 0 -- the reference grey CLAIM keeps a full white label
+		label.TextTransparency = 0
+		-- The reference's disabled grey CLAIM has a light grey label (inactive tabs stay white).
+		label.TextColor3 = if enabled then Theme.Text else Color3.fromRGB(205, 209, 212)
 	end
 
 	return {
