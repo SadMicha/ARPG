@@ -48,7 +48,13 @@ local UPGRADE_H = 84 -- the one big yellow button
 local SELL_H = 56
 local SHORT_ROW_H = 64 -- Upgrade + Sell side by side on short screens
 local HEADER_ROW_H = 28
-local GAP = 12
+local GAP = UI.DialogPanels.gap -- between the card's panels and buttons (prestige.png: 24 px)
+local HEAD_H = 112 -- the info panel with the name, rarity line and Legendary power
+local POWER_H = 52 -- the value box with ⚡ now → next (prestige.png "146 Souls → 1.3k Souls")
+local NOTE_H = 26
+local SELL_W = 200
+local ROW_RIM = UI.DialogPanels.rowRimPx
+local INFO_RIM = UI.DialogPanels.infoRimPx
 local BUSY_TIMEOUT = 3 -- seconds to wait for ItemUpgraded before the button works again
 
 local ForgeController = {}
@@ -75,7 +81,6 @@ local headers: { [string]: TextLabel } = {}
 local rows: { Row } = {}
 local entries: { Entry } = {}
 local card: Frame
-local cardFill: UIGradient
 local statsBox: Frame
 local cardTop = 0 -- y where the stats box starts
 local cardName: TextLabel
@@ -208,14 +213,20 @@ local function newRow(): Row
 	button.BackgroundTransparency = 1
 	button.Size = UDim2.new(1, -10, 0, ROW_H)
 	button.Selectable = true
+	-- A quests.png row: the blue-slate striped CardRow face with its light-blue rim inside the Ink
+	-- outline (the outline turns yellow when selected, white under gamepad focus).
 	local face = Widgets.frame(button, "Face", UDim2.new(1, -4, 1, -6), UDim2.fromOffset(2, 3), Theme.White)
 	local stroke = Widgets.outline(face, true)
-	Widgets.fill(face, Theme.card("slate"))
-	Widgets.stripes(face)
-	local tile = ItemInfo.tile(face, "Tile", ROW_TILE - 6)
-	tile.button.Size = UDim2.fromOffset(ROW_TILE - 6, ROW_TILE - 6)
+	local fill = Widgets.fill(face, Theme.card("row"))
+	Widgets.onRepaint(face, function()
+		fill.Color = Theme.sequence(Theme.card("row"))
+	end)
+	Widgets.stripes(face, UI.Arcade.stripeTransparencyBright)
+	ConfirmDialog.rowRim(face)
+	local tile = ItemInfo.tile(face, "Tile", ROW_TILE - 6 - ROW_RIM)
+	tile.button.Size = UDim2.fromOffset(ROW_TILE - 6 - ROW_RIM, ROW_TILE - 6 - ROW_RIM)
 	tile.button.AnchorPoint = Vector2.new(0, 0.5)
-	tile.button.Position = UDim2.new(0, 4, 0.5, 0)
+	tile.button.Position = UDim2.new(0, ROW_RIM + 3, 0.5, 0)
 	tile.button.Selectable = false
 	local name =
 		Widgets.label(face, "Name", "", 18, UDim2.new(1, -ROW_TILE - 96, 1, 0), UDim2.fromOffset(ROW_TILE + 2, 0), true)
@@ -223,7 +234,8 @@ local function newRow(): Row
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextWrapped = false
 	name.ZIndex = 3
-	local power = Widgets.label(face, "Power", "", 18, UDim2.fromOffset(84, ROW_H - 6), UDim2.new(1, -92, 0, 0), true)
+	local power =
+		Widgets.label(face, "Power", "", 18, UDim2.fromOffset(84, ROW_H - 6), UDim2.new(1, -92 - ROW_RIM, 0, 0), true)
 	power.TextColor3 = Theme.Arcade.GoldText
 	power.TextXAlignment = Enum.TextXAlignment.Right
 	power.ZIndex = 3
@@ -287,64 +299,88 @@ local function buildList()
 	emptyLabel.Visible = false
 end
 
--- The compare card: a purple striped item card (UI_STYLE §6) with the next level's numbers, then
--- the one big yellow Upgrade button with its price row, and Sell under it.
+-- The compare card, built like prestige.png's body: an info panel with the name, rarity line and
+-- Legendary power; a value box with ⚡ now → next; an info panel with the next level's stat lines;
+-- then the one big yellow Upgrade button with its price row, and Sell beside or under it.
+local function layoutCard(short: boolean)
+	local buttonsH = if short then SHORT_ROW_H else UPGRADE_H + GAP + SELL_H
+	statsBox.Size = UDim2.new(1, 0, 1, -(cardTop + buttonsH + NOTE_H + 8))
+	cardNote.Position = UDim2.new(0, 0, 1, -(buttonsH + NOTE_H + 4))
+	if short then
+		upgradeButton.button.Size = UDim2.new(1, -(SELL_W + GAP), 0, SHORT_ROW_H)
+		upgradeButton.button.Position = UDim2.new(0, 0, 1, -SHORT_ROW_H)
+		sellButton.button.Size = UDim2.fromOffset(SELL_W, SHORT_ROW_H)
+		sellButton.button.Position = UDim2.new(1, -SELL_W, 1, -SHORT_ROW_H)
+	else
+		upgradeButton.button.Size = UDim2.new(1, 0, 0, UPGRADE_H)
+		upgradeButton.button.Position = UDim2.new(0, 0, 1, -(UPGRADE_H + GAP + SELL_H))
+		sellButton.button.Size = UDim2.fromOffset(SELL_W, SELL_H)
+		sellButton.button.Position = UDim2.new(1, -SELL_W, 1, -SELL_H)
+	end
+end
+
 local function buildCard()
 	card = Widgets.frame(menu.body, "Card", UDim2.new(1, -(LIST_W + GAP), 1, 0), UDim2.fromOffset(LIST_W + GAP, 0))
-	card.BackgroundColor3 = Theme.White
-	Widgets.outline(card)
-	cardFill = Widgets.fill(card, Theme.card("purple"))
-	Widgets.stripes(card, UI.Arcade.stripeTransparencyBright)
-	Widgets.onRepaint(card, function()
-		cardFill.Color = Theme.sequence(Theme.card("purple"))
-	end)
-	local y = 10
-	cardName = Widgets.label(card, "Name", "", 28, UDim2.new(1, -20, 0, 34), UDim2.fromOffset(10, y), true)
+	local edge = INFO_RIM + 8 -- text inset inside an info panel
+	local head = ConfirmDialog.infoBox(card, "Head", UDim2.new(1, 0, 0, HEAD_H))
+	cardName = Widgets.label(head, "Name", "", 26, UDim2.new(1, -2 * edge, 0, 34), UDim2.fromOffset(edge, 6), true)
+	cardName.TextXAlignment = Enum.TextXAlignment.Left
 	cardName.TextWrapped = false
+	cardName.ZIndex = 3
 	Widgets.fit(cardName, cardName.TextSize)
-	y += 34
-	cardInfo = Widgets.label(card, "Info", "", 18, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, y), false)
-	y += 24
-	cardLegend = Widgets.label(card, "Legendary", "", 18, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), false)
-	cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
-	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
-	y += 40
-	cardPower = Widgets.label(card, "Power", "", 30, UDim2.new(1, -20, 0, 40), UDim2.fromOffset(10, y), true)
-	cardPower.TextColor3 = Theme.Arcade.GoldText
-	y += 42
-	-- Stat lines on a dark inset so the green "→ +43" reads on the purple stripes.
-	cardTop = y
-	local inset = Widgets.frame(
-		card,
-		"StatsBox",
-		UDim2.new(1, -20, 1, -(y + UPGRADE_H + SELL_H + 52)),
-		UDim2.fromOffset(10, y),
-		Theme.Arcade.Trough
+	cardInfo = Widgets.label(head, "Info", "", 18, UDim2.new(1, -2 * edge, 0, 24), UDim2.fromOffset(edge, 40), true)
+	cardInfo.TextXAlignment = Enum.TextXAlignment.Left
+	cardInfo.ZIndex = 3
+	cardLegend = Widgets.label(
+		head,
+		"Legendary",
+		"",
+		18,
+		UDim2.new(1, -2 * edge, 0, HEAD_H - 70),
+		UDim2.fromOffset(edge, 64),
+		false
 	)
-	inset.BackgroundTransparency = 0.25
-	inset.ZIndex = 2
-	Widgets.outline(inset, true)
+	cardLegend.TextColor3 = Theme.rarityColor(Protocol.Rarity.Legendary)
+	cardLegend.TextXAlignment = Enum.TextXAlignment.Left
+	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
+	cardLegend.ZIndex = 3
+	local powerBox =
+		ConfirmDialog.valueBox(card, "PowerBox", UDim2.new(1, 0, 0, POWER_H), UDim2.fromOffset(0, HEAD_H + GAP))
+	cardPower = Widgets.label(
+		powerBox,
+		"Power",
+		"",
+		math.floor(POWER_H * UI.DialogPanels.valueTextRatio),
+		UDim2.new(1, -16, 1, -8),
+		UDim2.fromOffset(8, 4),
+		true
+	)
+	cardPower.RichText = true
+	cardPower.ZIndex = 3
+	Widgets.fit(cardPower, cardPower.TextSize)
+	-- Stat lines in an info panel, the next level's numbers in the panels' green.
+	cardTop = HEAD_H + GAP + POWER_H + GAP
+	local inset = ConfirmDialog.infoBox(card, "StatsBox", UDim2.fromScale(1, 0), UDim2.fromOffset(0, cardTop))
 	statsBox = inset
-	cardStats = Widgets.label(inset, "Stats", "", 19, UDim2.new(1, -16, 1, -8), UDim2.fromOffset(8, 4), false)
+	cardStats = Widgets.label(
+		inset,
+		"Stats",
+		"",
+		19,
+		UDim2.new(1, -2 * edge, 1, -2 * (INFO_RIM + 4)),
+		UDim2.fromOffset(edge, INFO_RIM + 4),
+		false
+	)
 	cardStats.TextYAlignment = Enum.TextYAlignment.Top
 	cardStats.TextXAlignment = Enum.TextXAlignment.Left
 	cardStats.RichText = true
 	cardStats.ZIndex = 3
-	cardNote = Widgets.label(
-		card,
-		"Note",
-		"",
-		18,
-		UDim2.new(1, -20, 0, 26),
-		UDim2.new(0, 10, 1, -(UPGRADE_H + SELL_H + 46)),
-		false
-	)
-	cardNote.TextColor3 = Theme.Arcade.GoldText
+	cardNote = Widgets.label(card, "Note", "", 18, UDim2.new(1, 0, 0, NOTE_H), nil, false)
+	cardNote.TextColor3 = ConfirmDialog.TextGold
 
 	upgradeButton = ArcadeButton.new(card, {
 		name = "Upgrade",
-		size = UDim2.new(1, -20, 0, UPGRADE_H),
-		position = UDim2.new(0, 10, 1, -(UPGRADE_H + SELL_H + 16)),
+		size = UDim2.new(1, 0, 0, UPGRADE_H),
 		variant = "yellow",
 		text = Text.get("upgrade"),
 		textPx = 32,
@@ -352,13 +388,13 @@ local function buildCard()
 	})
 	sellButton = ArcadeButton.new(card, {
 		name = "Sell",
-		size = UDim2.fromOffset(200, SELL_H),
-		position = UDim2.new(1, -210, 1, -(SELL_H + 8)),
+		size = UDim2.fromOffset(SELL_W, SELL_H),
 		variant = "blue",
 		text = Text.get("sell"),
 		textPx = 20,
 		price = "0",
 	})
+	layoutCard(false)
 	confirm = ConfirmDialog.new(menu.canvas, trove)
 end
 
@@ -421,7 +457,10 @@ local function statPreview(item: Item, nextLines: { { number } }): string
 				local better = string.format(def.format, after[2])
 				-- Only the number changes; show it once with an arrow.
 				local num = string.match(better, "[%+%-]?%d+")
-				table.insert(out, string.format('%s  <font color="#3BE37A">→ %s</font>', now, num or better))
+				table.insert(
+					out,
+					string.format('%s  <font color="%s">→ %s</font>', now, ConfirmDialog.TextGreenHex, num or better)
+				)
 			else
 				table.insert(out, now)
 			end
@@ -461,8 +500,14 @@ local function refreshCard()
 	if canRise then
 		local nextLines = Forge.upgradedLines(item.s, item.il, Items.StatPerItemLevel)
 		local powerNext = ItemInfo.powerWith(item, nextLines, item.il + 1)
-		cardPower.Text =
-			string.format("%s %d  →  %s %d", Glyphs.ActionIcon.power, powerNow, Glyphs.ActionIcon.power, powerNext)
+		cardPower.Text = string.format(
+			'%s %d  →  <font color="%s">%s %d</font>',
+			Glyphs.ActionIcon.power,
+			powerNow,
+			ConfirmDialog.TextGreenHex,
+			Glyphs.ActionIcon.power,
+			powerNext
+		)
 		cardStats.Text = statPreview(item, nextLines)
 	else
 		cardPower.Text = string.format("%s %d", Glyphs.ActionIcon.power, powerNow)
@@ -703,21 +748,7 @@ function ForgeController.Init(reg: Types.Registry)
 		card.Position = UDim2.fromOffset(listW + GAP, 0)
 		-- Short screens (phones in landscape): Upgrade and Sell share one row so the stats keep room.
 		local bodyH = menu.panel.Size.Y.Offset - menu.headerPx() - UI.Arcade.window.pad - UI.Arcade.window.bodyGap
-		local short = bodyH < cardTop + UPGRADE_H + SELL_H + 52 + 90
-		local buttonsH = if short then SHORT_ROW_H + 8 else UPGRADE_H + SELL_H + 16
-		statsBox.Size = UDim2.new(1, -20, 1, -(cardTop + buttonsH + 36))
-		cardNote.Position = UDim2.new(0, 10, 1, -(buttonsH + 30))
-		if short then
-			upgradeButton.button.Size = UDim2.new(1, -230, 0, SHORT_ROW_H)
-			upgradeButton.button.Position = UDim2.new(0, 10, 1, -(SHORT_ROW_H + 8))
-			sellButton.button.Size = UDim2.fromOffset(200, SHORT_ROW_H)
-			sellButton.button.Position = UDim2.new(1, -210, 1, -(SHORT_ROW_H + 8))
-		else
-			upgradeButton.button.Size = UDim2.new(1, -20, 0, UPGRADE_H)
-			upgradeButton.button.Position = UDim2.new(0, 10, 1, -(UPGRADE_H + SELL_H + 16))
-			sellButton.button.Size = UDim2.fromOffset(200, SELL_H)
-			sellButton.button.Position = UDim2.new(1, -210, 1, -(SELL_H + 8))
-		end
+		layoutCard(bodyH < cardTop + UPGRADE_H + GAP + SELL_H + NOTE_H + 90)
 	end))
 end
 

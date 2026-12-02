@@ -29,6 +29,7 @@ local Glyphs = require(UIFolder.Glyphs)
 local Menu = require(UIFolder.Menu)
 local ItemInfo = require(UIFolder.ItemInfo)
 local Text = require(UIFolder.Text)
+local ConfirmDialog = require(UIFolder.ConfirmDialog)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MENU_W = 760
@@ -37,6 +38,8 @@ local CARD_H = 92
 local GAP = 8
 local SPIN_SPEED = 0.5
 local TILE = 72 -- the ItemSlot on each gear card
+local PLATE_H = 96 -- the name plate under the hero (backpack.png "LEADER / Necromancer")
+local ROW_RIM = UI.DialogPanels.rowRimPx
 
 local HERO_GLYPH: { [string]: string } = { brann = "🔨", mox = "🔧", vela = "🏹" }
 
@@ -55,6 +58,7 @@ local nameLabel: TextLabel
 local infoLabel: TextLabel
 local titleLabel: TextLabel
 local frameStroke: UIStroke
+local frameBase = UI.Arcade.outlineSmallPx -- the hero panel's own outline width
 local gearCards: { [string]: GearCard } = {}
 local viewTrove = trove:Extend()
 
@@ -195,7 +199,7 @@ local function drawView(view: { [string]: any })
 		then Color.fromHex(Palette.Nameplate.supporter)
 		elseif view.founder == true then Color.fromHex(Palette.Nameplate.founder)
 		else Theme.Ink
-	frameStroke.Thickness = if view.supporter == true or view.founder == true then 6 else UI.Arcade.outlinePx
+	frameStroke.Thickness = if view.supporter == true or view.founder == true then 6 else frameBase
 	drawGear(if type(view.gear) == "table" then view.gear else {})
 	showModel(heroId, equipped)
 end
@@ -205,7 +209,7 @@ local function clearView()
 	infoLabel.Text = ""
 	titleLabel.Text = ""
 	frameStroke.Color = Theme.Ink
-	frameStroke.Thickness = UI.Arcade.outlinePx
+	frameStroke.Thickness = frameBase
 	drawGear({})
 	viewTrove:Clean()
 	model = nil
@@ -236,22 +240,18 @@ local function build()
 		icon = "hero",
 	}, trove)
 
-	-- The hero stands on a red striped hero card (CardRed); its outline turns Founder / Supporter.
-	local left = Widgets.frame(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, Theme.White)
-	frameStroke = Widgets.outline(left)
-	local leftFill = Widgets.fill(left, Theme.card("red"))
-	Widgets.stripes(left, UI.Arcade.stripeTransparencyBright)
-	Widgets.onRepaint(left, function()
-		leftFill.Color = Theme.sequence(Theme.card("red"))
-	end)
-	local plate = Widgets.frame(left, "Plate", UDim2.new(1, -12, 0, 90), UDim2.new(0, 6, 1, -96), Theme.Arcade.Trough)
-	plate.BackgroundTransparency = 0.2
+	-- The hero stands in the Bag's blue-slate gear panel (backpack.png) with a name plate under him;
+	-- the panel's outline turns Founder / Supporter.
+	local left = Widgets.inset(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, "blue")
+	frameStroke = left:FindFirstChildOfClass("UIStroke") :: UIStroke
+	frameBase = frameStroke.Thickness
+	local plate = ConfirmDialog.plate(left, "Plate", UDim2.new(1, -16, 0, PLATE_H), UDim2.new(0, 8, 1, -PLATE_H - 8))
 	plate.ZIndex = 2
 
 	local vp = Instance.new("ViewportFrame")
 	vp.Name = "Viewport"
 	vp.BackgroundTransparency = 1
-	vp.Size = UDim2.new(1, 0, 1, -96)
+	vp.Size = UDim2.new(1, 0, 1, -PLATE_H - 12)
 	vp.Ambient = Color3.fromRGB(205, 205, 215)
 	vp.LightColor = Color3.fromRGB(255, 244, 230)
 	vp.Parent = left
@@ -264,14 +264,29 @@ local function build()
 	vp.ZIndex = 2
 	waitLabel = Widgets.label(vp, "Wait", "…", 60, UDim2.fromScale(1, 1), nil, true)
 
-	nameLabel = Widgets.label(left, "Name", "", 24, UDim2.new(1, -12, 0, 30), UDim2.new(0, 6, 1, -94), true)
+	-- The plate: a small grey caption without a stroke (hero · level · Power, like "LEADER"), the big
+	-- stroked player name, then the gold title / Founder line.
+	local plateRim = UI.DialogPanels.plateRimPx
+	infoLabel = Widgets.label(plate, "Info", "", 18, UDim2.new(1, -12, 0, 24), UDim2.fromOffset(6, plateRim + 2), true)
+	Widgets.noStroke(infoLabel)
+	infoLabel.TextColor3 = ConfirmDialog.PlateCaption
+	Widgets.fit(infoLabel, infoLabel.TextSize)
+	nameLabel = Widgets.label(
+		plate,
+		"Name",
+		"",
+		math.floor(PLATE_H * 0.3),
+		UDim2.new(1, -12, 0, 34),
+		UDim2.fromOffset(6, plateRim + 26),
+		true
+	)
 	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	nameLabel.TextWrapped = false
-	nameLabel.ZIndex = 3
-	infoLabel = Widgets.label(left, "Info", "", 18, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -62), false)
-	titleLabel = Widgets.label(left, "Title", "", 16, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -34), false)
-	titleLabel.TextColor3 = Theme.Arcade.GoldText
+	Widgets.fit(nameLabel, nameLabel.TextSize)
+	titleLabel = Widgets.label(plate, "Title", "", 16, UDim2.new(1, -12, 0, 26), UDim2.new(0, 6, 1, -28), false)
+	titleLabel.TextColor3 = ConfirmDialog.TextGold
 	infoLabel.ZIndex = 3
+	nameLabel.ZIndex = 3
 	titleLabel.ZIndex = 3
 
 	local right = Widgets.frame(menu.body, "Gear", UDim2.fromScale(0.64, 1), UDim2.fromScale(0.36, 0))
@@ -281,28 +296,51 @@ local function build()
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
 	grid.Parent = right
 	for i, slot in Protocol.GearSlots do
+		-- Each gear card is a quests.png row: the blue-slate striped CardRow face, its light-blue rim
+		-- inside the Ink outline, the item slot at the left.
 		local card = Widgets.frame(right, "Gear_" .. slot, UDim2.new(), nil, Theme.White)
 		card.LayoutOrder = i
 		Widgets.outline(card, true)
-		Widgets.fill(card, Theme.card("slate"))
-		Widgets.stripes(card)
+		local fill = Widgets.fill(card, Theme.card("row"))
+		Widgets.onRepaint(card, function()
+			fill.Color = Theme.sequence(Theme.card("row"))
+		end)
+		Widgets.stripes(card, UI.Arcade.stripeTransparencyBright)
+		ConfirmDialog.rowRim(card)
 		local tile = ItemInfo.tile(card, "Tile", TILE)
 		-- Inspect is read-only: the slot is a picture, not a button (no hover, no taps eaten).
 		tile.button.Interactable = false
 		tile.button.Size = UDim2.fromOffset(TILE, TILE)
 		tile.button.AnchorPoint = Vector2.new(0, 0.5)
-		tile.button.Position = UDim2.new(0, 6, 0.5, 0)
-		tile.button.ZIndex = 2
-		local x = TILE + 14
-		local name = Widgets.label(card, "Name", "", 18, UDim2.new(1, -x - 64, 0, 26), UDim2.fromOffset(x, 4), true)
+		tile.button.Position = UDim2.new(0, ROW_RIM + 4, 0.5, 0)
+		tile.button.ZIndex = 3
+		local x = TILE + ROW_RIM + 12
+		local name =
+			Widgets.label(card, "Name", "", 18, UDim2.new(1, -x - 64, 0, 26), UDim2.fromOffset(x, ROW_RIM + 2), true)
 		name.TextXAlignment = Enum.TextXAlignment.Left
 		name.TextTruncate = Enum.TextTruncate.AtEnd
 		name.TextWrapped = false
 		name.ZIndex = 3
-		local power = Widgets.label(card, "Power", "", 18, UDim2.fromOffset(60, 26), UDim2.new(1, -64, 0, 4), true)
-		power.TextColor3 = Theme.Arcade.GoldText
+		local power = Widgets.label(
+			card,
+			"Power",
+			"",
+			18,
+			UDim2.fromOffset(60, 26),
+			UDim2.new(1, -64 - ROW_RIM, 0, ROW_RIM + 2),
+			true
+		)
+		power.TextColor3 = ConfirmDialog.TextGold
 		power.ZIndex = 3
-		local line = Widgets.label(card, "Line", "", 15, UDim2.new(1, -x - 6, 1, -36), UDim2.fromOffset(x, 32), false)
+		local line = Widgets.label(
+			card,
+			"Line",
+			"",
+			15,
+			UDim2.new(1, -x - ROW_RIM - 4, 1, -36),
+			UDim2.fromOffset(x, ROW_RIM + 30),
+			false
+		)
 		line.TextXAlignment = Enum.TextXAlignment.Left
 		line.TextYAlignment = Enum.TextYAlignment.Top
 		line.ZIndex = 3

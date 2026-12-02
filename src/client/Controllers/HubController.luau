@@ -44,6 +44,7 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local Glyphs = require(UIFolder.Glyphs)
 local Badge = require(UIFolder.Badge)
+local ConfirmDialog = require(UIFolder.ConfirmDialog)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local MARKER_HEIGHT = 13 -- studs above the floor (over the awnings)
@@ -86,6 +87,9 @@ type MarkerView = {
 	frame: Frame,
 	banner: Frame,
 	bannerFill: UIGradient,
+	bannerBand: Frame?,
+	bannerBandLine: Frame?,
+	bannerRim: Frame?,
 	icon: Widgets.IconView,
 	name: TextLabel,
 	sub: TextLabel,
@@ -284,9 +288,20 @@ local function refreshMarker(view: MarkerView)
 	else
 		view.sub.Text = ""
 	end
-	-- Blue banner = open, grey = locked or not built yet (UI_STYLE §1.5).
+	-- Blue banner = open, grey = locked or not built yet (UI_STYLE §1.5): the kit's measured
+	-- banner, or the grey button colors on the same anatomy (face, top strip, light line, band).
 	local dim = not unlocked or placeholder
-	view.bannerFill.Color = Theme.sequence(Theme.variant(if dim then "grey" else "blue"))
+	view.bannerFill.Color = if dim then Theme.linear(Theme.variant("grey")) else Theme.headerSequence("banner")
+	local band = Theme.band(if dim then "grey" else "blue")
+	if view.bannerBand then
+		view.bannerBand.BackgroundColor3 = band.band
+	end
+	if view.bannerBandLine then
+		view.bannerBandLine.BackgroundColor3 = band.line
+	end
+	if view.bannerRim then
+		view.bannerRim.BackgroundColor3 = if dim then Theme.bevel("grey").top else Theme.Arcade.BannerRim
+	end
 	view.icon.text.TextTransparency = if dim then 0.45 else 0
 	view.icon.image.ImageTransparency = if dim then 0.45 else 0
 	view.name.TextTransparency = if dim then 0.3 else 0
@@ -325,38 +340,34 @@ local function buildMarker(id: string)
 	gui.ResetOnSpawn = false
 	gui.Enabled = false
 	gui.Adornee = anchor
-	-- A small Window: slate striped body, a blue striped name banner, the station's big icon tilted
-	-- over the banner's left end, a gold sub line under it and the kit's red "!" badge.
-	local frame = Widgets.panel(
+	-- A small Window like prestige.png: the dark window body with its solid grey rim, the kit's
+	-- measured blue name banner (stepped face, top strip, light line, dark band), the station's big
+	-- icon tilted over the banner's left end, a gold sub line under it and the kit's red "!" badge.
+	local frame = Widgets.frame(
 		gui,
 		"Marker",
 		UDim2.fromOffset(MARKER_W - MARKER_ICON / 2 - 8, MARKER_H - 14),
-		UDim2.fromOffset(MARKER_ICON / 2, 10)
+		UDim2.fromOffset(MARKER_ICON / 2, 10),
+		Color3.new(1, 1, 1)
 	)
+	ConfirmDialog.body(frame, MARKER_BANNER_H)
 	local bob = Instance.new("UIScale")
 	bob.Parent = frame
-	local banner = Widgets.frame(frame, "Banner", UDim2.new(1, 0, 0, MARKER_BANNER_H), nil, Color3.new(1, 1, 1))
-	local bannerFill = Widgets.fill(banner, Theme.variant("blue"))
-	Widgets.stripes(banner, UI.Arcade.stripeTransparencyBright)
-	local line = Widgets.frame(
-		frame,
-		"BannerLine",
-		UDim2.new(1, 0, 0, 3),
-		UDim2.fromOffset(0, MARKER_BANNER_H),
-		Theme.Arcade.Ink
-	)
-	line.ZIndex = 2
+	local banner = Widgets.windowChrome(frame, MARKER_BANNER_H, UI.Arcade.corner.window)
+	local bannerFill = banner:FindFirstChildOfClass("UIGradient") :: UIGradient
+	local bandFrame = banner:FindFirstChild("Band") :: Frame?
+	local bandLine = if bandFrame then bandFrame:FindFirstChild("Line") :: Frame? else nil
 	-- The station's own color as a thin accent under the banner (each station stays recognisable).
 	local accent = Color.fromHex(def.color or Palette.PlayerCyan)
 	local strip =
-		Widgets.frame(frame, "Accent", UDim2.new(1, -16, 0, 4), UDim2.fromOffset(8, MARKER_BANNER_H + 6), accent)
+		Widgets.frame(frame, "Accent", UDim2.new(1, -16, 0, 4), UDim2.fromOffset(8, MARKER_BANNER_H + 8), accent)
 	strip.ZIndex = 2
 	local name = Widgets.label(
 		banner,
 		"Name",
 		def.name,
 		24,
-		UDim2.new(1, -MARKER_ICON / 2 - 12, 1, -4),
+		UDim2.new(1, -MARKER_ICON / 2 - 12, 1 - UI.Arcade.headerBandRatio, -4),
 		UDim2.fromOffset(MARKER_ICON / 2 + 6, 2),
 		true
 	)
@@ -365,7 +376,7 @@ local function buildMarker(id: string)
 	name.ZIndex = 3
 	Widgets.fit(name, name.TextSize)
 	local sub =
-		Widgets.label(frame, "Sub", "", 18, UDim2.new(1, -12, 0, 26), UDim2.fromOffset(6, MARKER_BANNER_H + 10), false)
+		Widgets.label(frame, "Sub", "", 18, UDim2.new(1, -12, 0, 26), UDim2.fromOffset(6, MARKER_BANNER_H + 12), false)
 	sub.ZIndex = 3
 	local icon = Widgets.icon(
 		gui,
@@ -380,12 +391,15 @@ local function buildMarker(id: string)
 	icon.text.ZIndex = 5
 	icon.image.ZIndex = 5
 	local badge = Badge.new(frame)
-	-- A color-blind change repaints the banner on the next pass of refreshMarker.
+	-- A color-blind change repaints the banner on the next pass of refreshMarker (deferred, so it
+	-- runs after the kit banner's own repaint).
 	Widgets.onRepaint(banner, function()
-		local view = markers[id]
-		if view and hosted then
-			refreshMarker(view)
-		end
+		task.defer(function()
+			local view = markers[id]
+			if view and hosted then
+				refreshMarker(view)
+			end
+		end)
 	end)
 	gui.Parent = localPlayer:WaitForChild("PlayerGui")
 	hubTrove:Add(gui)
@@ -397,6 +411,9 @@ local function buildMarker(id: string)
 		frame = frame,
 		banner = banner,
 		bannerFill = bannerFill,
+		bannerBand = bandFrame,
+		bannerBandLine = bandLine,
+		bannerRim = banner:FindFirstChild("TopRim") :: Frame?,
 		icon = icon,
 		name = name,
 		sub = sub,
@@ -651,16 +668,21 @@ local function makeStageView(userId: number): StageView
 	gui.LightInfluence = 0
 	gui.MaxDistance = MARKER_MAX_DISTANCE
 	gui.ResetOnSpawn = false
-	local card = Widgets.panel(gui, "Card", UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4))
+	-- A bubble card built like prestige.png's inner info panel (grey rim, dark dropping face).
+	local card = ConfirmDialog.infoBox(gui, "Card", UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4))
 	local stroke = card:FindFirstChildOfClass("UIStroke") :: UIStroke
 	local name = Widgets.label(card, "Name", "", 24, UDim2.new(1, -16, 0, 30), UDim2.fromOffset(8, 4), true)
+	name.ZIndex = 3
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextWrapped = false
 	local info = Widgets.label(card, "Info", "", 18, UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 34), false)
 	local legend = Widgets.label(card, "Legendary", "", 18, UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 58), true)
 	legend.TextColor3 = hardColor
-	name.TextColor3 = Theme.Arcade.GoldText
+	name.TextColor3 = ConfirmDialog.TextGold
 	local badge = Widgets.label(card, "Badge", "", 16, UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 84), false)
+	info.ZIndex = 3
+	legend.ZIndex = 3
+	badge.ZIndex = 3
 	gui.Parent = localPlayer:WaitForChild("PlayerGui")
 	local beam = Instance.new("Part")
 	beam.Name = "StageSpotlight_" .. userId
@@ -710,7 +732,7 @@ local function setStageCard(userId: number, card: any)
 	local supporter, founder = card.supporter == true, card.founder == true
 	local frameHex = if supporter then Palette.Nameplate.supporter elseif founder then Palette.Nameplate.founder else nil
 	view.stroke.Color = if frameHex then Color.fromHex(frameHex) else Theme.Ink
-	view.stroke.Thickness = if frameHex then 5 else 3
+	view.stroke.Thickness = if frameHex then UI.Arcade.outlinePx + 2 else UI.Arcade.outlinePx
 	view.badge.Text = if supporter and founder
 		then "Supporter · Founder"
 		elseif supporter then "Supporter"
@@ -1052,35 +1074,37 @@ local function buildLumiBubble()
 	lumiGui.ResetOnSpawn = false
 	lumiGui.Enabled = false
 	lumiGui.Adornee = lumiAnchor
-	-- A small banner bubble (UI_STYLE §6 toasts): a blue striped name banner with Lumi's icon tilted
-	-- over its left end, a slate striped body with her line, and an Ink tail pointing at her.
-	local bubble = Widgets.panel(lumiGui, "Bubble", UDim2.new(1, -16, 1, -26), UDim2.fromOffset(16, 12))
-	local banner = Widgets.frame(bubble, "Banner", UDim2.new(1, 0, 0, LUMI_BANNER_H), nil, Color3.new(1, 1, 1))
-	local bannerFill = Widgets.fill(banner, Theme.variant("blue"))
-	Widgets.stripes(banner, UI.Arcade.stripeTransparencyBright)
-	Widgets.onRepaint(banner, function()
-		bannerFill.Color = Theme.sequence(Theme.variant("blue"))
-	end)
-	local line =
-		Widgets.frame(bubble, "BannerLine", UDim2.new(1, 0, 0, 3), UDim2.fromOffset(0, LUMI_BANNER_H), Theme.Arcade.Ink)
-	line.ZIndex = 2
+	-- A small banner bubble: the kit's measured blue name banner with Lumi's icon tilted over its
+	-- left end, a body built like prestige.png's inner info panel holding her line, and a tail in
+	-- the panel's bottom color pointing at her.
+	local bubble =
+		ConfirmDialog.infoBox(lumiGui, "Bubble", UDim2.new(1, -16, 1, -26), UDim2.fromOffset(16, 12), LUMI_BANNER_H)
+	local banner = Widgets.windowChrome(bubble, LUMI_BANNER_H, UI.Arcade.corner.window)
 	local icon = Widgets.icon(lumiGui, "Icon", Glyphs.ActionIcon.lumi, 34, UDim2.fromOffset(44, 44))
 	icon.root.Rotation = UI.Arcade.window.iconTilt
 	icon.root.ZIndex = 5
 	icon.text.ZIndex = 5
 	icon.image.ZIndex = 5
-	local who = Widgets.label(banner, "Name", Lumi.Name, 22, UDim2.new(1, -40, 1, -2), UDim2.fromOffset(32, 1), true)
+	local who = Widgets.label(
+		banner,
+		"Name",
+		Lumi.Name,
+		22,
+		UDim2.new(1, -40, 1 - UI.Arcade.headerBandRatio, -2),
+		UDim2.fromOffset(32, 1),
+		true
+	)
 	who.TextXAlignment = Enum.TextXAlignment.Left
 	who.ZIndex = 3
 	local tail = Widgets.label(lumiGui, "Tail", "▼", 24, UDim2.fromOffset(28, 18), UDim2.new(0.5, -6, 1, -20), true)
-	tail.TextColor3 = Theme.Arcade.SlateBottom
+	tail.TextColor3 = ConfirmDialog.InfoBottom
 	lumiText = Widgets.label(
 		bubble,
 		"Text",
 		"",
 		22,
-		UDim2.new(1, -20, 1, -LUMI_BANNER_H - 8),
-		UDim2.fromOffset(10, LUMI_BANNER_H + 4),
+		UDim2.new(1, -20, 1, -LUMI_BANNER_H - UI.Arcade.outlinePx - 8),
+		UDim2.fromOffset(10, LUMI_BANNER_H + UI.Arcade.outlinePx + 4),
 		false
 	)
 	lumiText.ZIndex = 3

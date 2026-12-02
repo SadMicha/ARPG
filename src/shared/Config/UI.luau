@@ -312,6 +312,88 @@ local UI = {
 
 	MenuCloseButton = 56,
 	EnemyNearWarning = 20, -- studs: red menu edge in zones
+
+	-- Dialog and info panels (ConfirmDialog, Forge, Inspect, hub markers / Lumi / Stage, Quick Chat),
+	-- measured on prestige.png and backpack.png. Rims are reference pixels 1:1 like outlinePx;
+	-- spacing is reference pixels / 2 (the window pad: 28 px there, UI.Arcade.window.pad here).
+	DialogPanels = {
+		bodyRimPx = 4, -- window body rim
+		infoRimPx = 3, -- info panel rim ("Prestige resets ...")
+		infoStopAt = 0.32, -- where the info face's fast top drop ends
+		valueRimPx = 3, -- value box rim...
+		valueGapPx = 1, -- ...after a 1 px gap of face color
+		plateRimPx = 4, -- name plate top rim
+		rowRimPx = 3, -- quests.png row rim
+		pad = 14, -- window edge to panels (28 px)
+		gap = 12, -- between panels and between buttons (24 px)
+		bottomPad = 10, -- last button row to the window bottom (18 px)
+		buttonH = 64, -- the reference row is 100 px (50 pt); kept at the 56 pt touch floor and up
+		titlePx = 22, -- an info panel's title ("+2 Trinkets": cap 30 px)
+		textPx = 18, -- its body line ("Prestige resets ...": cap 25 px)
+		valueTextRatio = 0.5, -- value box text size / box height (cap 40 px in a 108 px box)
+		plateNameRatio = 0.44, -- name plate: the name's text size / plate height (cap 23 px in 73)
+		plateCaptionRatio = 0.27, -- the caption's ("LEADER": cap 14 px)
+	},
+
+	-- Map, Party, Settings, Hero and Sparks screens (UI_STYLE §6), measured pixel by pixel on
+	-- daily-rewards.png / playtime-rewards.png (cards), quests.png (rows) and backpack.png (the hero
+	-- panel). Rims are reference pixels 1:1 like outlinePx; bands are ratios of the box height.
+	-- Colors live in Palette.MenuScreens. Info panels and plates reuse UI.DialogPanels.
+	MenuScreens = {
+		-- Reward cards: a solid 3 px light rim inside the Ink outline, a 5-stop face (lighter at
+		-- a fifth of the height, near black at the bottom), a darker bottom band (8 px of a 364 px
+		-- card) and stripes about +16 levels over the face at the top (#343E49 -> #444E5B).
+		cardRimPx = 3,
+		cardStops = { 0, 0.2, 0.5, 0.7, 1 },
+		cardBandRatio = 0.022,
+		cardStripeTransparency = 0.92,
+		-- quests.png rows: a 3 px light-blue rim (UI.DialogPanels.rowRimPx), a 5-stop face, a
+		-- 3 px darker band of the 127 px face, darker ends (black shade, transparency at the left
+		-- end / centre / right end) and faint stripes (+14 levels on #2F3F6F).
+		rowStops = { 0, 0.25, 0.5, 0.75, 1 },
+		rowBandRatio = 0.024,
+		rowEdgeShade = { 0.6, 1, 0.5 },
+		rowStripeTransparency = 0.93,
+		rowTitleRatio = 0.34, -- row text size / row height (cap 30 px in a 127 px row)
+		-- backpack.png gear panel (the Hero screen's stage): a 3 px blue-grey rim, a 4 px light
+		-- strip under its top edge, a 6-stop face (lighter in the middle, behind the hero), no
+		-- stripes. The name plate under the hero is UI.DialogPanels' plate.
+		heroRimPx = 3,
+		heroStripPx = 4,
+		heroStops = { 0, 0.2, 0.45, 0.65, 0.8, 1 },
+		heroPlateH = 64, -- the "LEADER / Necromancer" plate (73 px, under the 56 pt floor kept)
+		heroPlatePad = 10,
+		-- Settings step tracks: square button-anatomy blocks (green lit, grey unlit), one gap.
+		stepGap = 6,
+	},
+	-- Welcome Gifts, Daily Goals, Shop and Leaderboard (Palette.ScreenCards), measured on
+	-- daily-rewards.png, playtime-rewards.png, quests.png and prestige.png. Rims, shades and
+	-- outlines are reference pixels 1:1 like Arcade.outlinePx; sizes are ratios of their box.
+	ScreenCards = {
+		stopAt = { 0, 0.2, 0.5, 0.8, 1 }, -- CardStops positions on the face
+		rimPx = 3, -- light rim inside the Ink outline (cards and rows)
+		cardShadePx = 7, -- dark band along a card's bottom, inside the rim (7-8 px on 188-364 px cards)
+		rowShadePx = 3, -- the same band on a list row
+		shadeTransparency = 0.73, -- black at this transparency: the band is 0.73 x the face
+		cardDimTransparency = 0.63, -- claimed card: the rim drops to 0.63 x (#8A9BB3 -> #576270)
+		rowDimTransparency = 0.57, -- claimed row: the rim drops to 0.57 x (#5F78BF -> #36446B)
+		rowStripeTransparency = 0.96, -- row stripes: +4% white (cards keep the kit's)
+		cornerChipRatio = 0.21, -- the "?" chip: a grey mini button, 67 px on a 316 px card
+		cornerChipTextRatio = 0.6, -- its "?" glyph: 28 px tall in a 67 px chip
+		cornerChipBandRatio = 0.22, -- its dark band (13 of 59 px)
+		cornerChipInsetPx = 10, -- from the card's edge (inside the outline)
+		chipInkRatio = 0.048, -- reward chip: 5.5 px Ink on a 115 px chip...
+		chipFrameRatio = 0.039, -- ...then the 4.5 px colored frame and a 1 px Ink line
+		chipGlowPx = { 4, 8 }, -- glow strokes outside the chip...
+		chipGlowTransparency = { 0.45, 0.82 }, -- ...about 64% at the Ink, gone 8 px out
+		barOutlinePx = 4, -- progress bar Ink (quests.png)
+		barLinePx = 3, -- its light top line
+		barBandRatio = 0.16, -- its dark bottom band (8 of 50 px)
+		infoRimPx = 6, -- tall info panel rim ("+2 Trinkets")
+		infoStopAt = { 0, 0.24, 0.47, 1 },
+		valueRimPx = 3, -- value box rim after valueGapPx of face
+		valueGapPx = 1,
+	},
 }
 
 return UI

@@ -20,6 +20,7 @@ local Remotes = require(Shared.Net.Remotes)
 local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local Social = require(Shared.Config.Social)
+local UI = require(Shared.Config.UI)
 local AssetIds = require(Shared.Assets.AssetIds)
 local Trove = require(Shared.Util.Trove)
 
@@ -28,6 +29,7 @@ local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
 local ArcadeButton = require(UIFolder.ArcadeButton)
 local IconTile = require(UIFolder.IconTile)
+local ConfirmDialog = require(UIFolder.ConfirmDialog)
 
 -- Local layout/feel constants (not in Config; reported as contract gaps).
 local EDGE = 16
@@ -169,12 +171,22 @@ local function bubbleFor(userId: number): Bubble
 	bb.MaxDistance = 150
 	bb.ResetOnSpawn = false
 	bb.Enabled = false
-	-- Slate striped speech bubble with an Ink outline and stroked white text (UI_STYLE §1).
-	local panel = Widgets.panel(bb, "Bubble", UDim2.new(1, 0, 1, -12))
+	-- A speech bubble built like prestige.png's inner info panel (Ink outline, solid grey rim, dark
+	-- dropping face) with stroked white text, and a tail in the panel's bottom color.
+	local panel = ConfirmDialog.infoBox(bb, "Bubble", UDim2.new(1, 0, 1, -12))
 	local tail = Widgets.label(bb, "Tail", "▼", 20, UDim2.fromOffset(22, 16), UDim2.new(0.5, -11, 1, -16), true)
-	tail.TextColor3 = Theme.Arcade.SlateBottom
-	local text = Widgets.label(panel, "Text", "", 24, UDim2.new(1, -12, 1, -4), UDim2.fromOffset(6, 2), true)
-	text.ZIndex = 2
+	tail.TextColor3 = ConfirmDialog.InfoBottom
+	local rimPx = UI.DialogPanels.infoRimPx
+	local text = Widgets.label(
+		panel,
+		"Text",
+		"",
+		24,
+		UDim2.new(1, -2 * (rimPx + 4), 1, -2 * rimPx),
+		UDim2.fromOffset(rimPx + 4, rimPx),
+		true
+	)
+	text.ZIndex = 3
 	text.TextWrapped = false
 	Widgets.fit(text, text.TextSize)
 	bb.Parent = localPlayer:WaitForChild("PlayerGui")
@@ -329,7 +341,8 @@ local function build()
 		-- Start at 12 o'clock and go clockwise.
 		local a = (i - 1) / #lines * math.pi * 2
 		local ox, oy = math.sin(a) * WHEEL_RADIUS, -math.cos(a) * WHEEL_RADIUS
-		-- Square chunky green buttons (grey while the cooldown runs): icon on top, stroked line below.
+		-- Square chunky green buttons (grey while the cooldown runs): icon on top, stroked line below,
+		-- both above the button's bottom band (UI.Arcade.bandRatio).
 		local b = ArcadeButton.new(wheel, {
 			name = "Line" .. i,
 			size = UDim2.fromOffset(WHEEL_BUTTON, WHEEL_BUTTON),
@@ -340,7 +353,8 @@ local function build()
 		b.button.ZIndex = 21
 		b.label.Visible = false
 		local face = b.toy.face
-		local icon = Widgets.label(face, "Icon", lineIcon(i), 34, UDim2.fromScale(1, 0.55), nil, true)
+		local icon =
+			Widgets.label(face, "Icon", lineIcon(i), 34, UDim2.fromScale(1, 0.5), UDim2.fromScale(0, 0.03), true)
 		icon.ZIndex = 4
 		local image = lineImage(i)
 		if image then
@@ -349,13 +363,13 @@ local function build()
 			img.Name = "Image"
 			img.BackgroundTransparency = 1
 			img.Image = image
-			img.Size = UDim2.fromScale(0.5, 0.45)
-			img.Position = UDim2.fromScale(0.25, 0.08)
+			img.Size = UDim2.fromScale(0.44, 0.4)
+			img.Position = UDim2.fromScale(0.28, 0.08)
 			img.ZIndex = 4
 			img.Parent = face
 		end
 		local text =
-			Widgets.label(face, "Text", line.text, 18, UDim2.new(1, -12, 0.4, 0), UDim2.new(0, 6, 0.52, -4), true)
+			Widgets.label(face, "Text", line.text, 18, UDim2.new(1, -12, 0.32, 0), UDim2.new(0, 6, 0.52, 0), true)
 		text.ZIndex = 4
 		Widgets.fit(text, text.TextSize)
 		trove:Connect(b.button.Activated, function()
@@ -363,8 +377,8 @@ local function build()
 		end)
 		wheelButtons[i] = b
 	end
-	-- The wheel's hub: a boxy slate striped panel with the chat icon (UI_STYLE §2 v2: no circles).
-	local hub = Widgets.panel(
+	-- The wheel's hub: a square info panel like prestige.png's with the chat icon (no circles).
+	local hub = ConfirmDialog.infoBox(
 		wheel,
 		"Hub",
 		UDim2.fromOffset(WHEEL_HUB, WHEEL_HUB),
@@ -372,7 +386,7 @@ local function build()
 	)
 	hub.ZIndex = 21
 	local hint = Widgets.label(hub, "Hint", "💬", 40, UDim2.fromScale(1, 1), nil, true)
-	hint.ZIndex = 22
+	hint.ZIndex = 23
 
 	local folder = Instance.new("Folder")
 	folder.Name = "QuickChatPings"
