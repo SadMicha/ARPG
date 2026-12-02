@@ -38,7 +38,7 @@ local UI = {
 		-- coins, the level disc and tiny status dots are round.
 		corner = { window = 0, card = 0, button = 0, tile = 0, chip = 0 },
 		stripeTransparency = 0.965, -- white stripes over window bodies and slate: very faint
-		stripeTransparencyBright = 0.9, -- white stripes over banners, cards and rows
+		stripeTransparencyBright = 0.86, -- white stripes over banners, cards and rows
 		stripePitchPx = 22, -- 45° stripes: a thin line + a wide gap, measured across them (UI scale 1)
 		stripeDuty = 0.28, -- share of each pitch that is the stripe line (the references: thin lines, wide gaps)
 		stripeTileBudget = 256, -- stripe tiles per overlay; a bigger area widens the pitch instead

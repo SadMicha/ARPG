@@ -28,13 +28,18 @@ local HEADER_COMPACT = WIN.bannerCompactPx
 local CORNER_PX = UI.Arcade.corner.window
 local BODY_GAP = WIN.bodyGap
 -- The reference X is a touch wider than the banner is tall (owner review v3.3).
-local CLOSE_WIDE = 1.2
+local CLOSE_WIDE = 1.15
 local function closeWidth(h: number): number
 	return math.max(UI.MenuCloseButton, math.floor(h * CLOSE_WIDE + 0.5))
 end
 local CLOSE = closeWidth(HEADER)
--- The X glyph fills about half the banner height, like the reference.
-local CLOSE_GLYPH = 0.52
+-- Font size of the X glyph as a share of the banner height: Montserrat's capital X is ~70% of
+-- the font size, so 0.78 gives the reference's X at about 55% of the banner height.
+local CLOSE_GLYPH = 0.78
+-- The reference X glyph has a heavier, rounder black stroke than the titles.
+local CLOSE_GLYPH_STROKE = 0.12
+-- The dark divider between the banner and the X is wider than the outline in the reference.
+local CLOSE_DIVIDER = 7
 local ICON = WIN.iconPx
 local MENU_ATTR = "ShardfallMenu"
 local PHONE_MARGIN = WIN.phoneMargin -- full-screen windows on phones (05 §5)
@@ -140,10 +145,31 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	-- a thin light-pink frame around the red face only, ending where the band starts.
 	closeToy.band.line.Visible = false
 	local bandRatio = UI.Arcade.bandRatio
+	-- The reference X face carries the banner's faint stripes too.
+	local closeStripes = Widgets.stripes(closeToy.face, UI.Arcade.stripeTransparencyBright)
+	closeStripes.ZIndex = closeToy.band.frame.ZIndex - 1
 	local closeInner =
-		Widgets.frame(closeToy.face, "InnerFrame", UDim2.new(1, -8, 1 - bandRatio, -6), UDim2.fromOffset(4, 4))
+		Widgets.frame(closeToy.face, "InnerFrame", UDim2.new(1, -10, 1 - bandRatio, -8), UDim2.fromOffset(5, 5))
 	closeInner.ZIndex = closeToy.label.ZIndex - 1
-	Widgets.stroke(closeInner, 2, Theme.band("red").line, 0.2)
+	-- A soft, light-red frame close to the face colour (not a thin bright pink line).
+	Widgets.stroke(closeInner, 4, Theme.variant("red").top:Lerp(Color3.new(1, 1, 1), 0.35), 0.15)
+	local glyphStroke = closeToy.label:FindFirstChildOfClass("UIStroke")
+	local function sizeGlyphStroke(h: number)
+		if glyphStroke then
+			glyphStroke.Thickness = math.max(2, h * CLOSE_GLYPH * CLOSE_GLYPH_STROKE)
+			glyphStroke.LineJoinMode = Enum.LineJoinMode.Round
+		end
+	end
+	sizeGlyphStroke(HEADER)
+	-- The wide dark divider between the banner and the X.
+	local closeDivider = Widgets.frame(
+		panel,
+		"CloseDivider",
+		UDim2.fromOffset(CLOSE_DIVIDER, HEADER),
+		UDim2.new(1, -CLOSE - math.floor(CLOSE_DIVIDER / 2), 0, 0),
+		Theme.Ink
+	)
+	closeDivider.ZIndex = closeToy.button.ZIndex + 1
 
 	-- BODY_GAP keeps content off the line under the header banner.
 	local body = Widgets.frame(
@@ -167,6 +193,9 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		closeToy.button.Size = UDim2.fromOffset(closeWidth(h), h)
 		closeToy.button.Position = UDim2.new(1, -closeWidth(h), 0, 0)
 		Widgets.fit(closeToy.label, math.floor(h * CLOSE_GLYPH))
+		sizeGlyphStroke(h)
+		closeDivider.Size = UDim2.fromOffset(CLOSE_DIVIDER, h)
+		closeDivider.Position = UDim2.new(1, -closeWidth(h) - math.floor(CLOSE_DIVIDER / 2), 0, 0)
 		Widgets.fit(title, titlePx)
 		Widgets.fit(status, WIN.statusPx)
 		body.Size = UDim2.new(1, -PAD * 2, 1, -h - PAD - BODY_GAP)

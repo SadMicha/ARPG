@@ -220,8 +220,8 @@ function Theme.sequence(pair: Pair): ColorSequence
 	local top, bottom = pair.top, pair.bottom
 	return ColorSequence.new({
 		ColorSequenceKeypoint.new(0, top),
-		ColorSequenceKeypoint.new(0.4, top:Lerp(bottom, 0.18)),
-		ColorSequenceKeypoint.new(0.56, top:Lerp(bottom, 0.62)),
+		ColorSequenceKeypoint.new(0.42, top:Lerp(bottom, 0.1)),
+		ColorSequenceKeypoint.new(0.5, top:Lerp(bottom, 0.55)),
 		ColorSequenceKeypoint.new(1, bottom),
 	})
 end
