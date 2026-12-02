@@ -515,31 +515,23 @@ local function ring(parent: GuiObject, name: string, px: number, inset: number, 
 	return stroke
 end
 
--- The center glow of a card face: horizontal strips of the rim color, each with a horizontal
--- opacity curve (UI.ScreenCards.glowX) scaled by its band's peak, under the stripes.
-local function cardGlow(root: Frame): { Frame }
-	local strips: { Frame } = {}
-	for _, band in SC.glowBands do
+-- The darker sides of a card face: horizontal strips of black, each with a horizontal opacity
+-- curve (UI.ScreenCards.edgeX) scaled by its band's peak, over the stripes (they darken too).
+local function cardEdges(root: Frame)
+	for _, band in SC.edgeBands do
 		local from, to, peak = band[1], band[2], band[3]
 		local strip =
-			Widgets.frame(root, "Glow", UDim2.fromScale(1, to - from), UDim2.fromScale(0, from), Color3.new(1, 1, 1))
-		strip.ZIndex = 0
+			Widgets.frame(root, "Edges", UDim2.fromScale(1, to - from), UDim2.fromScale(0, from), Color3.new(0, 0, 0))
+		strip.ZIndex = 1
 		strip.Active = false
 		local points = {}
-		for _, k in SC.glowX do
+		for _, k in SC.edgeX do
 			table.insert(points, NumberSequenceKeypoint.new(k[1], 1 - k[2] * peak))
 		end
 		local g = Instance.new("UIGradient")
 		g.Transparency = NumberSequence.new(points)
 		g.Parent = strip
-		table.insert(strips, strip)
 	end
-	-- The stripes sit over the glow, like the references' stripes run across the bright middle.
-	local stripes = root:FindFirstChild("Stripes")
-	if stripes and stripes:IsA("Frame") then
-		stripes.ZIndex = 1
-	end
-	return strips
 end
 
 -- Product card: the sampled 5-stop face, the light rim inside the Ink outline, the dark bottom
@@ -548,7 +540,7 @@ local function skinCard(card: RewardCard.RewardCard, variant: string)
 	local root = card.root
 	local face = root:FindFirstChild("Shade")
 	local rim = ring(root, "Rim", SC.rimPx, 0, 2)
-	local glow = cardGlow(root)
+	cardEdges(root)
 	local shade = Widgets.frame(
 		root,
 		"BottomShade",
@@ -568,13 +560,9 @@ local function skinCard(card: RewardCard.RewardCard, variant: string)
 	local function paint()
 		local key = cardKey(variant)
 		if face and face:IsA("UIGradient") then
-			face.Color = stopSequence((PC.CardStops :: any)[key], SC.stopAt)
+			face.Color = stopSequence((PC.CardStops :: any)[key], SC.cardStopAt)
 		end
-		local rimColor = Color.fromHex((PC.CardRims :: any)[key])
-		rim.Color = rimColor
-		for _, strip in glow do
-			strip.BackgroundColor3 = rimColor
-		end
+		rim.Color = Color.fromHex((PC.CardRims :: any)[key])
 	end
 	paint()
 	-- Registered after the card's own repaint, so it runs after it and keeps the measured face.

@@ -370,7 +370,8 @@ local UI = {
 	-- daily-rewards.png, playtime-rewards.png, quests.png and prestige.png. Rims, shades and
 	-- outlines are reference pixels 1:1 like Arcade.outlinePx; sizes are ratios of their box.
 	ScreenCards = {
-		stopAt = { 0, 0.2, 0.5, 0.8, 1 }, -- CardStops positions on the face
+		cardStopAt = { 0, 0.3, 0.45, 0.6, 0.7, 0.8, 1 }, -- CardStops positions (the top one estimated)
+		rowStopAt = { 0, 0.2, 0.5, 0.8, 1 }, -- RowStops positions
 		rimPx = 3, -- light rim inside the Ink outline (cards and rows)
 		cardShadePx = 7, -- dark band along a card's bottom, inside the rim (7-8 px on 188-364 px cards)
 		rowShadePx = 3, -- the same band on a list row
@@ -378,27 +379,20 @@ local UI = {
 		cardDimTransparency = 0.63, -- claimed card: the rim drops to 0.63 x (#8A9BB3 -> #576270)
 		rowDimTransparency = 0.57, -- claimed row: the rim drops to 0.57 x (#5F78BF -> #36446B)
 		rowStripeTransparency = 0.96, -- row stripes: +4% white (cards keep the kit's)
-		-- Card faces glow in the middle (the face is about 1.5 x brighter there than at the edges):
-		-- the rim color laid over the face, peaking at glowX's center, strongest on the upper half
-		-- and gone by 90% down. glowBands = { from, to, peak opacity } down the card.
-		glowX = {
-			{ 0, 0 },
-			{ 0.12, 0.45 },
-			{ 0.24, 0.82 },
-			{ 0.35, 1 },
-			{ 0.65, 1 },
-			{ 0.76, 0.82 },
-			{ 0.88, 0.45 },
-			{ 1, 0 },
+		-- Card sides are darker than the middle (edge / middle about 0.6 down to 80% of the height):
+		-- black laid over the face with a horizontal opacity curve (edgeX: 1 at the sides, 0 across
+		-- the middle) scaled by each band's peak. edgeBands = { from, to, peak opacity } down the card.
+		edgeX = {
+			{ 0, 1 },
+			{ 0.12, 0.55 },
+			{ 0.24, 0.18 },
+			{ 0.35, 0 },
+			{ 0.65, 0 },
+			{ 0.76, 0.18 },
+			{ 0.88, 0.55 },
+			{ 1, 1 },
 		},
-		glowBands = {
-			{ 0, 0.45, 0.5 },
-			{ 0.45, 0.58, 0.42 },
-			{ 0.58, 0.66, 0.32 },
-			{ 0.66, 0.74, 0.22 },
-			{ 0.74, 0.82, 0.13 },
-			{ 0.82, 0.9, 0.05 },
-		},
+		edgeBands = { { 0, 0.66, 0.4 }, { 0.66, 0.76, 0.3 }, { 0.76, 0.86, 0.18 }, { 0.86, 1, 0.08 } },
 		cornerChipRatio = 0.21, -- the "?" chip: a grey mini button, 67 px on a 316 px card
 		cornerChipTextRatio = 0.6, -- its "?" glyph: 28 px tall in a 67 px chip
 		cornerChipBandRatio = 0.22, -- its dark band (13 of 59 px)

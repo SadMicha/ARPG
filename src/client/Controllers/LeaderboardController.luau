@@ -147,9 +147,12 @@ end
 
 local function paintRow(view: RowView)
 	local key = rowKey(view.variant)
+	local isRow = key == "row"
+	local stops: { string } = if isRow then PC.RowStops else (PC.CardStops :: any)[key]
+	local at: { number } = if isRow then SC.rowStopAt else SC.cardStopAt
 	local points = {}
-	for i, hex in (PC.CardStops :: any)[key] :: { string } do
-		table.insert(points, ColorSequenceKeypoint.new(SC.stopAt[i], Color.fromHex(hex)))
+	for i, hex in stops do
+		table.insert(points, ColorSequenceKeypoint.new(at[i], Color.fromHex(hex)))
 	end
 	view.gradient.Color = ColorSequence.new(points)
 	view.rim.Color = Color.fromHex((PC.CardRims :: any)[key])

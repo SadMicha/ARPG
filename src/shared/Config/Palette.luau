@@ -293,14 +293,17 @@ local Palette = {
 	-- UI.ScreenCards.stopAt of the face inside the rim; "greenCB" is the protanopia / deuteranopia
 	-- teal (the measured green turned to the Arcade green swap's hue).
 	ScreenCards = {
+		-- Card faces are brightest in the middle (about 1.6 x the edges; UI.ScreenCards.edgeBands
+		-- darken the sides): these are the middle column, at UI.ScreenCards.cardStopAt.
 		CardStops = {
-			green = { "#336E20", "#387A25", "#235F15", "#0F3009", "#0B2706" },
-			greenCB = { "#20646E", "#25707A", "#15565F", "#092B30", "#062327" },
-			purple = { "#562D82", "#5D3296", "#461B80", "#220C46", "#1B0A3A" },
-			red = { "#882823", "#982825", "#7D1517", "#3F0709", "#2E0405" },
-			slate = { "#333C48", "#394553", "#29323E", "#14181F", "#0F1318" },
-			row = { "#2F3F6B", "#2B3B68", "#202D54", "#11182F", "#0C101C" }, -- quests.png rows
+			green = { "#4CA530", "#4CAB32", "#489936", "#347527", "#24581A", "#123A0A", "#0C2B07" },
+			greenCB = { "#3097A5", "#329CAB", "#368D99", "#276B75", "#1A5058", "#0A343A", "#07272B" },
+			purple = { "#8144C3", "#8143D8", "#7641C6", "#5A2E9F", "#42207A", "#291054", "#1E0B40" },
+			red = { "#CC3C34", "#DA3A36", "#BA3838", "#922226", "#6E171A", "#460C0E", "#330406" },
+			slate = { "#4C5A6C", "#505E70", "#55606F", "#3F4854", "#29303A", "#181E26", "#10151A" },
 		},
+		-- List rows (quests.png) are even across: stops at UI.ScreenCards.rowStopAt.
+		RowStops = { "#2F3F6B", "#2B3B68", "#202D54", "#11182F", "#0C101C" },
 		-- The solid light rim inside the Ink outline of each card / row.
 		CardRims = {
 			green = "#9CF07A",

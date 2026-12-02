@@ -338,7 +338,7 @@ local function makeRow(i: number): RowView
 	-- Blue-slate rows like the Quests reference (UI_STYLE §6 Daily Goals), sampled: 5-stop face,
 	-- faint stripes, a 3 pt light rim and a 3 pt darker band along the bottom.
 	local gradient = Widgets.fill(root, Theme.card("row"))
-	gradient.Color = stopSequence(PC.CardStops.row, SC.stopAt)
+	gradient.Color = stopSequence(PC.RowStops, SC.rowStopAt)
 	Widgets.stripes(root, SC.rowStripeTransparency)
 	local rimFrame =
 		Widgets.frame(root, "Rim", UDim2.new(1, -2 * SC.rimPx, 1, -2 * SC.rimPx), UDim2.fromOffset(SC.rimPx, SC.rimPx))
