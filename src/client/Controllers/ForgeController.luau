@@ -7,7 +7,7 @@
 -- upgrade this more." First open = Simple Mode: the weakest worn item is selected and Upgrade
 -- glows, then "firstOpen:forge" is acked. Item level itself is never shown (05 §6).
 -- [v3] Hidden while LiveConfig kills "forge" (toast "Back soon!"); every word comes from UI/Text.
--- [v4] Craft (10 §3, from L13): an Orb strip at the foot of the stats panel. Tap an Orb and the big
+-- [v4] Craft (10 §3, from L13): an Orb strip beside the Power box. Tap an Orb and the big
 -- button turns into "Use <Orb>" with its one-line rule in the note; tap it again for Upgrade. The
 -- pick stays while you switch items, so one Orb can be tried on several items in a row.
 
@@ -64,7 +64,8 @@ local NOTE_H = 26
 local SELL_W = 200
 local ROW_RIM = UI.Arcade.Row.rimPx
 local INFO_RIM = UI.Arcade.InfoPanel.tallRimPx -- text stays clear of a tall panel's rim
-local ORB_BTN = 56 -- the round Orb buttons in the Craft strip
+local ORB_BTN = 48 -- the round Orb buttons in the Craft strip (fits the Power row)
+local ORB_GAP = 8
 local BUSY_TIMEOUT = 3 -- seconds to wait for ItemUpgraded before the button works again
 
 local ForgeController = {}
@@ -105,6 +106,7 @@ local upgradeButton: ArcadeButton.ArcadeButton
 local sellButton: ArcadeButton.ArcadeButton
 local emptyLabel: TextLabel
 local orbStrip: Frame
+local powerBox: Frame
 local orbButtons: { OrbButton } = {}
 local selectedOrb: string? = nil
 
@@ -370,7 +372,7 @@ local function buildCard()
 	cardLegend.TextXAlignment = Enum.TextXAlignment.Left
 	cardLegend.TextYAlignment = Enum.TextYAlignment.Top
 	cardLegend.ZIndex = 3
-	local powerBox = ValueBox.new(card, "PowerBox", UDim2.new(1, 0, 0, POWER_H), UDim2.fromOffset(0, HEAD_H + GAP))
+	powerBox = ValueBox.new(card, "PowerBox", UDim2.new(1, 0, 0, POWER_H), UDim2.fromOffset(0, HEAD_H + GAP))
 	cardPower = Widgets.label(
 		powerBox,
 		"Power",
@@ -419,22 +421,16 @@ local function buildCard()
 		textPx = 20,
 		price = "0",
 	})
-	layoutCard(false)
-	confirm = ConfirmDialog.new(menu.canvas, trove)
-
-	-- [v4] Orb strip: four round Orbs with their counts at the foot of the stats panel; tap one to
-	-- switch the big button to Craft.
-	orbStrip = Widgets.frame(
-		statsBox,
-		"Orbs",
-		UDim2.new(1, -2 * edge, 0, ORB_BTN),
-		UDim2.new(0, edge, 1, -(ORB_BTN + INFO_RIM + 6))
-	)
+	-- [v4] Orb strip: four round Orbs with their counts, right of the Power box in the same row, so
+	-- Craft costs the card no height. Tap one to switch the big button to Craft.
+	local stripW = #Orbs.List * ORB_BTN + (#Orbs.List - 1) * ORB_GAP
+	orbStrip = Widgets.frame(card, "Orbs", UDim2.fromOffset(stripW, POWER_H), UDim2.new(1, -stripW, 0, HEAD_H + GAP))
 	orbStrip.BackgroundTransparency = 1
 	orbStrip.ZIndex = 3
 	local stripLayout = Instance.new("UIListLayout")
 	stripLayout.FillDirection = Enum.FillDirection.Horizontal
-	stripLayout.Padding = UDim.new(0, 10)
+	stripLayout.Padding = UDim.new(0, ORB_GAP)
+	stripLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 	stripLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	stripLayout.Parent = orbStrip
 	for i, def in Orbs.List do
@@ -474,6 +470,8 @@ local function buildCard()
 			refreshCard()
 		end)
 	end
+	layoutCard(false)
+	confirm = ConfirmDialog.new(menu.canvas, trove)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -576,7 +574,8 @@ refreshCard = function()
 	-- [v4] Orb strip (hidden until "orbs" unlocks at L13); the stat text makes room for it.
 	local craftOn = ClientState.isUnlocked(Orbs.UnlockId) and not ClientState.isKilled("craft")
 	orbStrip.Visible = craftOn
-	cardStats.Size = UDim2.new(1, -2 * (INFO_RIM + 8), 1, -2 * (INFO_RIM + 4) - (if craftOn then ORB_BTN + 8 else 0))
+	local stripW = orbStrip.Size.X.Offset
+	powerBox.Size = UDim2.new(1, if craftOn then -(stripW + GAP) else 0, 0, POWER_H)
 	if not craftOn then
 		selectedOrb = nil
 	end
