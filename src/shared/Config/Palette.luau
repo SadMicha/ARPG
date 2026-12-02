@@ -47,10 +47,10 @@ local Palette = {
 		SlateTop = "#3A3F4D", -- window body
 		SlateBottom = "#262A34",
 		Stripe = "#FFFFFF", -- stripe overlay (UI.Arcade.stripeTransparency)
-		BannerTop = "#62AAFF", -- title banner
-		BannerBottom = "#2C6CE6",
-		CloseTop = "#F26A60", -- red square X, danger buttons
-		CloseBottom = "#D3302E",
+		BannerTop = "#7EBBF4", -- title banner
+		BannerBottom = "#1F55B9",
+		CloseTop = "#F28274", -- red square X, danger buttons
+		CloseBottom = "#C5362E",
 		GreenTop = "#89F039", -- claimable, active tab, progress fill (sampled from the references)
 		GreenBottom = "#5DE023",
 		YellowTop = "#FFDE47", -- the one big main action
@@ -60,10 +60,10 @@ local Palette = {
 		-- Bottom band of every button, tab, window banner and the X (UI_STYLE §1.3 v3.2,
 		-- banner-closeup.jpg): <Variant>Band is a darker shade of the variant's bottom color,
 		-- <Variant>BandLine the 2 px lighter line between the face and the band.
-		BannerBand = "#2154C4",
-		BannerBandLine = "#86BEFF",
-		CloseBand = "#7E1518",
-		CloseBandLine = "#FF9AA2",
+		BannerBand = "#112D76",
+		BannerBandLine = "#64A5F7",
+		CloseBand = "#771514",
+		CloseBandLine = "#EC6755",
 		GreenBand = "#0B7D04",
 		GreenBandLine = "#79F53B",
 		-- <Variant>Bevel: the light inner frame of a button at its top edge (it fades to BandLine
@@ -71,6 +71,11 @@ local Palette = {
 		GreenBevel = "#BEFF70",
 		YellowBevel = "#FFF08F",
 		GreyBevel = "#81898C",
+		-- Window banner and X faces, sampled pixel by pixel from banner-closeup.jpg: stops at 0,
+		-- 0.24, 0.51, 0.53 and 1 of the face height above the band (a slight step at a quarter, a
+		-- clear one at the middle).
+		BannerStops = { "#7EBBF4", "#64A7F7", "#508FF0", "#4785EA", "#1F55B9" },
+		CloseStops = { "#F28274", "#EF6B5E", "#E5443C", "#E0392F", "#C5362E" },
 		-- The X: a soft light-red frame all round (banner-closeup.jpg), not the pink band line.
 		CloseBevel = "#F7958C",
 		CloseBevelBottom = "#EE7A70",

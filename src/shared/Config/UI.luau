@@ -59,6 +59,10 @@ local UI = {
 		-- Width of the light inner frame (bevel) of buttons and tabs (reference buttons: about 4% of
 		-- the button height, the same as the outline).
 		bevelPx = 3,
+		-- Window banner and X (banner-closeup.jpg): the dark band is 12% of the height and carries
+		-- a 4 pt light line on its top edge.
+		headerBandRatio = 0.12,
+		headerBandLinePx = 4,
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)
 

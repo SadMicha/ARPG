@@ -27,19 +27,17 @@ local HEADER = WIN.bannerPx
 local HEADER_COMPACT = WIN.bannerCompactPx
 local CORNER_PX = UI.Arcade.corner.window
 local BODY_GAP = WIN.bodyGap
--- The reference X is a touch wider than the banner is tall (owner review v3.3).
-local CLOSE_WIDE = 1.15
+-- The reference X is square: as wide as the banner is tall (measured on banner-closeup.jpg).
+local CLOSE_WIDE = 1
 local function closeWidth(h: number): number
 	return math.max(UI.MenuCloseButton, math.floor(h * CLOSE_WIDE + 0.5))
 end
 local CLOSE = closeWidth(HEADER)
 -- Font size of the X glyph as a share of the banner height: Montserrat's capital X is ~70% of
--- the font size, so 0.78 gives the reference's X at about 55% of the banner height.
-local CLOSE_GLYPH = 0.78
+-- the font size, so 0.61 gives the reference's white X at 43% of the tile height.
+local CLOSE_GLYPH = 0.61
 -- The reference X glyph has a heavier, rounder black stroke than the titles.
 local CLOSE_GLYPH_STROKE = 0.085
--- The dark divider between the banner and the X is wider than the outline in the reference.
-local CLOSE_DIVIDER = 7
 local ICON = WIN.iconPx
 local MENU_ATTR = "ShardfallMenu"
 local PHONE_MARGIN = WIN.phoneMargin -- full-screen windows on phones (05 §5)
@@ -139,9 +137,11 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		false
 	)
 	closeToy.setVariant("red")
-	-- Unlike other buttons, the close-up X has a stepped face (lighter upper half, darker lower).
+	-- The reference X (measured on banner-closeup.jpg) is built like the banner, not like the
+	-- other buttons: the sampled stepped coral face with stripes, no inner frame, and a 12% maroon
+	-- band with a 4 pt light line on its top edge. It shares the banner's single outline.
 	local function paintCloseFace()
-		closeToy.gradient.Color = Theme.sequence(Theme.variant("red"))
+		closeToy.gradient.Color = Theme.headerSequence("close")
 	end
 	paintCloseFace()
 	Widgets.onRepaint(closeToy.button, function()
@@ -149,9 +149,13 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	end)
 	closeToy.setFlat(OUTLINE)
 	closeToy.button.ZIndex = 5
-	-- The reference X (banner-closeup.jpg): a dark maroon bottom band with no line of its own, and
-	-- the light inner frame (the button bevel) around the coral face only.
-	-- The reference X face carries the banner's faint stripes too.
+	local closeBevel = closeToy.face:FindFirstChild("Bevel")
+	if closeBevel then
+		closeBevel:Destroy()
+	end
+	closeToy.band.line.Visible = true
+	closeToy.band.frame.Size = UDim2.new(1, 0, UI.Arcade.headerBandRatio, UI.Arcade.headerBandLinePx)
+	closeToy.band.line.Size = UDim2.new(1, 0, 0, UI.Arcade.headerBandLinePx)
 	local closeStripes = Widgets.stripes(closeToy.face, UI.Arcade.stripeTransparencyBright)
 	closeStripes.ZIndex = closeToy.band.frame.ZIndex - 1
 	local glyphStroke = closeToy.label:FindFirstChildOfClass("UIStroke")
@@ -162,15 +166,6 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		end
 	end
 	sizeGlyphStroke(HEADER)
-	-- The wide dark divider between the banner and the X.
-	local closeDivider = Widgets.frame(
-		panel,
-		"CloseDivider",
-		UDim2.fromOffset(CLOSE_DIVIDER, HEADER),
-		UDim2.new(1, -CLOSE - math.floor(CLOSE_DIVIDER / 2), 0, 0),
-		Theme.Ink
-	)
-	closeDivider.ZIndex = closeToy.button.ZIndex + 1
 
 	-- BODY_GAP keeps content off the line under the header banner.
 	local body = Widgets.frame(
@@ -195,8 +190,6 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		closeToy.button.Position = UDim2.new(1, -closeWidth(h), 0, 0)
 		Widgets.fit(closeToy.label, math.floor(h * CLOSE_GLYPH))
 		sizeGlyphStroke(h)
-		closeDivider.Size = UDim2.fromOffset(CLOSE_DIVIDER, h)
-		closeDivider.Position = UDim2.new(1, -closeWidth(h) - math.floor(CLOSE_DIVIDER / 2), 0, 0)
 		Widgets.fit(title, titlePx)
 		Widgets.fit(status, WIN.statusPx)
 		body.Size = UDim2.new(1, -PAD * 2, 1, -h - PAD - BODY_GAP)

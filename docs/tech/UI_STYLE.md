@@ -23,6 +23,8 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 
 11. **Button anatomy (v3.4, sampled pixel by pixel from the reference buttons: CLAIM ALL, CLAIM!, Daily/Weekly tabs, Prestige, Change look).** From the outside in: a 4 px Ink outline with soft corners; a **light inner frame (bevel) about 3 px wide on all four sides of the face**, very light along the top (green `#BEFF70`, yellow `#FFF08F`, grey `#81898C`) fading to a medium tone along its bottom edge (`#79F53B`, `#F2C23C`, `#64696D`); the face as an **even (not stepped) gradient** (green `#89F039`→`#5DE023`, yellow `#FFDE47`→`#FFC52B`, grey `#5F6569`→`#505559`) with **no stripes**; then the solid dark band (`#0B7D04`, `#B36F00`, `#2A2E31`) about 14–15% of the height, with **no line of its own** (the bevel's bottom edge sits right on it). The X follows the same anatomy in coral and keeps the banner's stripes.
 
+12. **Banner and X, measured pixel by pixel (v3.5, banner-closeup.jpg).** The X is **square** (as wide as the banner is tall) and shares the banner's **single 4 px outline**: no extra divider. Neither has an inner frame. Both faces are the sampled stepped gradient (stops at 0 / 24 / 51 / 53 / 100% of the face; banner `#7EBBF4 #64A7F7 #508FF0 #4785EA #1F55B9`, X `#F28274 #EF6B5E #E5443C #E0392F #C5362E`) with the faint stripes, then a **4 px light line** (banner `#64A5F7`, X `#EC6755`) on top of a **dark band 12% of the height** (banner `#112D76`, X `#771514`). The white X glyph is **43% of the tile height**, centred above the band, with a round black stroke about 8.5% of its font size. This rule replaces the X details of rule 10.
+
 ## 2. Tokens (add to `Config/Palette` and `Config/UI`)
 
 | Token | Hex | Use |

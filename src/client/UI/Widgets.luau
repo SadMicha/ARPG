@@ -426,13 +426,17 @@ function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number):
 	local _ = cornerPx
 	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, WHITE)
 	local headerGradient = Widgets.fill(header, Theme.variant("blue"))
+	headerGradient.Color = Theme.headerSequence("banner")
 	local stripes = Widgets.stripes(header, ARCADE.stripeTransparencyBright)
 	stripes.ZIndex = 1
 	-- The banner's bottom band (v3.2): the same ratio as the X's, so the two bands line up.
 	local band = Widgets.band(header, 2)
 	band.paint(Theme.band("blue"))
+	-- The banner's band is 12% plus its 4 pt light line (banner-closeup.jpg).
+	band.frame.Size = UDim2.new(1, 0, ARCADE.headerBandRatio, ARCADE.headerBandLinePx)
+	band.line.Size = UDim2.new(1, 0, 0, ARCADE.headerBandLinePx)
 	Widgets.onRepaint(header, function()
-		headerGradient.Color = Theme.sequence(Theme.variant("blue"))
+		headerGradient.Color = Theme.headerSequence("banner")
 		band.paint(Theme.band("blue"))
 	end)
 	local line = Widgets.frame(

@@ -208,6 +208,17 @@ function Theme.bevel(name: string): Pair
 	return variantBevels[name] or variantBevels.grey
 end
 
+-- The sampled window-banner / X face (Palette.Arcade.BannerStops / CloseStops).
+local HEADER_STOP_AT = { 0, 0.24, 0.51, 0.53, 1 }
+function Theme.headerSequence(kind: "banner" | "close"): ColorSequence
+	local stops: { string } = if kind == "close" then (A :: any).CloseStops else (A :: any).BannerStops
+	local points = {}
+	for i, at in HEADER_STOP_AT do
+		table.insert(points, ColorSequenceKeypoint.new(at, Color.fromHex(stops[i])))
+	end
+	return ColorSequence.new(points)
+end
+
 -- Even top-to-bottom gradient (buttons and tabs in the references are not stepped).
 function Theme.linear(pair: Pair): ColorSequence
 	return ColorSequence.new(pair.top, pair.bottom)
