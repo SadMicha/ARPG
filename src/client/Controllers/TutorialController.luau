@@ -55,7 +55,7 @@ local TRAIL_HIDE_WITHIN = 4 -- studs from the target
 local TRAIL_HZ = 10
 local GHOST_BOB_PX = 10
 local GHOST_BIG = 1.5 -- re-hint scale
-local PROMPT_DISC = 72 -- round icon disc over the prompt banner's left end
+local PROMPT_DISC = 72 -- square, tilted icon tile over the prompt banner's left end
 local SKILL_LOOP_SECONDS = 2.5 -- hero card skill preview cadence
 local DONE_FLASH_SECONDS = 0.6
 local TOAST_DEFER_MAX = 10 -- seconds an unlock toast may wait for combat to end (05 §1.6)
@@ -276,7 +276,6 @@ local function buildPrompt(anchor: GuiObject)
 	)
 	disc.ZIndex = 4
 	disc.Rotation = UI.Arcade.window.iconTilt
-	Widgets.cornerPx(disc, UI.Arcade.corner.tile)
 	Widgets.outline(disc)
 	local fill = Widgets.fill(disc, Theme.variant("blue"))
 	Widgets.onRepaint(disc, function()

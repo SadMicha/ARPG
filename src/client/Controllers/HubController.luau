@@ -336,7 +336,6 @@ local function buildMarker(id: string)
 	local bob = Instance.new("UIScale")
 	bob.Parent = frame
 	local banner = Widgets.frame(frame, "Banner", UDim2.new(1, 0, 0, MARKER_BANNER_H), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(banner, UI.Arcade.corner.window)
 	local bannerFill = Widgets.fill(banner, Theme.variant("blue"))
 	Widgets.stripes(banner, UI.Arcade.stripeTransparencyBright)
 	local line = Widgets.frame(
@@ -1057,7 +1056,6 @@ local function buildLumiBubble()
 	-- over its left end, a slate striped body with her line, and an Ink tail pointing at her.
 	local bubble = Widgets.panel(lumiGui, "Bubble", UDim2.new(1, -16, 1, -26), UDim2.fromOffset(16, 12))
 	local banner = Widgets.frame(bubble, "Banner", UDim2.new(1, 0, 0, LUMI_BANNER_H), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(banner, UI.Arcade.corner.window)
 	local bannerFill = Widgets.fill(banner, Theme.variant("blue"))
 	Widgets.stripes(banner, UI.Arcade.stripeTransparencyBright)
 	Widgets.onRepaint(banner, function()

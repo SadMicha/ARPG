@@ -1,5 +1,5 @@
 --!strict
--- ProgressBar (UI_STYLE §4): a dark trough with a green striped glossy fill and a centered stroked
+-- ProgressBar (UI_STYLE §4): a dark trough with a green striped flat fill and a centered stroked
 -- "1,768/2,500". The fill eases to its new width (instant with Reduced Motion).
 --
 --   local bar = ProgressBar.new(row, { name = "Progress", size = UDim2.new(1, 0, 0, 30) })
@@ -46,16 +46,11 @@ function ProgressBar.new(parent: Instance?, opts: Options): ProgressBar
 		opts.position,
 		Theme.Arcade.Trough
 	)
-	Widgets.cornerPx(root, A.corner.chip)
 	Widgets.outline(root, true)
 
 	local fill = Widgets.frame(root, "Fill", UDim2.fromScale(0, 1), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(fill, A.corner.chip)
 	local gradient = Widgets.fill(fill, Theme.variant(variant))
 	Widgets.stripes(fill, A.stripeTransparencyBright)
-	local shine = Widgets.frame(fill, "Shine", UDim2.new(1, -6, 0.35, 0), UDim2.fromOffset(3, 2), Color3.new(1, 1, 1))
-	shine.BackgroundTransparency = 0.72
-	Widgets.cornerPx(shine, 3)
 
 	local text = Widgets.label(root, "Text", "", opts.textPx or CFG.textPx, UDim2.fromScale(1, 1), nil, true)
 	text.ZIndex = 3

@@ -39,7 +39,7 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 | Badge | `#F2283A` | The **!** badge |
 | GoldText | `#FFD23F` | Currency numbers, times |
 
-**Shapes are square (owner review v3).** Windows, banners, the X, cards, tiles, slots, tabs, buttons, bars, chips and the action buttons have **sharp square corners (no UICorner)**. Nothing is a pill or a circle except the red **!** badge, coins and the level number disc. The skill/action buttons are **square tiles**, not circles.
+**Shapes are square (owner review v3).** Windows, banners, the X, cards, tiles, slots, tabs, buttons, bars, chips and the action buttons have **sharp square corners (no UICorner)**. Nothing is a pill or a circle except the red **!** badge, coins, the level number disc and the stage-track nodes (round in the references). The skill/action buttons are **square tiles**, not circles.
 
 ## 3. Type
 
@@ -93,6 +93,6 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 | Welcome Gifts | the Daily Rewards window: a 7-card grid, today's card with the yellow frame, Day 7 as a tall highlighted card |
 | Daily Goals (Board) | the Quests window: rows with icon, title, `ProgressBar`, `RewardChip`s and a CLAIM button. Tabs only if more than one list exists. |
 | Shop | `RewardCard`-style product cards; prices on yellow buttons |
-| Bag / Stash | the Backpack reference's composition with **our** content: Tabs top-left (Bag · Stash, icon + label, green active); left panel = a blue-slate gear panel with the 3D hero in the middle, our 6 gear `ItemSlot`s in two columns beside it (left: Weapon, Helmet, Armor; right: Gloves, Boots, Charm), and a name plate under the hero (hero name + "Lv 16" and Power) with a grey "Equip Best" button; right panel = a dark inset grid of `ItemSlot`s for the 30 Bag items. Tapping an item opens the compare card as a small panel over the grid (▲/▼, stats, Equip / Lock / Sell). |
+| Bag / Stash | the Backpack reference's composition with **our** content: Tabs top-left (Bag · Stash, icon + label, green active); left panel = a blue-slate gear panel with the 3D hero in the middle, our 6 gear `ItemSlot`s in two columns beside it (left: Weapon, Helmet, Armor; right: Gloves, Boots, Charm), and a name plate under the hero (hero name + "Lv 16" and Power) with a grey "Equip Best" button; right panel = a dark inset grid of `ItemSlot`s for the 30 Bag items. Tapping an item opens the compare card as a square panel over the left gear panel (it compares against the worn gear), so the item grid always stays visible, as in the reference; full-screen phone windows, whose gear panel is too narrow, float it over the grid (▲/▼, stats, Equip / Lock / Sell). |
 | Forge / Hero / Sparks / Map / Party / Settings / Leaderboard / Inspect | `Window` + `Tabs` + `RewardCard`/`IconTile` grids + `ArcadeButton`s |
 | Toasts and unlocks | a short banner sliding in under the top center, with a stroked title and a tilted icon |

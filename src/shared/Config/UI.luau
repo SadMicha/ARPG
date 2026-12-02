@@ -22,11 +22,8 @@ local UI = {
 		spacing = 12,
 		joystickArea = 0.4, -- left 40% of the screen
 	},
-	ButtonCorner = 0.08, -- boxy corners (scale) for old callers (UI_STYLE v2); Arcade parts use Arcade.corner
+	ButtonCorner = 0, -- square corners (UI_STYLE v3); kept for old callers of Widgets.corner
 	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
-	ButtonBasePx = 5, -- the darker lip under every button face
-	PressDropPx = 4, -- the face drops into its lip when pressed
-	PressBounce = 0.1,
 
 	-- Viewport height (px) where the UI scale is 1 on PC/console, and the extra TV boost (Scale).
 	ScaleTuning = { referenceHeight = 720, tenFootBoost = 1.15 },
@@ -35,16 +32,22 @@ local UI = {
 	Arcade = {
 		outlinePx = 4, -- panels, windows, cards, tiles, bars
 		outlineSmallPx = 3, -- buttons, chips, badges
-		-- Boxy (UI_STYLE §2 v2): 4 px at most, windows 6 px. Only badges, coins and the level disc are round.
-		corner = { window = 6, card = 4, button = 4, tile = 4, chip = 4 },
+		-- Square (UI_STYLE §2 v3): no UICorner on windows, cards, buttons, tiles or chips. Only badges,
+		-- coins, the level disc and tiny status dots are round.
+		corner = { window = 0, card = 0, button = 0, tile = 0, chip = 0 },
 		stripeTransparency = 0.94, -- white stripes over slate
 		stripeTransparencyBright = 0.88, -- white stripes over banners and cards
-		stripePitchPx = 28, -- crisp 45° stripes: one stripe + gap along the diagonal (UI scale 1)
+		stripePitchPx = 16, -- thin, dense 45° stripes: one stripe + gap, measured across them (UI scale 1)
+		stripeTileBudget = 256, -- stripe tiles per overlay; a bigger area widens the pitch instead
 		textStrokeRatio = 0.09, -- title stroke = 9% of the text size...
 		textStrokeMinPx = 2, -- ...never thinner than this
 		bodyStrokePx = 1.75, -- body / small labels (1.5–2 px)
-		hoverGrow = 1.05, -- PC hover scale on buttons and tiles
-		glossTransparency = 0.7,
+		-- Flat faces (UI_STYLE §1.3 v3): no lip, shadow or gloss. A press darkens the face and
+		-- scales it to pressScale for a moment; PC hover brightens it slightly.
+		pressScale = 0.96,
+		pressDarken = 0.72, -- transparency of the black press tint (lower = darker)
+		hoverBrighten = 0.86, -- transparency of the white hover tint (lower = brighter)
+		pressFlashSeconds = 0.08, -- a press without a pointer (gamepad, keyboard) shows this long
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)
 
@@ -69,7 +72,16 @@ local UI = {
 		chip = { size = 64, amountPx = 18 },
 		-- CurrencyBar (was the pill): coin about 1.3x the bar height, no outline, fading bar.
 		pill = { height = 48, coinPx = 64, textPx = 38, minWidth = 220, fadeFrom = 0.35 },
-		slot = { size = 96, borderPx = 4, captionPx = 16, markerPx = 18, selectedPx = 3, emptyIconAlpha = 0.6 },
+		-- rarityPx: the drawn rarity shape (dot / dots / diamond) on the slot's top-left border corner.
+		slot = {
+			size = 96,
+			borderPx = 4,
+			captionPx = 16,
+			markerPx = 18,
+			rarityPx = 8,
+			selectedPx = 3,
+			emptyIconAlpha = 0.6,
+		},
 		action = { keyPx = 16, cooldownPx = 34, cooldownBigPx = 44, lockPx = 18, drainTransparency = 0.35 },
 		coin = { rimPx = 3, innerRatio = 0.68 },
 		stageTrack = { smallNode = 46, bigNode = 72, dots = 3, numberPx = 22, bigNumberPx = 34, gap = 10 },

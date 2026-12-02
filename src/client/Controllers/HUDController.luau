@@ -508,7 +508,7 @@ local function paint(surface: GuiObject, pair: () -> Theme.Pair): UIGradient
 end
 
 ---------------------------------------------------------------------------------------------
--- Action buttons: the kit's square ActionButton (4 px corner, gloss, lip, Ink outline, key chip
+-- Action buttons: the kit's square ActionButton (square, flat face, one Ink outline, key chip
 -- on PC, draining cooldown overlay with big stroked seconds). Extra marks (Spark chip, uses /
 -- charge pips, Star Count) are small squares on top (UI_KIT §11b).
 
@@ -542,7 +542,6 @@ local function newActionButton(
 	sparkChip.BackgroundTransparency = 0
 	sparkChip.TextColor3 = Theme.Cyan
 	sparkChip.ZIndex = 11
-	Widgets.cornerPx(sparkChip, UI.Arcade.corner.chip)
 	Widgets.outline(sparkChip, true)
 	sparkChip.Visible = false
 
@@ -553,7 +552,6 @@ local function newActionButton(
 			local pip = Widgets.frame(toy.button, "Use" .. i, UDim2.fromOffset(11, 11), nil, Theme.White)
 			pip.ZIndex = 6
 			pip.Visible = false
-			Widgets.cornerPx(pip, 2)
 			Widgets.stroke(pip, 2, Theme.Arcade.Ink)
 			usesPips[i] = pip
 		end
@@ -579,7 +577,6 @@ local function newActionButton(
 			local pip = Widgets.frame(toy.button, "Pip" .. i, UDim2.fromOffset(13, 13), nil, Theme.Cyan)
 			pip.Position = UDim2.new(0.5, (i - (Skills.Dodge.charges + 1) / 2) * 17 - 6, 1, 2)
 			pip.ZIndex = 6
-			Widgets.cornerPx(pip, 2)
 			Widgets.stroke(pip, 2, Theme.Arcade.Ink)
 			pips[i] = pip
 		end
@@ -631,7 +628,6 @@ local function wireTouch(b: ActionButton)
 		dot.AnchorPoint = Vector2.new(0.5, 0.5)
 		dot.Visible = false
 		dot.ZIndex = 10
-		Widgets.cornerPx(dot, UI.Arcade.corner.chip)
 		Widgets.outline(dot, true)
 		b.aimDot = dot
 	end
@@ -864,7 +860,7 @@ local function layoutTouch()
 		local half = b.size / 2
 		local pos = UDim2.new(1, b.center.X - half, 1, b.center.Y - half)
 		b.toy.button.Position = pos
-		-- The kit fades its own parts (face, lip, icon, gloss, drain, seconds, lock); the HUD's
+		-- The kit fades its own parts (face, icon, drain, seconds, lock); the HUD's
 		-- extras (Spark chip, pips) follow here.
 		b.view.setOpacity(opacity)
 		b.sparkChip.TextTransparency = soft
@@ -1041,7 +1037,6 @@ local function buildHeroChip()
 		Color3.new(1, 1, 1)
 	)
 	disc.ZIndex = 4
-	Widgets.cornerPx(disc, UI.Arcade.corner.tile)
 	Widgets.outline(disc)
 	paint(disc, function()
 		return Theme.variant("blue")
@@ -1085,7 +1080,6 @@ local function buildParty()
 		)
 		local portrait =
 			Widgets.frame(frame, "Portrait", UDim2.fromOffset(K.PARTY_ROW_H, K.PARTY_ROW_H), nil, Theme.Panel)
-		Widgets.cornerPx(portrait, UI.Arcade.corner.tile)
 		Widgets.outline(portrait, true)
 		local portraitIcon = Widgets.label(portrait, "Icon", "", 20, UDim2.fromScale(1, 1), nil, true)
 		local name = Widgets.label(
@@ -1439,7 +1433,6 @@ local function buildLumi(parent: Frame)
 	)
 	portrait.ZIndex = 4
 	portrait.Rotation = UI.Arcade.window.iconTilt
-	Widgets.cornerPx(portrait, UI.Arcade.corner.tile)
 	Widgets.outline(portrait)
 	paint(portrait, function()
 		return Theme.variant("yellow")
@@ -1513,7 +1506,6 @@ local function buildTravel(parent: Frame)
 	Ui.travelCrystal.AnchorPoint = Vector2.new(0.5, 0.5)
 	Ui.travelCrystal.Rotation = 45
 	Ui.travelCrystal.ZIndex = 41
-	Widgets.cornerPx(Ui.travelCrystal, UI.Arcade.corner.card)
 	Widgets.outline(Ui.travelCrystal)
 	paint(Ui.travelCrystal, function()
 		return Theme.variant("blue")
@@ -1675,11 +1667,9 @@ end
 -- Toast banner (UI_STYLE §6 "Toasts and unlocks"): built once and reused for every toast.
 local function buildToast(host: Frame)
 	local card = Widgets.frame(host, "Toast", UDim2.fromScale(1, 1), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(card, UI.Arcade.corner.window)
 	Widgets.outline(card)
 	Ui.toastFill = Widgets.fill(card, Theme.variant("blue"))
 	Widgets.stripes(card, UI.Arcade.stripeTransparencyBright)
-	Widgets.gloss(card, UI.Arcade.corner.window, 1)
 	Ui.toastIcon = Widgets.icon(
 		card,
 		"Icon",

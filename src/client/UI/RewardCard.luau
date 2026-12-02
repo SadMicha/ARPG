@@ -62,7 +62,6 @@ export type RewardCard = {
 function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 	local variant = opts.variant or "slate"
 	local root = Widgets.frame(parent, opts.name, opts.size, opts.position, Color3.new(1, 1, 1))
-	Widgets.cornerPx(root, A.corner.card)
 	Widgets.outline(root)
 	local gradient = Widgets.fill(root, Theme.card(variant))
 	Widgets.stripes(root, A.stripeTransparencyBright)
@@ -85,7 +84,6 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 		UDim2.new(1, ring * 2 - 2, 1, ring * 2 - 2),
 		UDim2.fromOffset(-ring + 1, -ring + 1)
 	)
-	Widgets.cornerPx(highlight, A.corner.card + ring)
 	Widgets.stroke(highlight, CFG.highlightPx, Theme.Arcade.Highlight)
 	highlight.ZIndex = 12
 
@@ -158,7 +156,6 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 	local dim = Widgets.frame(root, "Dim", UDim2.fromScale(1, 1), nil, Theme.Arcade.Dim)
 	dim.BackgroundTransparency = A.dimTransparency
 	dim.ZIndex = 10
-	Widgets.cornerPx(dim, A.corner.card)
 
 	local footer = Widgets.label(
 		root,
@@ -191,7 +188,6 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 		Theme.Arcade.Trough
 	)
 	chip.ZIndex = 12
-	Widgets.cornerPx(chip, A.corner.chip)
 	Widgets.outline(chip, true)
 	local chipLabel = Widgets.label(chip, "Mark", "", CFG.chipPx - 8, UDim2.fromScale(1, 1), nil, true)
 	chipLabel.ZIndex = 13

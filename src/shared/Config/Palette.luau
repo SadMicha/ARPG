@@ -86,7 +86,6 @@ local Palette = {
 		CoinTop = "#FFE15A", -- the code-drawn coin
 		CoinBottom = "#E99A0B",
 		CoinRim = "#B86A00",
-		ActionLip = "#0B0C10", -- shadow under action buttons
 	},
 
 	-- 7.1 Hero accents

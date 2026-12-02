@@ -104,7 +104,6 @@ export type ArcadeColors = {
 	CoinTop: Color3,
 	CoinBottom: Color3,
 	CoinRim: Color3,
-	ActionLip: Color3,
 }
 Theme.Arcade = {
 	Ink = Color.fromHex(A.Ink),
@@ -133,7 +132,6 @@ Theme.Arcade = {
 	CoinTop = Color.fromHex(A.CoinTop),
 	CoinBottom = Color.fromHex(A.CoinBottom),
 	CoinRim = Color.fromHex(A.CoinRim),
-	ActionLip = Color.fromHex(A.ActionLip),
 } :: ArcadeColors
 
 -- Button / tab / bar variants and card variants: name -> { top, bottom } gradient colors.
@@ -203,16 +201,13 @@ function Theme.strokeFor(textPx: number, title: boolean): number
 	return math.max(UI.Arcade.textStrokeMinPx, textPx * UI.Arcade.textStrokeRatio)
 end
 
--- Vertical light-to-dark shading for tinted buttons and panels (the glossy arcade look without
+-- Vertical light-to-dark shading for tinted buttons and panels (the flat arcade face without
 -- image assets). It multiplies the BackgroundColor3, so setColor keeps working.
 Theme.ShadeTop = Color3.new(1, 1, 1)
 Theme.ShadeBottom = Color3.fromRGB(176, 178, 190)
 
 Theme.ButtonCorner = UI.ButtonCorner
 Theme.StrokePx = UI.ButtonStrokePx
-Theme.BasePx = UI.ButtonBasePx
-Theme.PressDropPx = UI.PressDropPx
-Theme.PressBounce = UI.PressBounce
 
 -- Color-blind presets (05 §7, Palette.ColorBlind): only the reserved colors that collide move;
 -- shapes (▲/▼, rarity markers, crowns) already carry every meaning. Mutates the Theme fields above

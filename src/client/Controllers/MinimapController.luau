@@ -141,7 +141,6 @@ local function outline(name: string, transparency: number, thickness: number): F
 	f.AnchorPoint = Vector2.new(0.5, 0.5)
 	f.ZIndex = 2
 	f.Visible = false
-	Widgets.corner(f, 0.08)
 	Widgets.stroke(f, thickness, Theme.White, transparency)
 	return f
 end
@@ -186,7 +185,6 @@ local function refreshMeter()
 	local count = math.clamp(math.floor(pityAt), 0, 20)
 	for i = #meterSegments + 1, count do
 		local seg = Widgets.frame(meterFrame, "Seg" .. i, UDim2.fromOffset(10, METER_H), nil, legendColor)
-		Widgets.cornerPx(seg, 2)
 		Widgets.stroke(seg, 1)
 		meterSegments[i] = seg
 	end
@@ -512,7 +510,6 @@ local function build()
 	mapFrame = Widgets.frame(root, "Map", UDim2.fromOffset(size, size), nil, Theme.Arcade.Trough)
 	mapFrame.BackgroundTransparency = 0.2
 	mapFrame.ClipsDescendants = true
-	Widgets.cornerPx(mapFrame, UI.Arcade.corner.window)
 	Widgets.outline(mapFrame)
 	Widgets.stripes(mapFrame)
 
@@ -563,7 +560,6 @@ local function build()
 	floorChip.BackgroundTransparency = 0.05
 	floorChip.ZIndex = 10
 	floorChip.Visible = false
-	Widgets.cornerPx(floorChip, UI.Arcade.corner.chip)
 	Widgets.stroke(floorChip, 2, Theme.Arcade.Ink)
 
 	-- Transparent hit area over the map for the long-press ping.

@@ -131,7 +131,6 @@ end
 
 local function makeRow(parent: Instance, name: string, height: number): RowView
 	local frame = Widgets.frame(parent, name, UDim2.new(1, -12, 0, height), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(frame, UI.Arcade.corner.card)
 	Widgets.outline(frame, true)
 	local gradient = Widgets.fill(frame, Theme.card("slate"))
 	Widgets.stripes(frame, UI.Arcade.stripeTransparencyBright)
@@ -141,7 +140,6 @@ local function makeRow(parent: Instance, name: string, height: number): RowView
 	local chip =
 		Widgets.frame(frame, "RankChip", UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4), Theme.Arcade.Trough)
 	chip.ZIndex = 3
-	Widgets.cornerPx(chip, UI.Arcade.corner.chip)
 	Widgets.outline(chip, true)
 	local rank = Widgets.label(frame, "Rank", "", 20, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4), true)
 	rank.ZIndex = 4
@@ -380,7 +378,6 @@ local function build()
 	meRow.frame.Position = UDim2.new(0, 4, 1, -L.ME_H - 4)
 	meRow.frame.Size = UDim2.new(1, -8, 0, L.ME_H)
 	local ring = Widgets.frame(meRow.frame, "Highlight", UDim2.new(1, 8, 1, 8), UDim2.fromOffset(-4, -4))
-	Widgets.cornerPx(ring, UI.Arcade.corner.card)
 	Widgets.stroke(ring, UI.Arcade.card.highlightPx, Theme.Arcade.Highlight)
 	ring.ZIndex = 12
 end

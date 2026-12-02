@@ -482,7 +482,6 @@ local function lookRow(id: string, order: number, owned: boolean)
 	end
 	local row = Widgets.frame(looksFrame, "Look_" .. id, UDim2.new(1, 0, 0, LOOK_H), nil, Theme.Arcade.Trough)
 	row.LayoutOrder = order
-	Widgets.cornerPx(row, UI.Arcade.corner.chip)
 	Widgets.outline(row, true)
 	looksTrove:Add(row)
 	local label = Widgets.label(
@@ -842,7 +841,6 @@ local function build()
 	looksGrid.Visible = false
 
 	detail = Widgets.frame(menu.body, "Detail", UDim2.fromScale(0.4, 1), nil, Theme.Arcade.Trough)
-	Widgets.cornerPx(detail, UI.Arcade.corner.card)
 	Widgets.outline(detail)
 
 	local vp = Instance.new("ViewportFrame")
@@ -865,7 +863,6 @@ local function build()
 	plateLabel.BackgroundTransparency = 0
 	plateLabel.TextColor3 = Theme.Ink
 	Widgets.noStroke(plateLabel)
-	Widgets.cornerPx(plateLabel, UI.Arcade.corner.chip)
 	Widgets.outline(plateLabel, true)
 	plateLabel.Visible = false
 

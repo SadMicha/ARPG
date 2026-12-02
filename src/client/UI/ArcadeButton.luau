@@ -1,7 +1,8 @@
 --!strict
--- ArcadeButton (UI_STYLE §1.3, §4): the fat glossy button in four meanings. green = claim / active,
+-- ArcadeButton (UI_STYLE §1.3, §4): the fat flat button in four meanings. green = claim / active,
 -- yellow = the one big main action, grey = locked or disabled, red = close or danger (blue for a
--- neutral secondary). Built on Widgets.toyButton (gloss, lip, Ink outline, hover grow), plus an
+-- neutral secondary). Built on Widgets.toyButton (one gradient face in one Ink outline, square,
+-- no lip or shadow; press darkens and scales to 96%, hover brightens), plus an
 -- optional price row (coin + number) under the label, an optional icon left of the label and an
 -- optional "!" badge.
 --
@@ -32,7 +33,7 @@ export type Options = {
 	icon: string?, -- Glyphs key or emoji drawn left of the label
 	price: string?, -- shown under the label with a coin ("179"); nil = no price row
 	priceIcon: string?, -- Glyphs key for the price row (default "gold"; "" = no coin, e.g. "R$ 99")
-	round: boolean?, -- legacy flag: v2 buttons are all boxy (use ActionButton for the HUD's square tiles)
+	round: boolean?, -- legacy flag, ignored: every button is square (use ActionButton for the HUD's tiles)
 	badge: boolean?, -- start with the "!" badge visible
 }
 

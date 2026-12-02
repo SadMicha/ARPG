@@ -200,7 +200,6 @@ end
 
 local function makeRow(i: number): RowView
 	local root = Widgets.frame(list, "Row" .. i, UDim2.new(1, -8, 0, L.ROW_H), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(root, UI.Arcade.corner.card)
 	Widgets.outline(root)
 	local gradient = Widgets.fill(root, Theme.card("slate"))
 	Widgets.stripes(root, UI.Arcade.stripeTransparencyBright)
@@ -214,7 +213,6 @@ local function makeRow(i: number): RowView
 		Theme.Arcade.Trough
 	)
 	iconBox.ZIndex = 3
-	Widgets.cornerPx(iconBox, UI.Arcade.corner.chip)
 	Widgets.outline(iconBox, true)
 	local icon = Widgets.icon(iconBox, "Icon", "", 44, UDim2.fromScale(1, 1))
 	icon.root.ZIndex = 4
@@ -266,7 +264,6 @@ local function makeRow(i: number): RowView
 	local dim = Widgets.frame(root, "Dim", UDim2.fromScale(1, 1), nil, Theme.Arcade.Dim)
 	dim.BackgroundTransparency = UI.Arcade.dimTransparency
 	dim.ZIndex = 10
-	Widgets.cornerPx(dim, UI.Arcade.corner.card)
 	local claimed = Widgets.label(root, "Claimed", "", 22, buttonSize, buttonPos, true)
 	claimed.ZIndex = 11
 	claimed.TextWrapped = false

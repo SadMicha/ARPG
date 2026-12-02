@@ -257,7 +257,6 @@ local function rowView(pool: { RowView }, parent: Instance, i: number): RowView
 	end
 	local row = Widgets.frame(parent, "Row" .. i, UDim2.new(1, -8, 0, ROW_H), nil, Theme.Arcade.Trough)
 	row.LayoutOrder = i
-	Widgets.cornerPx(row, UI.Arcade.corner.card)
 	Widgets.outline(row, true)
 	local label = Widgets.label(row, "Text", "", 20, UDim2.new(1, -20, 1, 0), UDim2.fromOffset(12, 0), false)
 	label.TextXAlignment = Enum.TextXAlignment.Left

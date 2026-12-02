@@ -152,13 +152,10 @@ local function newLabel(): Label
 	button.BorderSizePixel = 0
 	button.ClipsDescendants = false
 	button.Parent = gui
-	Widgets.cornerPx(button, UI.Arcade.corner.chip)
 	Widgets.outline(button, true)
 	local rim = Widgets.frame(button, "Rim", UDim2.new(1, -4, 1, -4), UDim2.fromOffset(2, 2))
-	Widgets.cornerPx(rim, UI.Arcade.corner.chip - 2)
 	local stroke = Widgets.stroke(rim, 2)
 	local tab = Widgets.frame(button, "Tab", UDim2.new(0, TAB_W, 1, -8), UDim2.fromOffset(4, 4), Theme.White)
-	Widgets.cornerPx(tab, 3)
 
 	local marker = Widgets.label(
 		button,
@@ -195,7 +192,6 @@ local function newLabel(): Label
 	bubble.Position = UDim2.fromScale(0.5, 0)
 	bubble.BackgroundColor3 = Theme.Arcade.SlateTop
 	bubble.BackgroundTransparency = 0
-	Widgets.cornerPx(bubble, UI.Arcade.corner.chip)
 	Widgets.stroke(bubble, UI.Arcade.outlineSmallPx, Theme.Arcade.Ink)
 	Widgets.fit(bubble, 16)
 	bubble.Visible = false

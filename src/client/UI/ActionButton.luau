@@ -1,8 +1,8 @@
 --!strict
--- ActionButton (UI_STYLE §4 v2, §5 runs): the HUD's square combat button. A chunky tile (4 px
--- corner) with Ink outline, gloss and lip (Widgets.toyButton), the skill icon centered, an optional
--- key chip above it (PC / gamepad), and the cooldown as a dark overlay that drains from the top
--- down with big stroked seconds. Attack = yellow, skills = blue, locked = grey with a lock and the
+-- ActionButton (UI_STYLE §4 v3, §5 runs): the HUD's square combat button. A chunky square tile
+-- with one Ink outline and a flat gradient face, no lip or shadow (Widgets.toyButton), the skill
+-- icon centered, an optional key chip above it (PC / gamepad), and the cooldown as a dark overlay
+-- that drains from the top down with big stroked seconds. Attack = yellow, skills = blue, locked = grey with a lock and the
 -- unlock reason. setCooldown is cheap and allocation-free while the shown second is unchanged, so
 -- the HUD may call it every frame.
 --
@@ -38,7 +38,7 @@ export type Options = {
 }
 
 export type ActionButton = {
-	toy: Widgets.ToyButton, -- face, base, stroke, setPressed (InputController presses it)
+	toy: Widgets.ToyButton, -- face, stroke, setPressed (InputController presses it)
 	button: TextButton,
 	icon: Widgets.IconView,
 	drain: Widgets.Sweep, -- the draining cooldown overlay
@@ -102,7 +102,6 @@ function ActionButton.new(parent: Instance?, opts: Options): ActionButton
 	local lock = Widgets.frame(face, "Lock", UDim2.fromScale(1, 1), nil, Theme.Arcade.Dim)
 	lock.BackgroundTransparency = 0.35
 	lock.ZIndex = 8
-	Widgets.cornerPx(lock, A.corner.button)
 	local lockIcon = Widgets.icon(lock, "Icon", "lock", CFG.lockPx + 4, UDim2.fromScale(1, 0.55))
 	lockIcon.root.ZIndex = 9
 	lockIcon.text.ZIndex = 9
@@ -171,9 +170,6 @@ function ActionButton.new(parent: Instance?, opts: Options): ActionButton
 	end
 
 	-- Base transparencies of the parts that are not fully opaque, captured once.
-	local glossPart = face:FindFirstChild("Gloss")
-	local gloss: Frame? = if glossPart and glossPart:IsA("Frame") then glossPart else nil
-	local glossBase = if gloss then gloss.BackgroundTransparency else 1
 	local drainBase = drain.frame:FindFirstChild("Drain") :: Frame?
 	local drainAlpha = if drainBase then drainBase.BackgroundTransparency else 0
 	local lockAlpha = lock.BackgroundTransparency
@@ -184,15 +180,7 @@ function ActionButton.new(parent: Instance?, opts: Options): ActionButton
 		local fade = 1 - math.clamp(alpha, 0, 1)
 		local soft = fade * 0.6 -- icons, outlines and text stay a little more visible
 		face.BackgroundTransparency = fade
-		toy.base.BackgroundTransparency = fade
 		toy.stroke.Transparency = soft
-		local baseStroke = toy.base:FindFirstChildOfClass("UIStroke")
-		if baseStroke then
-			baseStroke.Transparency = soft
-		end
-		if gloss then
-			gloss.BackgroundTransparency = fadeTo(glossBase, fade)
-		end
 		icon.text.TextTransparency = soft
 		icon.image.ImageTransparency = soft
 		for _, label in { cooldownLabel, lockText } do

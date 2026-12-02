@@ -1,6 +1,8 @@
 --!strict
--- Tabs (UI_STYLE §4): a row of chunky tabs; the active one is green, the others grey. Each tab is
--- an ArcadeButton with an optional icon and a "!" badge. Selecting fires onChanged listeners.
+-- Tabs (UI_STYLE §4): a row of chunky square tabs; the active one is green, the others grey. Each
+-- tab is an ArcadeButton (one gradient face in one Ink outline, no lip, shadow or second ring) with
+-- an optional icon and a "!" badge. Besides the color, inactive tabs dim their label and icon, so
+-- the active tab never relies on hue alone (05 §7). Selecting fires onChanged listeners.
 --
 --   local tabs = Tabs.new(menu.body, { name = "Tabs", tabs = { { id = "bag", text = Text.get("bag") },
 --       { id = "stash", text = Text.get("stash") } }, selected = "bag" })
@@ -16,6 +18,7 @@ local ArcadeButton = require(script.Parent.ArcadeButton)
 
 local CFG = UI.Arcade.tabs
 local MAX_TAB_WIDTH = 240
+local INACTIVE_TEXT = 0.3 -- label/icon transparency of an inactive tab (a non-color cue)
 
 local Tabs = {}
 
@@ -50,14 +53,25 @@ function Tabs.new(parent: Instance?, opts: Options): Tabs
 
 	local n = math.max(1, #opts.tabs)
 	local buttons: { [string]: ArcadeButton.ArcadeButton } = {}
-	local rings: { [string]: Frame } = {}
 	local listeners: { (string) -> () } = {}
 	local current = opts.selected or (opts.tabs[1] and opts.tabs[1].id) or ""
 
 	local function paint()
 		for id, b in buttons do
-			b.setVariant(if id == current then "green" else "grey")
-			rings[id].Visible = id == current
+			local active = id == current
+			b.setVariant(if active then "green" else "grey")
+			local alpha = if active then 0 else INACTIVE_TEXT
+			b.label.TextTransparency = alpha
+			local icon = b.toy.face:FindFirstChild("Icon")
+			if icon then
+				for _, part in icon:GetChildren() do
+					if part:IsA("TextLabel") then
+						part.TextTransparency = alpha
+					elseif part:IsA("ImageLabel") then
+						part.ImageTransparency = alpha
+					end
+				end
+			end
 		end
 	end
 
@@ -87,14 +101,6 @@ function Tabs.new(parent: Instance?, opts: Options): Tabs
 		cap.MinSize = Vector2.new(math.min(CFG.minWidth, MAX_TAB_WIDTH), 0)
 		cap.Parent = b.button
 		buttons[def.id] = b
-		-- Shape cue for the active tab (UI_STYLE §1.5 must not rely on color alone): a thick white
-		-- ring outside the Ink outline. Its own frame, so gamepad selection never repaints it.
-		local ring = Widgets.frame(b.button, "ActiveRing", UDim2.new(1, 6, 1, 6), UDim2.fromOffset(-3, -3))
-		ring.ZIndex = 6
-		Widgets.cornerPx(ring, UI.Arcade.corner.button + 3)
-		Widgets.stroke(ring, 3, Color3.new(1, 1, 1))
-		ring.Visible = false
-		rings[def.id] = ring
 		b.button.Activated:Connect(function()
 			selectTab(def.id)
 		end)

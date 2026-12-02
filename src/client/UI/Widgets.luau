@@ -1,11 +1,13 @@
 --!strict
 -- Small builders for the "Chunky Arcade" UI (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md): Ink
--- outlines on everything, soft 45° stripes, glossy boxy buttons that drop into a darker lip,
--- chunky bars and stroked Montserrat Black text (UI_STYLE v2: 4 px corners, nothing round except
--- badges, coins and the level disc). All UI is built in code (no image assets); icons are emoji
--- or Glyphs until Assets/AssetIds.Icons get real ids. The bigger components (ArcadeButton,
+-- outlines on everything, thin dense 45° stripes, flat square buttons (one vertical gradient inside
+-- one Ink outline: no lip, shadow or gloss), chunky bars and stroked Montserrat Black text
+-- (UI_STYLE v3: square corners, nothing round except badges, coins, the level disc and tiny dots).
+-- All UI is built in code (no image assets); icons are emoji or Glyphs until Assets/AssetIds.Icons
+-- get real ids. The bigger components (ArcadeButton,
 -- RewardCard, IconTile, Tabs, ...) live in their own files next to this one and build on these.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -25,8 +27,8 @@ local Widgets = {}
 
 export type ToyButton = {
 	button: TextButton, -- the hit area (transparent); connect Activated / InputBegan to it
-	face: Frame, -- colored top that moves down on press
-	base: Frame, -- darker block underneath (the toy look)
+	face: Frame, -- the flat gradient face (fills the whole button)
+	base: Frame, -- v3: an invisible no-op kept for old callers (there is no lip any more)
 	label: TextLabel,
 	stroke: UIStroke,
 	setColor: (Color3) -> (),
@@ -34,8 +36,8 @@ export type ToyButton = {
 	setPressed: (boolean) -> (),
 	gradient: UIGradient, -- the face's vertical gradient (tint mode or an exact variant)
 	setVariant: (variant: string) -> (), -- paint with a Theme.variant pair (green/yellow/grey/red/blue)
-	-- Flat (no lip): the face fills the whole button with square corners and the given Ink outline,
-	-- and a press shrinks it a little instead of dropping it (the window banner's built-in X).
+	-- Sets the Ink outline width (the window banner's built-in X uses the 4 px window outline).
+	-- Every button is flat since v3; the name stays for old callers.
 	setFlat: (outlinePx: number) -> (),
 }
 
@@ -105,6 +107,8 @@ function Widgets.fit(label: TextLabel, maxPx: number?)
 	label.TextScaled = true
 end
 
+-- Round corners are only for the few round parts (UI_STYLE §2 v3): the "!" badge, coins, the level
+-- disc and tiny status dots (radius 0.5). Everything else is square and gets no UICorner.
 function Widgets.corner(parent: Instance, radius: number?): UICorner
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(radius or Theme.ButtonCorner, 0)
@@ -112,7 +116,7 @@ function Widgets.corner(parent: Instance, radius: number?): UICorner
 	return c
 end
 
--- Fixed pixel corner (the Arcade kit is boxy: windows 10, cards 8, buttons 10).
+-- Fixed pixel corner. Not used by the kit since v3 (square corners); kept for old callers.
 function Widgets.cornerPx(parent: Instance, px: number): UICorner
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, px)
@@ -126,7 +130,8 @@ function Widgets.stroke(parent: Instance, thickness: number?, color: Color3?, tr
 	s.Color = color or Theme.Ink
 	s.Transparency = transparency or 0
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.LineJoinMode = Enum.LineJoinMode.Round
+	-- Miter keeps the outline's outer corners square (UI_STYLE §2 v3); Round would round them.
+	s.LineJoinMode = Enum.LineJoinMode.Miter
 	s.Parent = parent
 	return s
 end
@@ -166,14 +171,16 @@ function Widgets.fill(surface: GuiObject, pair: Theme.Pair): UIGradient
 	return gradient
 end
 
--- Crisp 45° diagonal stripes (UI_STYLE §1.2) as an overlay under `parent`'s content. The overlay is
--- a clipping frame holding a centered square (so the 45° gradient is never skewed by a wide frame)
--- whose UIGradient switches transparency in hard steps (two keypoints per edge), not a soft wave.
--- The stripe count follows the element's size so small and mid-size parts get about the same
--- pitch; a NumberSequence holds at most 20 keypoints, so very large windows get at most
--- STRIPE_MAX_PERIODS wider bands. ZIndex 0 keeps it under siblings at ZIndex 1+.
-local STRIPE_MAX_PERIODS = 4 -- 2 + 2 × (2 × 4 − 1) = 16 keypoints
+-- Thin, dense 45° diagonal stripes (UI_STYLE §1.2 v3) as an overlay under `parent`'s content. One
+-- UIGradient holds at most 20 keypoints (4 hard-edged stripes), so the overlay is a clipping frame
+-- holding a grid of square tiles, each with a 45° gradient of STRIPE_PERIODS stripes. An even
+-- stripe count makes the bands run on seamlessly from one tile to the next (a step of one tile
+-- moves the gradient by exactly two periods). The grid is sized from the overlay's AbsoluteSize,
+-- rebuilt only when that changes (never per frame), and its tiles are pooled: a resize reuses and
+-- hides tiles instead of making new ones. ZIndex 0 keeps it under siblings at ZIndex 1+.
+local STRIPE_PERIODS = 4 -- 4 × 4 = 16 keypoints per tile
 local STRIPE_EDGE = 0.002
+local SQRT2 = math.sqrt(2)
 local stripeCache: { [string]: NumberSequence } = {}
 local function stripeSequence(transparency: number, periods: number): NumberSequence
 	local key = string.format("%.3f:%d", transparency, periods)
@@ -196,58 +203,146 @@ local function stripeSequence(transparency: number, periods: number): NumberSequ
 	return seq
 end
 
+-- `cornerPx` is ignored since v3 (square corners); it stays for old callers.
 function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: number?): Frame
+	local _ = cornerPx
 	local overlay = Widgets.frame(parent, "Stripes", UDim2.fromScale(1, 1))
 	overlay.ZIndex = 0
 	overlay.Active = false
 	overlay.ClipsDescendants = true
-	local parentCorner = parent:FindFirstChildOfClass("UICorner")
-	if cornerPx then
-		Widgets.cornerPx(overlay, cornerPx)
-	elseif parentCorner then
-		Widgets.corner(overlay, 0).CornerRadius = parentCorner.CornerRadius
-	end
-	-- A square of the larger side × √2, so the diagonal bands reach every corner of the frame.
-	local square = Widgets.frame(overlay, "Square", UDim2.fromScale(1.42, 1.42), nil, Theme.Arcade.Stripe)
-	square.BackgroundTransparency = 0
-	square.AnchorPoint = Vector2.new(0.5, 0.5)
-	square.Position = UDim2.fromScale(0.5, 0.5)
-	square.ZIndex = 0
-	square.Active = false
-	local g = Instance.new("UIGradient")
-	g.Rotation = 45
-	g.Parent = square
-	local alpha = transparency or ARCADE.stripeTransparency
+	local sequence = stripeSequence(transparency or ARCADE.stripeTransparency, STRIPE_PERIODS)
+	local tiles: { Frame } = {}
+	local lastCols, lastRows, lastSide = -1, -1, -1
 	local function fit()
+		local scale = math.max(Scale.get(), 0.01)
 		local size = overlay.AbsoluteSize
-		local wide = size.X >= size.Y
-		square.SizeConstraint = if wide then Enum.SizeConstraint.RelativeXX else Enum.SizeConstraint.RelativeYY
-		-- Pitch in pixels follows the UI scale; the square's side decides how many periods fit.
-		local side = math.max(size.X, size.Y) * 1.42
-		local pitch = ARCADE.stripePitchPx * Scale.get()
-		local periods = math.clamp(math.floor(side / math.max(1, pitch) + 0.5), 1, STRIPE_MAX_PERIODS)
-		g.Transparency = stripeSequence(alpha, periods)
+		if size.X <= 0 or size.Y <= 0 then
+			return
+		end
+		-- Tile side in screen pixels, whole so neighbouring tiles meet without a seam: a square of
+		-- side S with P stripes at 45° has a pitch of S·√2/P across the stripes.
+		local sidePx = math.max(4, math.floor(ARCADE.stripePitchPx * scale * STRIPE_PERIODS / SQRT2 + 0.5))
+		local cols = math.ceil(size.X / sidePx)
+		local rows = math.ceil(size.Y / sidePx)
+		-- Very large areas widen the pitch a little instead of growing past the tile budget.
+		while cols * rows > ARCADE.stripeTileBudget do
+			sidePx = math.floor(sidePx * 1.25 + 1)
+			cols = math.ceil(size.X / sidePx)
+			rows = math.ceil(size.Y / sidePx)
+		end
+		local side = sidePx / scale
+		if cols == lastCols and rows == lastRows and side == lastSide then
+			return
+		end
+		lastCols, lastRows, lastSide = cols, rows, side
+		local count = cols * rows
+		for i = #tiles + 1, count do
+			local tile = Widgets.frame(overlay, "Tile", UDim2.fromOffset(side, side), nil, Theme.Arcade.Stripe)
+			tile.BackgroundTransparency = 0
+			tile.ZIndex = 0
+			tile.Active = false
+			local g = Instance.new("UIGradient")
+			g.Rotation = 45
+			g.Transparency = sequence
+			g.Parent = tile
+			tiles[i] = tile
+		end
+		for i, tile in tiles do
+			if i <= count then
+				local col = (i - 1) % cols
+				local row = (i - 1) // cols
+				tile.Size = UDim2.fromOffset(side, side)
+				tile.Position = UDim2.fromOffset(col * side, row * side)
+				tile.Visible = true
+			else
+				tile.Visible = false
+			end
+		end
 	end
 	fit()
 	overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 	return overlay
 end
 
--- Glossy highlight across the top half of a button face (the shine on arcade buttons).
-function Widgets.gloss(parent: GuiObject, radius: number, zIndex: number): Frame
-	local gloss = Widgets.frame(parent, "Gloss", UDim2.new(1, -8, 0.45, 0), UDim2.fromOffset(4, 3), WHITE)
-	gloss.BackgroundTransparency = ARCADE.glossTransparency
-	gloss.ZIndex = zIndex
-	if radius <= 1 then
-		Widgets.corner(gloss, radius)
-	else
-		Widgets.cornerPx(gloss, math.max(2, radius - 3))
+-- Press and hover feedback for a flat face (UI_STYLE §1.3 v3): a tint layer on `face` darkens it
+-- while pressed and brightens it a little under the mouse (PC), and `scaler` takes the face to
+-- UI.Arcade.pressScale while pressed. Reduced Motion keeps the tint and drops the scaling.
+-- `tintZ` puts the tint over the face's fill and stripes but under its icon and text.
+export type Feedback = {
+	tint: Frame,
+	setPressed: (on: boolean) -> (),
+	setHover: (on: boolean) -> (),
+	flash: () -> (), -- a brief press (gamepad / keyboard activation)
+}
+
+function Widgets.feedback(button: GuiButton, face: GuiObject, scaler: UIScale, tintZ: number): Feedback
+	local tint = Widgets.frame(face, "Tint", UDim2.fromScale(1, 1), nil, WHITE)
+	tint.BackgroundTransparency = 1
+	tint.ZIndex = tintZ
+	tint.Active = false
+	local pressed, hovered = false, false
+	local function apply()
+		if pressed then
+			tint.BackgroundColor3 = Color3.new(0, 0, 0)
+			tint.BackgroundTransparency = ARCADE.pressDarken
+		elseif hovered then
+			tint.BackgroundColor3 = WHITE
+			tint.BackgroundTransparency = ARCADE.hoverBrighten
+		else
+			tint.BackgroundTransparency = 1
+		end
+		local target = if pressed and not reducedMotion then ARCADE.pressScale else 1
+		TweenService:Create(scaler, QUICK, { Scale = target }):Play()
 	end
-	local fade = Instance.new("UIGradient")
-	fade.Rotation = 90
-	fade.Transparency = NumberSequence.new(0, 0.7)
-	fade.Parent = gloss
-	return gloss
+	local function setPressed(on: boolean)
+		if on == pressed then
+			return
+		end
+		pressed = on
+		apply()
+	end
+	local function setHover(on: boolean)
+		if on == hovered then
+			return
+		end
+		hovered = on
+		apply()
+	end
+	local flashId = 0
+	local function flash()
+		if pressed then
+			return
+		end
+		flashId += 1
+		local id = flashId
+		setPressed(true)
+		task.delay(ARCADE.pressFlashSeconds, function()
+			if id == flashId then
+				setPressed(false)
+			end
+		end)
+	end
+	button.MouseButton1Down:Connect(function()
+		flashId += 1
+		setPressed(true)
+	end)
+	button.MouseButton1Up:Connect(function()
+		setPressed(false)
+	end)
+	button.MouseEnter:Connect(function()
+		setHover(true)
+	end)
+	button.MouseLeave:Connect(function()
+		setHover(false)
+		setPressed(false)
+	end)
+	-- Gamepad / keyboard activation has no pointer press: show a brief one.
+	button.Activated:Connect(function()
+		if GuiService.SelectedObject == button then
+			flash()
+		end
+	end)
+	return { tint = tint, setPressed = setPressed, setHover = setHover, flash = flash }
 end
 
 function Widgets.padding(parent: Instance, px: number)
@@ -272,8 +367,8 @@ function Widgets.frame(parent: Instance?, name: string, size: UDim2, position: U
 	return f
 end
 
--- Slate panel (menus, prompt chips, toasts): slate gradient, soft stripes, 4 px Ink outline and
--- the 10 px window corner. Callers may recolor BackgroundColor3; the shade multiplies it.
+-- Slate panel (menus, prompt chips, toasts): slate gradient, thin stripes and a 4 px Ink outline,
+-- square corners. Callers may recolor BackgroundColor3; the shade multiplies it.
 local SLATE_RATIO = Color3.new(
 	Theme.Arcade.SlateBottom.R / math.max(Theme.Arcade.SlateTop.R, 0.01),
 	Theme.Arcade.SlateBottom.G / math.max(Theme.Arcade.SlateTop.G, 0.01),
@@ -283,7 +378,6 @@ local SLATE_RATIO = Color3.new(
 function Widgets.panel(parent: Instance?, name: string, size: UDim2, position: UDim2?): Frame
 	local f = Widgets.frame(parent, name, size, position, Theme.Panel)
 	f.BackgroundTransparency = Theme.PanelTransparency
-	Widgets.cornerPx(f, ARCADE.corner.window)
 	Widgets.outline(f)
 	Widgets.shade(f, SLATE_RATIO)
 	Widgets.stripes(f)
@@ -291,27 +385,16 @@ function Widgets.panel(parent: Instance?, name: string, size: UDim2, position: U
 end
 
 -- Window look for a big panel (menus, the Bag): a blue striped title banner with an Ink line
--- under it and a faint inner light edge. Header and bevel sit at ZIndex 1/3: put header content
--- at ZIndex 2+. Corners are capped at the Arcade window corner (boxy, never pill-shaped).
+-- under it. Square corners, one outline, no bevel or shadow (UI_STYLE v3). The header sits at
+-- ZIndex 1: put header content at ZIndex 2+. `cornerPx` is ignored since v3 (kept for callers).
 function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number): Frame
-	local radius = math.min(cornerPx, ARCADE.corner.window)
-	local panelCorner = panel:FindFirstChildOfClass("UICorner")
-	if panelCorner then
-		panelCorner.CornerRadius = UDim.new(0, radius)
-	end
-	local blue = Theme.variant("blue")
+	local _ = cornerPx
 	local header = Widgets.frame(panel, "Header", UDim2.new(1, 0, 0, headerPx), nil, WHITE)
-	Widgets.cornerPx(header, radius)
-	local headerGradient = Widgets.fill(header, blue)
-	-- Squares off the banner's bottom corners where it meets the body (under the stripes).
-	local fill = Widgets.frame(header, "Fill", UDim2.new(1, 0, 0, radius), UDim2.new(0, 0, 1, -radius), blue.bottom)
-	fill.ZIndex = 0
+	local headerGradient = Widgets.fill(header, Theme.variant("blue"))
 	local stripes = Widgets.stripes(header, ARCADE.stripeTransparencyBright)
 	stripes.ZIndex = 1
 	Widgets.onRepaint(header, function()
-		local pair = Theme.variant("blue")
-		headerGradient.Color = Theme.sequence(pair)
-		fill.BackgroundColor3 = pair.bottom
+		headerGradient.Color = Theme.sequence(Theme.variant("blue"))
 	end)
 	local line = Widgets.frame(
 		panel,
@@ -321,10 +404,6 @@ function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number):
 		Theme.Ink
 	)
 	line.ZIndex = 2
-	local bevel = Widgets.frame(panel, "Bevel", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3))
-	Widgets.cornerPx(bevel, math.max(2, radius - 3))
-	Widgets.stroke(bevel, 2, WHITE, 0.88)
-	bevel.ZIndex = 3
 	return header
 end
 
@@ -379,11 +458,12 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 	return gui, canvas, stopScale
 end
 
--- An arcade button: a glossy face over a darker lip it drops into when pressed, Ink outline, a
--- slight grow on PC hover (UI_STYLE §1.3). Every button is boxy (4 px corner, UI_STYLE §2 v2):
--- `round` is kept for old callers and now means a square tile (the HUD action buttons). `color`
--- tints the face (setColor keeps working); setVariant paints an exact Arcade variant gradient
--- instead. ArcadeButton.new adds price rows and badges on top; ActionButton.new adds cooldowns.
+-- An arcade button (UI_STYLE §1.3 v3): one flat face with a vertical gradient inside one Ink
+-- outline, square corners, no lip, shadow or gloss. A press darkens the face and scales it to 96%
+-- for a moment, PC hover brightens it slightly (Widgets.feedback). `round` is kept for old callers
+-- and means nothing now. `color` tints the face (setColor keeps working); setVariant paints an
+-- exact Arcade variant gradient instead. ArcadeButton.new adds price rows and badges on top;
+-- ActionButton.new adds cooldowns.
 function Widgets.toyButton(
 	parent: Instance?,
 	name: string,
@@ -394,11 +474,7 @@ function Widgets.toyButton(
 	textPx: number,
 	round: boolean?
 ): ToyButton
-	local _ = round -- v2: square tiles only
-	local radius: number = ARCADE.corner.button
-	local function rounded(target: Instance)
-		Widgets.cornerPx(target, ARCADE.corner.button)
-	end
+	local _ = round
 	local button = Instance.new("TextButton")
 	button.Name = name
 	button.Size = size
@@ -409,20 +485,17 @@ function Widgets.toyButton(
 	button.AutoButtonColor = false
 	button.Selectable = true
 
-	local base = Widgets.frame(button, "Base", UDim2.new(1, 0, 1, -Theme.BasePx), UDim2.fromOffset(0, Theme.BasePx))
-	base.BackgroundTransparency = 0
-	base.BackgroundColor3 = Theme.darken(color, 0.45)
-	rounded(base)
-	Widgets.stroke(base)
+	-- No lip any more: `base` stays as an invisible, empty frame so old callers keep working.
+	local base = Widgets.frame(button, "Base", UDim2.fromScale(1, 1))
+	base.Visible = false
 
-	local face = Widgets.frame(button, "Face", UDim2.new(1, 0, 1, -Theme.BasePx), UDim2.new(), color)
+	local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, color)
 	face.ZIndex = 2
-	rounded(face)
 	local stroke = Widgets.stroke(face)
 	local gradient = Widgets.shade(face)
-	Widgets.gloss(face, radius, 2)
-	local bounce = Instance.new("UIScale")
-	bounce.Parent = face
+	local scaler = Instance.new("UIScale")
+	scaler.Parent = face
+	local feedback = Widgets.feedback(button, face, scaler, 2)
 
 	local label = Widgets.label(face, "Label", text, textPx, UDim2.fromScale(1, 1), nil, true)
 	label.ZIndex = 3
@@ -432,62 +505,24 @@ function Widgets.toyButton(
 	inset.PaddingLeft, inset.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
 	inset.Parent = label
 
-	local pressed = false
-	local flatOutline: number? = nil
-	local function setPressed(on: boolean)
-		if on == pressed then
-			return
-		end
-		pressed = on
-		if flatOutline then
-			-- Flat buttons have no lip to drop into: a quick squeeze instead.
-			local target = if on and not reducedMotion then 0.92 else 1
-			TweenService:Create(bounce, QUICK, { Scale = target }):Play()
-			return
-		end
-		local y = if on then Theme.PressDropPx else 0
-		TweenService:Create(face, QUICK, { Position = UDim2.fromOffset(0, y) }):Play()
-		if not on and not reducedMotion then
-			bounce.Scale = 1 + Theme.PressBounce
-			TweenService:Create(bounce, TweenInfo.new(Theme.PressBounce, Enum.EasingStyle.Back), { Scale = 1 }):Play()
-		end
-	end
-
-	button.MouseButton1Down:Connect(function()
-		setPressed(true)
-	end)
-	button.MouseButton1Up:Connect(function()
-		setPressed(false)
-	end)
-	-- PC hover: the button grows a little, so it feels alive under the mouse.
-	button.MouseEnter:Connect(function()
-		if not pressed and not reducedMotion then
-			TweenService:Create(bounce, QUICK, { Scale = ARCADE.hoverGrow }):Play()
-		end
-	end)
-	button.MouseLeave:Connect(function()
-		setPressed(false)
-		TweenService:Create(bounce, QUICK, { Scale = 1 }):Play()
-	end)
+	local outlinePx = Theme.StrokePx
 	button.SelectionGained:Connect(function()
 		stroke.Color = Theme.Cyan
-		stroke.Thickness = 4
+		stroke.Thickness = math.max(4, outlinePx)
 	end)
 	button.SelectionLost:Connect(function()
 		stroke.Color = Theme.Ink
-		stroke.Thickness = flatOutline or Theme.StrokePx
+		stroke.Thickness = outlinePx
 	end)
 
 	local variantName: string? = nil
 	local function paintVariant()
-		local name = variantName
-		if name == nil then
+		local vName = variantName
+		if vName == nil then
 			return
 		end
-		local pair = Theme.variant(name)
 		face.BackgroundColor3 = WHITE
-		gradient.Color = Theme.sequence(pair)
-		base.BackgroundColor3 = Theme.darken(pair.bottom, 0.35)
+		gradient.Color = Theme.sequence(Theme.variant(vName))
 	end
 	local stopRepaint: (() -> ())? = nil
 
@@ -503,22 +538,14 @@ function Widgets.toyButton(
 			variantName = nil
 			face.BackgroundColor3 = c
 			gradient.Color = ColorSequence.new(Theme.ShadeTop, Theme.ShadeBottom)
-			base.BackgroundColor3 = Theme.darken(c, 0.45)
 		end,
 		setText = function(t: string)
 			label.Text = t
 		end,
-		setPressed = setPressed,
-		setFlat = function(outlinePx: number)
-			flatOutline = outlinePx
-			base.Visible = false
-			face.Size = UDim2.fromScale(1, 1)
-			face.Position = UDim2.new()
-			local corner = face:FindFirstChildOfClass("UICorner")
-			if corner then
-				corner.CornerRadius = UDim.new(0, 0)
-			end
-			stroke.Thickness = outlinePx
+		setPressed = feedback.setPressed,
+		setFlat = function(px: number)
+			outlinePx = px
+			stroke.Thickness = px
 		end,
 		setVariant = function(v: string)
 			variantName = v
@@ -538,22 +565,17 @@ export type Bar = {
 	set: (fraction: number, text: string?) -> (),
 }
 
--- Chunky bar (Health, XP, timers): dark trough, Ink outline, glossy striped fill and a white
--- "trail" that catches up (shows chunks of damage). Text is a stroked FredokaOne number.
+-- Chunky bar (Health, XP, timers): dark trough, Ink outline, flat striped fill (no gloss band) and
+-- a white "trail" that catches up (shows chunks of damage). Text is a stroked Montserrat number.
+-- Square corners (UI_STYLE v3).
 function Widgets.bar(parent: Instance?, name: string, size: UDim2, position: UDim2?, color: Color3, textPx: number): Bar
 	local frame = Widgets.frame(parent, name, size, position, Theme.Arcade.Trough)
 	frame.BackgroundTransparency = 0
-	Widgets.cornerPx(frame, ARCADE.corner.card)
 	Widgets.outline(frame, true)
 	local trail = Widgets.frame(frame, "Trail", UDim2.fromScale(1, 1), nil, Theme.White)
-	Widgets.cornerPx(trail, ARCADE.corner.card)
 	local fill = Widgets.frame(frame, "Fill", UDim2.fromScale(1, 1), nil, color)
-	Widgets.cornerPx(fill, ARCADE.corner.card)
 	Widgets.shade(fill)
 	Widgets.stripes(fill, ARCADE.stripeTransparencyBright)
-	local shine = Widgets.frame(fill, "Shine", UDim2.new(1, -6, 0.35, 0), UDim2.fromOffset(3, 2), WHITE)
-	shine.BackgroundTransparency = 0.75
-	Widgets.cornerPx(shine, 4)
 	local text = Widgets.label(frame, "Text", "", textPx, UDim2.fromScale(1, 1), nil, true)
 	text.ZIndex = 3
 	local lastFraction = 1
@@ -579,15 +601,43 @@ function Widgets.bar(parent: Instance?, name: string, size: UDim2, position: UDi
 	return { frame = frame, fill = fill, trail = trail, text = text, set = set }
 end
 
--- Rarity shape marker (plain / dot / dots / star) in the top-left corner of `parent`.
-function Widgets.rarityMarker(parent: Instance, rarity: number, px: number): TextLabel
-	local marker =
-		Widgets.label(parent, "Marker", Theme.RarityMarkerText[rarity] or "", px, UDim2.fromOffset(px * 2, px))
-	marker.TextXAlignment = Enum.TextXAlignment.Left
-	marker.TextColor3 = Theme.rarityColor(rarity)
-	marker.Position = UDim2.fromOffset(4, 2)
-	marker.ZIndex = 4
-	return marker
+-- Rarity shape marker (05 §7: rarity never relies on color alone): small drawn shapes, not text,
+-- so they never grow to the text floor and cover the icon. Common = nothing, Uncommon = one dot,
+-- Rare = two dots (stacked), Legendary = a diamond. Each shape is white with an Ink edge so it
+-- reads on any rarity border. `px` is the shape size (about 8). The caller places `frame`.
+export type RarityMarker = {
+	frame: Frame,
+	set: (rarity: number) -> (),
+}
+
+function Widgets.rarityMarker(parent: Instance, rarity: number, px: number): RarityMarker
+	local gap = 2
+	local frame = Widgets.frame(parent, "RarityMarker", UDim2.fromOffset(px + 4, 2 * px + gap + 4))
+	frame.ZIndex = 4
+	local function shape(name: string, y: number): Frame
+		local f = Widgets.frame(frame, name, UDim2.fromOffset(px, px), UDim2.fromOffset(2, y + 2), WHITE)
+		f.ZIndex = 4
+		Widgets.stroke(f, 1.5, Theme.Arcade.Ink)
+		return f
+	end
+	local dot1 = shape("Dot1", 0)
+	Widgets.corner(dot1, 0.5)
+	local dot2 = shape("Dot2", px + gap)
+	Widgets.corner(dot2, 0.5)
+	local diamond = shape("Diamond", 0)
+	diamond.Rotation = 45
+	-- A rotated square reaches √2 × its side; shrink it so the diamond keeps the dots' footprint.
+	local d = math.max(4, math.floor(px / 1.3))
+	diamond.Size = UDim2.fromOffset(d, d)
+	diamond.Position = UDim2.fromOffset(2 + math.floor((px - d) / 2), 2 + math.floor((px - d) / 2))
+	local function set(r: number)
+		dot1.Visible = r == 2 or r == 3
+		dot2.Visible = r == 3
+		diamond.Visible = r >= 4
+		frame.Visible = r >= 2
+	end
+	set(rarity)
+	return { frame = frame, set = set }
 end
 
 -- Number that counts up over `seconds` (05 §8). Returns a cancel function.
@@ -684,7 +734,7 @@ function Widgets.glow(target: GuiObject, color: Color3?): () -> ()
 		made.Thickness = 5
 		made.Transparency = 0
 		made.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		made.LineJoinMode = Enum.LineJoinMode.Round
+		made.LineJoinMode = Enum.LineJoinMode.Miter
 		made.Parent = target
 		ring = made
 	end
@@ -744,7 +794,6 @@ end
 function Widgets.keyChip(parent: Instance?, name: string, text: string, textPx: number): (Frame, TextLabel)
 	local width = math.max(textPx + 12, #text * textPx * 0.6 + 16)
 	local chip = Widgets.frame(parent, name, UDim2.fromOffset(width, textPx + 12), nil, Theme.Arcade.Trough)
-	Widgets.cornerPx(chip, ARCADE.corner.chip)
 	Widgets.stroke(chip, 2)
 	local l = Widgets.label(chip, "Glyph", text, textPx, UDim2.fromScale(1, 1), nil, true)
 	l.TextColor3 = Theme.Text
@@ -752,8 +801,8 @@ function Widgets.keyChip(parent: Instance?, name: string, text: string, textPx: 
 end
 
 -- Cooldown overlay (UI_STYLE §4 ActionButton): a dark layer over the whole face that drains from
--- the top down as the cooldown runs out, with a thin light edge on its top. Boxy like the button
--- (it copies the parent's corner). The name and API stay from the old radial sweep.
+-- the top down as the cooldown runs out, with a thin light edge on its top. Square like the button.
+-- The name and API stay from the old radial sweep.
 export type Sweep = {
 	frame: Frame,
 	set: (fraction: number) -> (), -- 0 = hidden, 1 = the whole face darkened
@@ -767,12 +816,6 @@ function Widgets.sweep(parent: Instance, color: Color3, transparency: number): S
 	fill.AnchorPoint = Vector2.new(0, 1)
 	fill.BackgroundTransparency = transparency
 	fill.ZIndex = 5
-	local parentCorner = parent:FindFirstChildOfClass("UICorner")
-	if parentCorner then
-		Widgets.corner(fill, 0).CornerRadius = parentCorner.CornerRadius
-	else
-		Widgets.cornerPx(fill, ARCADE.corner.button)
-	end
 	local edge = Widgets.frame(fill, "Edge", UDim2.new(1, 0, 0, 2), nil, WHITE)
 	edge.BackgroundTransparency = 0.55
 	edge.ZIndex = 6
@@ -831,11 +874,10 @@ function Widgets.coin(parent: Instance?, name: string, size: UDim2): Frame
 end
 
 -- A dark inset panel (UI_STYLE §6 Bag: the item grid's well, the blue-slate gear panel). `tone`
--- "blue" gives the blue-slate gradient; default is the near-black Inset. Ink outline, 4 px corner.
+-- "blue" gives the blue-slate gradient; default is the near-black Inset. Ink outline, square.
 function Widgets.inset(parent: Instance?, name: string, size: UDim2, position: UDim2?, tone: string?): Frame
 	local f = Widgets.frame(parent, name, size, position, Theme.Arcade.Inset)
 	f.BackgroundTransparency = 0
-	Widgets.cornerPx(f, ARCADE.corner.card)
 	Widgets.outline(f, true)
 	if tone == "blue" then
 		Widgets.fill(f, { top = Theme.Arcade.InsetBlueTop, bottom = Theme.Arcade.InsetBlueBottom })
@@ -843,7 +885,6 @@ function Widgets.inset(parent: Instance?, name: string, size: UDim2, position: U
 	end
 	-- A faint light edge just inside the outline (the inset look of the references).
 	local edge = Widgets.frame(f, "Edge", UDim2.new(1, -4, 1, -4), UDim2.fromOffset(2, 2))
-	Widgets.cornerPx(edge, math.max(1, ARCADE.corner.card - 2))
 	Widgets.stroke(edge, 1.5, WHITE, 0.9)
 	edge.ZIndex = 0
 	return f

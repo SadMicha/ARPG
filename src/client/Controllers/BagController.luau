@@ -22,7 +22,9 @@
 -- the 3D hero in the middle, the 6 gear ItemSlots in two columns (Weapon, Helmet, Armor | Gloves,
 -- Boots, Charm) and a name plate (name, Lv, Power) with the grey Equip Best button under the hero.
 -- Right: a dark inset well with the 30 Bag ItemSlots (rarity border, ▲/▼ caption, 🔒 marker). The
--- compare card is a small boxy panel over the grid, on the side away from the selected item.
+-- compare card is a square panel over the gear panel (it compares against the worn gear), so the
+-- grid always stays visible on PC and tablets; full-screen phone windows, whose gear panel is too
+-- narrow, float it over the grid on the side away from the selected item.
 
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
@@ -82,6 +84,7 @@ local HERO_MIN = 110
 local PLATE_H = 60
 local BEST_H = 62 -- Equip Best row under the name plate
 local CARD_W = 290
+local CARD_MIN_W = 240 -- the narrowest card that sits over the gear panel (narrower: over the grid)
 local BTN_H = A.minTouchPx
 local ONE_ROW_BELOW = 340 -- a shorter card puts Equip, Lock and Sell in one row
 local PAGE_TAB_W = 52
@@ -161,7 +164,7 @@ type UiRefs = {
 	pageTabs: { ArcadeButton.ArcadeButton },
 }
 
--- The well the compare card floats over (body points), set by the Bag layout.
+-- The gear panel and the well the compare card floats over (body points), set by the Bag layout.
 type Rect = { x: number, y: number, w: number, h: number }
 
 local registry: Types.Registry
@@ -177,6 +180,7 @@ local openListeners: { () -> () } = {}
 
 local isOpenFlag = false
 local wellRect: Rect = { x = 0, y = 0, w = 0, h = 0 }
+local gearRect: Rect = { x = 0, y = 0, w = 0, h = 0 }
 local stashAccess = false -- opened at the Stash station: the Stash tab is offered
 local stashHalf = 0 -- width of one grid column in Stash mode
 local selectedId = 0
@@ -288,10 +292,9 @@ local function stopGlows()
 	end
 end
 
--- A striped Arcade surface: Ink outline, card corner, exact gradient and soft stripes.
+-- A striped Arcade surface: Ink outline, square corners, exact gradient and thin stripes.
 local function surface(parent: Instance, name: string, pair: Theme.Pair, bright: boolean): (Frame, UIGradient)
 	local f = Widgets.frame(parent, name, UDim2.fromScale(1, 1), nil, Theme.White)
-	Widgets.cornerPx(f, A.corner.card)
 	Widgets.outline(f)
 	local g = Widgets.fill(f, pair)
 	Widgets.stripes(f, if bright then A.stripeTransparencyBright else nil)
@@ -303,7 +306,6 @@ local function inset(parent: Instance, name: string): Frame
 	local f = Widgets.frame(parent, name, UDim2.fromScale(1, 1), nil, Theme.Arcade.Trough)
 	f.BackgroundTransparency = 0.2
 	f.ZIndex = 2
-	Widgets.cornerPx(f, A.corner.chip)
 	Widgets.outline(f, true)
 	return f
 end
@@ -485,7 +487,6 @@ local function buildGear(body: Frame)
 	local ring = Widgets.frame(gear, "EquipRing", UDim2.fromOffset(60, 60))
 	ring.AnchorPoint = Vector2.new(0.5, 0.5)
 	ring.ZIndex = 4
-	Widgets.cornerPx(ring, A.corner.tile)
 	Ui.ringStroke = Widgets.stroke(ring, 6, Theme.Arcade.Highlight)
 	ring.Visible = false
 	Ui.equipRing = ring
@@ -510,7 +511,6 @@ local function buildGear(body: Frame)
 	local plate = Widgets.frame(gear, "Plate", UDim2.fromOffset(HERO_W, PLATE_H), nil, Theme.Arcade.Trough)
 	plate.BackgroundTransparency = 0.15
 	plate.ZIndex = 3
-	Widgets.cornerPx(plate, A.corner.chip)
 	Widgets.outline(plate, true)
 	Ui.plate = plate
 	Ui.plateName = Widgets.label(plate, "Name", "", 24, UDim2.new(1, -8, 0, 30), UDim2.fromOffset(4, 2), true)
@@ -587,8 +587,9 @@ local function cardButton(name: string, variant: string, text: string, icon: str
 	})
 end
 
--- The compare card: a small boxy purple item card (slate for worn gear) over the grid with the
--- name, the rarity line, a big ▲/▼ box, Power, the stat lines and Equip / Lock / Sell.
+-- The compare card: a square purple item card (slate for worn gear) over the gear panel (phones:
+-- over the grid) with the name, the rarity line, a big ▲/▼ box, Power, the stat lines and
+-- Equip / Lock / Sell.
 local function buildCard(body: Frame)
 	local card, fill = surface(body, "Compare", Theme.card("purple"), true)
 	Ui.card = card
@@ -644,13 +645,12 @@ local function buildCard(body: Frame)
 	Ui.equip = cardButton("Equip", "green", Text.get("equip"), nil, nil)
 	Ui.equipHighlight = Widgets.frame(Ui.equip.button, "Highlight", UDim2.new(1, 8, 1, 8), UDim2.fromOffset(-4, -4))
 	Ui.equipHighlight.ZIndex = 6
-	Widgets.cornerPx(Ui.equipHighlight, A.corner.button + 2)
 	Widgets.stroke(Ui.equipHighlight, 4, Theme.Arcade.Highlight)
 	Ui.equipHighlight.Visible = false
 	Ui.lock = cardButton("Lock", "grey", Text.get("lockItem"), "lock", nil)
 	Ui.sell = cardButton("Sell", "blue", Text.get("sell"), nil, "0")
 
-	-- The card covers part of the grid; this red square X puts it away.
+	-- The card covers the gear panel (or part of the grid on phones); this red square X puts it away.
 	Ui.cardBack = Widgets.toyButton(
 		card,
 		"Back",
@@ -834,16 +834,24 @@ local function placeButtons(w: number, h: number): number
 	return y
 end
 
--- The card floats over the well, on the side away from the selected item; a well too narrow for
--- two cards gets the card over its whole width (the X puts it away).
+-- PC and tablets: the card covers the gear panel (it compares against the worn gear), so the Bag
+-- grid stays fully visible (UI_STYLE §6, backpack reference). Full-screen phone windows: the card
+-- floats over the well, on the side away from the selected item; a well too narrow for two cards
+-- gets the card over its whole width (the X puts it away).
 local function placeCard()
 	local r = wellRect
 	if r.w <= 0 then
 		return
 	end
+	local g = gearRect
 	local w, h = r.w - 12, r.h - 12
-	local x = r.x + 6
-	if r.w >= 2 * CARD_W then
+	local x, y = r.x + 6, r.y + 6
+	if not Ui.menu.isCompact() and g.w - 12 >= CARD_MIN_W then
+		w = math.min(CARD_W, g.w - 12)
+		h = g.h - 12
+		x = g.x + math.floor((g.w - w) / 2)
+		y = g.y + 6
+	elseif r.w >= 2 * CARD_W then
 		w = CARD_W
 		local leftSide = selectedWorn
 		if not selectedWorn then
@@ -857,7 +865,7 @@ local function placeCard()
 		end
 		x = if leftSide then r.x + 6 else r.x + r.w - CARD_W - 6
 	end
-	Ui.card.Position = UDim2.fromOffset(x, r.y + 6)
+	Ui.card.Position = UDim2.fromOffset(x, y)
 	Ui.card.Size = UDim2.fromOffset(w, h)
 	local boxH = placeButtons(w, h) - 148
 	Ui.statsBox.Size = UDim2.new(1, -20, 0, math.max(0, boxH))
@@ -883,6 +891,7 @@ local function layoutStash(width: number, height: number)
 	placeGrid(Ui.stashGrid, stashCells, cell, half, wellH)
 	Ui.stashHint.Position = UDim2.fromOffset(0, height - HINT_H)
 	wellRect.w = 0
+	gearRect.w = 0
 end
 
 local function layoutBag(width: number, height: number)
@@ -925,6 +934,7 @@ local function layoutBag(width: number, height: number)
 	Ui.well.Size = UDim2.fromOffset(wellW, availH)
 	placeGrid(Ui.grid, cells, fitCell(wellW, availH), wellW, availH)
 	wellRect.x, wellRect.y, wellRect.w, wellRect.h = wellX, y0, wellW, availH
+	gearRect.x, gearRect.y, gearRect.w, gearRect.h = 0, y0, gearW, availH
 	placeCard()
 end
 

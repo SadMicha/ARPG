@@ -97,7 +97,6 @@ function BossBar.new(parent: Instance?, opts: Options): BossBar
 	local disc =
 		Widgets.frame(root, "Portrait", UDim2.fromOffset(CFG.portraitPx, CFG.portraitPx), nil, Color3.new(1, 1, 1))
 	disc.ZIndex = 5
-	Widgets.cornerPx(disc, A.corner.tile) -- a square portrait tile (UI_STYLE §2 v2: boxy)
 	Widgets.outline(disc)
 	Widgets.fill(disc, Theme.card("red"))
 	local portrait =

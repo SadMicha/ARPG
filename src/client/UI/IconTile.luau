@@ -1,15 +1,15 @@
 --!strict
 -- IconTile (UI_STYLE §4, §5): a square slate tile with a big icon, a stroked label over its bottom
 -- edge, an optional red "!" badge and an optional small status line ("Ready!", "Day 3") above it.
--- The whole tile is a button: hover grows it (PC), a press pops it. Used for the hub's left grid,
--- the top-right row and the run's compact column.
+-- The whole tile is a button with a square, flat striped face in one Ink outline (no lip or shadow,
+-- UI_STYLE v3): a press darkens it and scales it to 96%, PC hover brightens it (Widgets.feedback).
+-- Used for the hub's left grid, the top-right row and the run's compact column.
 --
 --   local bag = IconTile.new(column, { name = "Bag", icon = "bag", label = Text.get("bag") })
 --   trove:Connect(bag.button.Activated, openBag)
 --   bag.badge.set(true)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UI = require(Shared.Config.UI)
@@ -20,7 +20,6 @@ local Badge = require(script.Parent.Badge)
 
 local A = UI.Arcade
 local CFG = A.tile
-local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 local IconTile = {}
 
@@ -67,12 +66,12 @@ function IconTile.new(parent: Instance?, opts: Options): IconTile
 	button.LayoutOrder = opts.layoutOrder or 0
 
 	local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.Arcade.SlateTop)
-	Widgets.cornerPx(face, A.corner.tile)
 	local stroke = Widgets.outline(face)
 	local gradient = Widgets.fill(face, { top = Theme.Arcade.SlateTop, bottom = Theme.Arcade.SlateBottom })
 	Widgets.stripes(face)
-	local grow = Instance.new("UIScale")
-	grow.Parent = face
+	local scaler = Instance.new("UIScale")
+	scaler.Parent = face
+	Widgets.feedback(button, face, scaler, 1)
 
 	local icon = Widgets.icon(face, "Icon", opts.icon, math.floor(side * 0.55), UDim2.fromScale(0.72, 0.72))
 	icon.root.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -140,17 +139,6 @@ function IconTile.new(parent: Instance?, opts: Options): IconTile
 	end
 	Widgets.onRepaint(button, paint)
 
-	button.MouseEnter:Connect(function()
-		if not Widgets.isReducedMotion() then
-			TweenService:Create(grow, QUICK, { Scale = A.hoverGrow }):Play()
-		end
-	end)
-	button.MouseLeave:Connect(function()
-		TweenService:Create(grow, QUICK, { Scale = 1 }):Play()
-	end)
-	button.Activated:Connect(function()
-		Widgets.pop(face, 0.08)
-	end)
 	button.SelectionGained:Connect(function()
 		stroke.Color = Theme.Cyan
 	end)

@@ -209,7 +209,6 @@ local function newRow(): Row
 	button.Size = UDim2.new(1, -10, 0, ROW_H)
 	button.Selectable = true
 	local face = Widgets.frame(button, "Face", UDim2.new(1, -4, 1, -6), UDim2.fromOffset(2, 3), Theme.White)
-	Widgets.cornerPx(face, UI.Arcade.corner.card)
 	local stroke = Widgets.outline(face, true)
 	Widgets.fill(face, Theme.card("slate"))
 	Widgets.stripes(face)
@@ -293,7 +292,6 @@ end
 local function buildCard()
 	card = Widgets.frame(menu.body, "Card", UDim2.new(1, -(LIST_W + GAP), 1, 0), UDim2.fromOffset(LIST_W + GAP, 0))
 	card.BackgroundColor3 = Theme.White
-	Widgets.cornerPx(card, UI.Arcade.corner.card)
 	Widgets.outline(card)
 	cardFill = Widgets.fill(card, Theme.card("purple"))
 	Widgets.stripes(card, UI.Arcade.stripeTransparencyBright)
@@ -325,7 +323,6 @@ local function buildCard()
 	)
 	inset.BackgroundTransparency = 0.25
 	inset.ZIndex = 2
-	Widgets.cornerPx(inset, UI.Arcade.corner.chip)
 	Widgets.outline(inset, true)
 	statsBox = inset
 	cardStats = Widgets.label(inset, "Stats", "", 19, UDim2.new(1, -16, 1, -8), UDim2.fromOffset(8, 4), false)

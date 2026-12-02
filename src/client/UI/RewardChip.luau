@@ -43,10 +43,8 @@ function RewardChip.new(parent: Instance?, opts: Options): RewardChip
 	local side = opts.size or CFG.size
 	local root = Widgets.frame(parent, opts.name, UDim2.fromOffset(side, side), opts.position, Theme.Arcade.Ink)
 	root.LayoutOrder = opts.layoutOrder or 0
-	Widgets.cornerPx(root, A.corner.chip)
 
 	local inner = Widgets.frame(root, "Inner", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3), Color3.new(1, 1, 1))
-	Widgets.cornerPx(inner, A.corner.chip - 2)
 	Widgets.fill(inner, { top = Theme.Arcade.SlateTop, bottom = Theme.Arcade.SlateBottom })
 	local frameStroke = Widgets.stroke(inner, A.outlineSmallPx, Theme.Arcade.ChipGold)
 

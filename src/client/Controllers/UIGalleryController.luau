@@ -1,6 +1,7 @@
 --!strict
 -- Studio-only visual check for the Chunky Arcade kit (docs/tech/UI_KIT.md): every component and
--- variant on one scrollable screen (v2: boxy shapes, Montserrat, CurrencyBar, ItemSlot,
+-- variant on one scrollable screen (v3: square shapes, flat faces with no lip or shadow, thin tiled
+-- stripes, a pressed button, drawn rarity markers, Montserrat, CurrencyBar, ItemSlot,
 -- ActionButton), plus a "Window" button that opens a sample Menu window. It is
 -- built only in Studio while the local player has the attribute UIGallery = true (set it in the
 -- Explorer or the command bar: game.Players.LocalPlayer:SetAttribute("UIGallery", true)); turning
@@ -189,6 +190,15 @@ local function build(t: Trove.Trove)
 	})
 	disabled.setEnabled(false)
 	disabled.button.LayoutOrder = 12
+	-- The pressed look (UI_STYLE §1.3 v3): darker face at 96%, held here for a visual check.
+	local pressed = ArcadeButton.new(buttons, {
+		name = "Pressed",
+		size = UDim2.fromOffset(150, 66),
+		variant = "green",
+		text = DEMO.claim,
+	})
+	pressed.toy.setPressed(true)
+	pressed.button.LayoutOrder = 14
 	local round = ArcadeButton.new(buttons, {
 		name = "Round",
 		size = UDim2.fromOffset(80, 84),
@@ -225,6 +235,8 @@ local function build(t: Trove.Trove)
 	Widgets.inset(insets, "GearPanel", UDim2.fromOffset(260, 140), nil, "blue").LayoutOrder = 1
 	Widgets.inset(insets, "GridWell", UDim2.fromOffset(260, 140)).LayoutOrder = 2
 	Widgets.coin(insets, "Coin", UDim2.fromOffset(64, 64)).LayoutOrder = 3
+	-- A slate window panel: the tiled stripe overlay at the window pitch (UI_STYLE §1.2 v3).
+	Widgets.panel(insets, "StripedPanel", UDim2.fromOffset(260, 140)).LayoutOrder = 4
 
 	-- ActionButton: attack, skills, cooldown, locked, key chips
 	heading(scroll, DEMO.sections[11], nextOrder())

@@ -1,18 +1,21 @@
 --!strict
--- ItemSlot (UI_STYLE §4 v2, §6 Bag): the Bag / gear slot. A dark square with a thick
--- rarity-colored border, the item icon centered, a short stroked caption along the bottom
--- ("▲42", a stat or the slot name; it may overhang the border so it never clips on phones) and an optional stroked marker top-right ("x2", "🔒"). The
--- rarity shape marker (●, ●●, ★) sits top-left, so rarity never relies on color alone (05 §7).
+-- ItemSlot (UI_STYLE §4 v3, §6 Bag): the Bag / gear slot. A square dark face with a thick
+-- rarity-colored border inside one Ink edge (square corners, no light band or shadow), the item
+-- icon centered, a short stroked caption along the bottom ("▲42", a stat or the slot name; it may
+-- overhang the border so it never clips on phones) and an optional stroked marker top-right ("x2",
+-- "🔒"). The rarity shape marker (a drawn dot, two dots or a diamond, about 8 px) sits on the
+-- top-left border corner, outside the icon's box, so rarity never relies on color alone (05 §7)
+-- and never covers the icon.
 -- States: item (setItem), empty gear slot (setEmpty: grey frame, faded slot icon), locked
 -- (setLocked: dark grey, lock icon and the unlock reason) and selected (a white inner frame).
--- The whole slot is a button. Pool slots in grids and re-set them; every setter is cheap.
+-- The whole slot is a button: a press darkens and scales it to 96%, PC hover brightens it. Pool
+-- slots in grids and re-set them; every setter is cheap.
 --
 --   local slot = ItemSlot.new(grid, { name = "Slot1", layoutOrder = 1 })
 --   slot.setItem(Glyphs.SlotIcon.Weapon, item.rarity, Theme.deltaShort(delta))
 --   trove:Connect(slot.button.Activated, function() showCompare(item) end)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UI = require(Shared.Config.UI)
@@ -24,7 +27,6 @@ local Scale = require(script.Parent.Scale)
 
 local A = UI.Arcade
 local CFG = A.slot
-local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 local ItemSlot = {}
 
@@ -44,7 +46,7 @@ export type ItemSlot = {
 	icon: Widgets.IconView,
 	caption: TextLabel,
 	marker: TextLabel, -- top-right ("x2", "🔒")
-	rarityMarker: TextLabel, -- top-left shape (●, ●●, ★)
+	rarityMarker: Widgets.RarityMarker, -- top-left drawn shape (dot, two dots, diamond)
 	badge: Badge.Badge, -- "!" for a new item (hidden by default)
 	setItem: (icon: string, rarity: number, caption: string?, captionColor: Color3?) -> (),
 	setEmpty: (slotIcon: string, caption: string?) -> (),
@@ -70,27 +72,19 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 	-- Three nested squares (no strokes, so the widths are exact): the Ink edge, the thick rarity
 	-- border inside it, and the dark face inside that.
 	local ink = Widgets.frame(button, "Ink", UDim2.fromScale(1, 1), nil, Theme.Arcade.Ink)
-	Widgets.cornerPx(ink, A.corner.tile)
 	local o = A.outlineSmallPx -- the same Ink token as every other small kit part (UI_STYLE §1.1)
 	local border =
 		Widgets.frame(ink, "Border", UDim2.new(1, -o * 2, 1, -o * 2), UDim2.fromOffset(o, o), Theme.rarityColor(1))
-	Widgets.cornerPx(border, math.max(1, A.corner.tile - 1))
 	local b = CFG.borderPx
 	local face =
 		Widgets.frame(border, "Face", UDim2.new(1, -b * 2, 1, -b * 2), UDim2.fromOffset(b, b), Theme.Arcade.SlotFill)
-	Widgets.cornerPx(face, 2)
-	Widgets.stroke(face, 1.5, Theme.Arcade.Ink, 0.2)
-	-- Soft top light so the dark square is not flat.
-	local light = Widgets.frame(face, "Light", UDim2.fromScale(1, 0.5), nil, Color3.new(1, 1, 1))
-	light.BackgroundTransparency = 0.94
-	Widgets.cornerPx(light, math.max(1, A.corner.tile - 1))
-	local grow = Instance.new("UIScale")
-	grow.Parent = ink
+	local scaler = Instance.new("UIScale")
+	scaler.Parent = ink
+	Widgets.feedback(button, face, scaler, 1)
 
 	local inset = CFG.selectedPx + 2
 	local inner =
 		Widgets.frame(face, "Selected", UDim2.new(1, -inset * 2, 1, -inset * 2), UDim2.fromOffset(inset, inset))
-	Widgets.cornerPx(inner, 2)
 	local innerStroke = Widgets.stroke(inner, CFG.selectedPx, Theme.Text)
 	inner.ZIndex = 5
 	inner.Visible = false
@@ -133,7 +127,10 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 	marker.ZIndex = 4
 	Widgets.fit(marker, marker.TextSize)
 
-	local rarityMarker = Widgets.rarityMarker(face, 1, CFG.markerPx - 4)
+	-- On the Ink edge and rarity border at the top-left corner: the icon's box starts further in
+	-- (it is 66% of the face, centered), so the shapes never cover the icon at any slot size.
+	local rarityMarker = Widgets.rarityMarker(ink, 1, CFG.rarityPx)
+	rarityMarker.frame.Position = UDim2.fromOffset(0, 0)
 
 	local badge = Badge.new(button, { size = 24 })
 
@@ -158,9 +155,7 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 		setIconAlpha(0)
 		face.BackgroundColor3 = Theme.Arcade.SlotFill
 		border.BackgroundColor3 = Theme.rarityColor(rarity)
-		rarityMarker.Text = Theme.RarityMarkerText[rarity] or ""
-		rarityMarker.TextColor3 = Theme.rarityColor(rarity)
-		rarityMarker.Visible = true
+		rarityMarker.set(rarity)
 		setCaption(text, color)
 	end
 	local function setEmpty(slotIcon: string, text: string?)
@@ -173,7 +168,7 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 		setIconAlpha(CFG.emptyIconAlpha)
 		face.BackgroundColor3 = Theme.Arcade.SlotFill
 		border.BackgroundColor3 = Theme.Arcade.SlotEmpty
-		rarityMarker.Visible = false
+		rarityMarker.set(1)
 		setCaption(text, Theme.Disabled)
 		setMarker(nil)
 	end
@@ -183,23 +178,12 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 		setIconAlpha(0.2)
 		face.BackgroundColor3 = Theme.Arcade.SlotLocked
 		border.BackgroundColor3 = Theme.darken(Theme.Arcade.SlotEmpty, 0.35)
-		rarityMarker.Visible = false
+		rarityMarker.set(1)
 		setCaption(reason, Theme.Text)
 		setMarker(nil)
 	end
 	setEmpty("", nil)
 
-	button.MouseEnter:Connect(function()
-		if not Widgets.isReducedMotion() then
-			TweenService:Create(grow, QUICK, { Scale = A.hoverGrow }):Play()
-		end
-	end)
-	button.MouseLeave:Connect(function()
-		TweenService:Create(grow, QUICK, { Scale = 1 }):Play()
-	end)
-	button.Activated:Connect(function()
-		Widgets.pop(ink, 0.06)
-	end)
 	-- Gamepad focus: the Ink edge turns cyan (the rarity border stays the rarity color).
 	button.SelectionGained:Connect(function()
 		ink.BackgroundColor3 = Theme.Cyan

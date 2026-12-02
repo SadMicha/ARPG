@@ -995,7 +995,6 @@ local function buildHubView()
 	local info = Widgets.frame(scroll, "Info", UDim2.new(1, -8, 0, INFO_H), nil, Theme.Arcade.Trough)
 	infoFrame = info
 	info.LayoutOrder = 4
-	Widgets.cornerPx(info, UI.Arcade.corner.card)
 	Widgets.outline(info, true)
 	infoName = Widgets.label(info, "Name", "", 26, UDim2.new(1, -20, 0, 32), UDim2.fromOffset(10, 4), true)
 	infoName.TextXAlignment = Enum.TextXAlignment.Left
@@ -1009,7 +1008,6 @@ local function buildHubView()
 	climbFrame = Widgets.frame(scroll, "Climb", UDim2.new(1, -8, 0, CLIMB_H), nil, Color3.new(1, 1, 1))
 	climbFrame.LayoutOrder = 3
 	climbFrame.Visible = false
-	Widgets.cornerPx(climbFrame, UI.Arcade.corner.card)
 	Widgets.outline(climbFrame)
 	local climbFill = Widgets.fill(climbFrame, Theme.card("purple"))
 	Widgets.stripes(climbFrame, UI.Arcade.stripeTransparencyBright)

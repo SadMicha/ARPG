@@ -248,7 +248,6 @@ local function buildDetail(order: number)
 	local inset = Widgets.frame(column, "DetailBox", UDim2.new(1, -8, 0, 64), nil, Theme.Arcade.Trough)
 	inset.LayoutOrder = order
 	inset.BackgroundTransparency = 0.2
-	Widgets.cornerPx(inset, UI.Arcade.corner.card)
 	Widgets.outline(inset, true)
 	detail = Widgets.label(inset, "Detail", "", 19, UDim2.new(1, -16, 1, -8), UDim2.fromOffset(8, 4), false)
 	detail.TextXAlignment = Enum.TextXAlignment.Left
@@ -604,7 +603,6 @@ function HeroPickerController.Init(reg: Types.Registry)
 	}, trove)
 	-- The turning hero stands on a red striped hero card (CardRed).
 	stage = Widgets.frame(menu.body, "Stage", UDim2.new(0, VIEW_W, 1, 0), nil, Theme.White)
-	Widgets.cornerPx(stage, UI.Arcade.corner.card)
 	Widgets.outline(stage)
 	local stageFill = Widgets.fill(stage, Theme.card("red"))
 	Widgets.stripes(stage, UI.Arcade.stripeTransparencyBright)

@@ -42,7 +42,6 @@ function HeroCard.build(canvas: Frame): View
 	frame.Position = UDim2.fromScale(0.5, 0.5)
 	frame.Active = true
 	frame.Visible = false
-	Widgets.cornerPx(frame, A.corner.window)
 	Widgets.outline(frame)
 	local fill = Widgets.fill(frame, Theme.card("red"))
 	Widgets.stripes(frame, A.stripeTransparencyBright)
@@ -91,7 +90,6 @@ function HeroCard.build(canvas: Frame): View
 	-- "Good first pick" chip: green = the recommended, claimable choice.
 	local ribbon = Widgets.frame(frame, "Ribbon", UDim2.fromOffset(180, 32), UDim2.new(1, -196, 0, 90), Theme.White)
 	ribbon.ZIndex = 3
-	Widgets.cornerPx(ribbon, A.corner.chip)
 	Widgets.outline(ribbon, true)
 	local ribbonFill = Widgets.fill(ribbon, Theme.variant("green"))
 	local ribbonText = Widgets.label(ribbon, "Text", "", 18, UDim2.fromScale(1, 1), nil, true)
@@ -106,7 +104,6 @@ function HeroCard.build(canvas: Frame): View
 		Widgets.frame(frame, "Fantasy", UDim2.new(1, -32, 0, 92), UDim2.fromOffset(16, 130), Theme.Arcade.Trough)
 	inset.BackgroundTransparency = 0.25
 	inset.ZIndex = 2
-	Widgets.cornerPx(inset, A.corner.card)
 	Widgets.outline(inset, true)
 	local fantasy = Widgets.label(inset, "Text", "", 22, UDim2.new(1, -20, 1, -8), UDim2.fromOffset(10, 4), false)
 	fantasy.ZIndex = 3

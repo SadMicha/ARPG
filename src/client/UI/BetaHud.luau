@@ -80,7 +80,6 @@ end
 local function banner(card: Frame, height: number): Frame
 	local b = Widgets.frame(card, "Banner", UDim2.new(1, 0, 0, height), nil, Color3.new(1, 1, 1))
 	b.ZIndex = 2
-	Widgets.cornerPx(b, UI.Arcade.corner.window)
 	Widgets.outline(b)
 	local fill = Widgets.fill(b, Theme.variant("blue"))
 	Widgets.onRepaint(b, function()
@@ -123,7 +122,7 @@ function BetaHud.new(hud: Frame, overlay: Frame, trove: Trove.Trove, playSound: 
 	-- Lantern chip: on the level/XP line next to the Health bar so "you are stronger" reads where
 	-- Health is (the HUD places it with placeLantern).
 	local lanternChip = chip(hud, "Lantern", UDim2.fromOffset(44, 44), UDim2.fromOffset(EDGE + 352, EDGE - 6))
-	-- A square chip like every other HUD chip (UI_STYLE §2 v2: no circles but badges and coins).
+	-- A square chip like every other HUD chip (UI_STYLE §2 v3: no circles but badges and coins).
 	local lanternImage = AssetIds.content((AssetIds.Images :: any)[Lantern.Icon])
 	if lanternImage then
 		local img = Instance.new("ImageLabel")

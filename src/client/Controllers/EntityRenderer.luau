@@ -369,9 +369,6 @@ local function newData(typeId: number, radius: number): ModelData
 	hpBack.BorderSizePixel = 0
 	hpBack.Visible = false
 	hpBack.Parent = plate
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(UI.ButtonCorner, 0)
-	corner.Parent = hpBack
 
 	local hpFill = Instance.new("Frame")
 	hpFill.Name = "Fill"
@@ -379,9 +376,6 @@ local function newData(typeId: number, radius: number): ModelData
 	hpFill.BackgroundColor3 = Color.fromHex(Palette.Text)
 	hpFill.BorderSizePixel = 0
 	hpFill.Parent = hpBack
-	local fillCorner = Instance.new("UICorner")
-	fillCorner.CornerRadius = UDim.new(UI.ButtonCorner, 0)
-	fillCorner.Parent = hpFill
 
 	return {
 		typeId = typeId,

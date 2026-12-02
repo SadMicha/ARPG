@@ -238,7 +238,6 @@ local function build()
 
 	-- The hero stands on a red striped hero card (CardRed); its outline turns Founder / Supporter.
 	local left = Widgets.frame(menu.body, "Hero", UDim2.new(0.36, -GAP, 1, 0), nil, Theme.White)
-	Widgets.cornerPx(left, UI.Arcade.corner.card)
 	frameStroke = Widgets.outline(left)
 	local leftFill = Widgets.fill(left, Theme.card("red"))
 	Widgets.stripes(left, UI.Arcade.stripeTransparencyBright)
@@ -248,7 +247,6 @@ local function build()
 	local plate = Widgets.frame(left, "Plate", UDim2.new(1, -12, 0, 90), UDim2.new(0, 6, 1, -96), Theme.Arcade.Trough)
 	plate.BackgroundTransparency = 0.2
 	plate.ZIndex = 2
-	Widgets.cornerPx(plate, UI.Arcade.corner.chip)
 
 	local vp = Instance.new("ViewportFrame")
 	vp.Name = "Viewport"
@@ -285,7 +283,6 @@ local function build()
 	for i, slot in Protocol.GearSlots do
 		local card = Widgets.frame(right, "Gear_" .. slot, UDim2.new(), nil, Theme.White)
 		card.LayoutOrder = i
-		Widgets.cornerPx(card, UI.Arcade.corner.card)
 		Widgets.outline(card, true)
 		Widgets.fill(card, Theme.card("slate"))
 		Widgets.stripes(card)

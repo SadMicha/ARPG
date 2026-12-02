@@ -1,5 +1,5 @@
 --!strict
--- StageTrack (UI_STYLE §4, §5): the room or floor track at the top center of a run. A small square node
+-- StageTrack (UI_STYLE §4, §5): the room or floor track at the top center of a run. A small round node
 -- for the previous step · · · a big node for the current one · · · a small node for the next, each
 -- with its number underneath. The first step hides the left node, the last hides the right one.
 --
@@ -40,14 +40,14 @@ type Node = { root: Frame, icon: Widgets.IconView, number: TextLabel }
 local function node(parent: Instance, name: string, px: number, numberPx: number, order: number): Node
 	local holder = Widgets.frame(parent, name, UDim2.fromOffset(px, px + numberPx * 0.6))
 	holder.LayoutOrder = order
-	-- Boxy node (UI_STYLE §2 v2: only badges, coins and the level disc are round).
+	-- Round node, as in the reference stage track (UI_STYLE v3: the references win).
 	local circle = Widgets.frame(holder, "Circle", UDim2.fromOffset(px, px), nil, Color3.new(1, 1, 1))
-	Widgets.cornerPx(circle, A.corner.tile)
+	Widgets.corner(circle, 0.5)
 	Widgets.outline(circle, px < CFG.bigNode)
 	Widgets.fill(circle, { top = Theme.Arcade.SlateTop, bottom = Theme.Arcade.SlateBottom })
 	-- A white ring just inside the Ink outline (a slightly smaller frame carries it).
 	local inner = Widgets.frame(circle, "Inner", UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4))
-	Widgets.cornerPx(inner, 2)
+	Widgets.corner(inner, 0.5)
 	Widgets.stroke(inner, if px >= CFG.bigNode then 4 else 3, Theme.Text, 0.15)
 	local icon = Widgets.icon(circle, "Icon", "room", math.floor(px * 0.5), UDim2.fromScale(0.7, 0.7))
 	icon.root.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -77,6 +77,7 @@ local function dots(parent: Instance, name: string, order: number): Frame
 	list.Parent = row
 	for i = 1, CFG.dots do
 		local dot = Widgets.frame(row, "Dot" .. i, UDim2.fromOffset(7, 7), nil, Theme.Text)
+		Widgets.corner(dot, 0.5)
 		Widgets.stroke(dot, 1.5)
 	end
 	return row

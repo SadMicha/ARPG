@@ -269,7 +269,6 @@ end
 local function rowFrame(parent: Instance, order: number, height: number, name: string): (Frame, TextLabel)
 	local frame = Widgets.frame(parent, "Row" .. order, UDim2.new(1, -12, 0, height), nil, Theme.Arcade.Trough)
 	frame.LayoutOrder = order
-	Widgets.cornerPx(frame, UI.Arcade.corner.card)
 	Widgets.outline(frame, true)
 	local label =
 		Widgets.label(frame, "Name", name, 22, UDim2.new(0.55, -14, 0, ROW_H - 4), UDim2.fromOffset(14, 2), true)
@@ -346,7 +345,6 @@ local function buildSteps(parent: Instance, order: number, row: Row): RowView
 		step.LayoutOrder = i
 		step.BackgroundColor3 = Color3.new(1, 1, 1)
 		step.BorderSizePixel = 0
-		Widgets.cornerPx(step, UI.Arcade.corner.chip)
 		Widgets.outline(step, true)
 		local fill = Widgets.fill(step, Theme.variant("grey"))
 		step.Parent = track
@@ -467,7 +465,6 @@ local function addKeys(parent: Instance, order: number): number
 	local box = Widgets.frame(parent, "Keys", UDim2.new(1, -12, 0, 0), nil, Theme.Arcade.Trough)
 	box.AutomaticSize = Enum.AutomaticSize.Y
 	box.LayoutOrder = order
-	Widgets.cornerPx(box, UI.Arcade.corner.card)
 	Widgets.outline(box, true)
 	Widgets.padding(box, 12)
 	local layout = Instance.new("UIListLayout")
