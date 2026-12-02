@@ -35,18 +35,10 @@ local Palette = {
 	Text = "#FFFFFF",
 	TextOnParchment = "#1B1F3B",
 	Disabled = "#8A8FB0",
-	-- Chunky simulator-style UI (owner references, 2026-12-01): deep navy windows, a bright
-	-- glossy header bar, darker inner slots. The accent is NOT red: red means danger in this game
-	-- (06 §1 color rules), so menus must not teach "red = press me". Change UIAccent to recolor
-	-- every window header.
-	UIAccent = "#5A4BFF", -- Prism Indigo: window header bars, primary actions
-	UIPanel = "#232A52", -- window body (deep navy)
-	UIPanelDark = "#161B3A", -- slots, strips, bar backs inside a window
-	UILight = "#F3F5F9", -- the close X and secondary (white) buttons
-	Pill = "#161B3A", -- HUD currency pill body
-	-- Header bars for screens that should feel special at a glance (never red: see UIAccent).
-	UIHeaderShop = "#E8459B", -- Bubblegum Pink
-	UIHeaderGift = "#1FB5A4", -- Gift Teal
+	-- Menu header banner and the HUD currency pill (UI polish, 2026-12-01): a brighter royal blue on
+	-- the night panel so every menu reads as "a window" at a glance, like top Roblox games.
+	MenuHeader = "#4A5BE0",
+	Pill = "#1B1F3B", -- currency pill body (Ink), with the coin overlapping its left edge
 
 	-- "Chunky Arcade" 2D UI (docs/tech/UI_STYLE.md §2). Client UI reads these through Theme.Arcade;
 	-- the 3D world keeps the Ink / Parchment neutrals above. Top/Bottom pairs are vertical gradients.
