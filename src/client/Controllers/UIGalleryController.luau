@@ -2,8 +2,10 @@
 -- Studio-only visual check for the Chunky Arcade kit (docs/tech/UI_KIT.md): every component and
 -- variant on one scrollable screen (v3: square shapes, flat faces with no lip or shadow, thin tiled
 -- stripes, a pressed button, drawn rarity markers, Montserrat, CurrencyBar, ItemSlot,
--- ActionButton; v3.1: the slate / hud / bare IconTile styles and the blue-slate "row" card), plus a
--- "Window" button that opens a sample Menu window. It is
+-- ActionButton; v3.1: the slate / hud / bare IconTile styles and the blue-slate "row" card; v3.2:
+-- the painted bottom band on every button variant, the tabs, the ActionButtons, the tint-mode toy
+-- button and the sample window's banner and X), plus a "Window" button that opens a sample Menu
+-- window. It is
 -- built only in Studio while the local player has the attribute UIGallery = true (set it in the
 -- Explorer or the command bar: game.Players.LocalPlayer:SetAttribute("UIGallery", true)); turning
 -- the attribute off destroys it again. Never runs in a live server.

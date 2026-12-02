@@ -1,7 +1,7 @@
 --!strict
 -- Small builders for the "Chunky Arcade" UI (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md): Ink
--- outlines on everything, thin dense 45° stripes, flat square buttons (one vertical gradient inside
--- one Ink outline: no lip, shadow or gloss), chunky bars and stroked Montserrat ExtraBold text
+-- outlines on everything, fine 45° stripes, square buttons (one vertical gradient inside one Ink
+-- outline with a painted darker bottom band: no offset lip, outer shadow or gloss), chunky bars and stroked Montserrat ExtraBold text
 -- (UI_STYLE v3: square corners, nothing round except badges, coins, the level disc and tiny dots).
 -- All UI is built in code (no image assets); icons are emoji or Glyphs until Assets/AssetIds.Icons
 -- get real ids. The bigger components (ArcadeButton,
@@ -27,7 +27,7 @@ local Widgets = {}
 
 export type ToyButton = {
 	button: TextButton, -- the hit area (transparent); connect Activated / InputBegan to it
-	face: Frame, -- the flat gradient face (fills the whole button)
+	face: Frame, -- the gradient face (fills the whole button; the bottom band is painted inside)
 	base: Frame, -- v3: an invisible no-op kept for old callers (there is no lip any more)
 	label: TextLabel,
 	stroke: UIStroke,
@@ -36,9 +36,18 @@ export type ToyButton = {
 	setPressed: (boolean) -> (),
 	gradient: UIGradient, -- the face's vertical gradient (tint mode or an exact variant)
 	setVariant: (variant: string) -> (), -- paint with a Theme.variant pair (green/yellow/grey/red/blue)
-	-- Sets the Ink outline width (the window banner's built-in X uses the 4 px window outline).
-	-- Every button is flat since v3; the name stays for old callers.
+	-- Sets the Ink outline width (the window banner's built-in X uses the window outline).
+	-- The name stays for old callers.
 	setFlat: (outlinePx: number) -> (),
+	band: Band, -- the bottom band painted inside the face (v3.2)
+}
+
+-- The bottom band (UI_STYLE §1.3 v3.2): a darker band of the face's hue along its bottom and a thin
+-- lighter line on the band's top edge, both painted inside the face (no stroke, no outer shadow).
+export type Band = {
+	frame: Frame, -- the darker band
+	line: Frame, -- the 2 px lighter line between the face and the band
+	paint: (colors: Theme.Band) -> (),
 }
 
 local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -264,6 +273,26 @@ function Widgets.stripes(parent: GuiObject, transparency: number?, cornerPx: num
 	return overlay
 end
 
+-- The bottom band inside `face` (UI_STYLE §1.3 v3.2): UI.Arcade.bandRatio of the face's height,
+-- anchored to its bottom (so it follows any resize, the banner's phone height included), with the
+-- bandLinePx lighter line on its top edge. `zIndex` puts it over the face's fill and stripes but
+-- under its text and icons. Call `paint` with Theme.band(variant) (or Theme.bandFor(color)).
+function Widgets.band(face: GuiObject, zIndex: number): Band
+	local frame = Widgets.frame(face, "Band", UDim2.fromScale(1, ARCADE.bandRatio), nil, WHITE)
+	frame.AnchorPoint = Vector2.new(0, 1)
+	frame.Position = UDim2.fromScale(0, 1)
+	frame.ZIndex = zIndex
+	frame.Active = false
+	local line = Widgets.frame(frame, "Line", UDim2.new(1, 0, 0, ARCADE.bandLinePx), nil, WHITE)
+	line.ZIndex = zIndex
+	line.Active = false
+	local function paint(colors: Theme.Band)
+		frame.BackgroundColor3 = colors.band
+		line.BackgroundColor3 = colors.line
+	end
+	return { frame = frame, line = line, paint = paint }
+end
+
 -- Press and hover feedback for a flat face (UI_STYLE §1.3 v3): a tint layer on `face` darkens it
 -- while pressed and brightens it a little under the mouse (PC), and `scaler` takes the face to
 -- UI.Arcade.pressScale while pressed. Reduced Motion keeps the tint and drops the scaling.
@@ -385,7 +414,8 @@ function Widgets.panel(parent: Instance?, name: string, size: UDim2, position: U
 end
 
 -- Window look for a big panel (menus, the Bag): a blue striped title banner with an Ink line
--- under it. Square corners, one outline, no bevel or shadow (UI_STYLE v3). The header sits at
+-- under it. Square corners, one outline, no bevel or outer shadow, the painted bottom band like the
+-- X's (UI_STYLE v3.2). The header sits at
 -- ZIndex 1: put header content at ZIndex 2+. `cornerPx` is ignored since v3 (kept for callers).
 function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number): Frame
 	local _ = cornerPx
@@ -393,8 +423,12 @@ function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number):
 	local headerGradient = Widgets.fill(header, Theme.variant("blue"))
 	local stripes = Widgets.stripes(header, ARCADE.stripeTransparencyBright)
 	stripes.ZIndex = 1
+	-- The banner's bottom band (v3.2): the same ratio as the X's, so the two bands line up.
+	local band = Widgets.band(header, 2)
+	band.paint(Theme.band("blue"))
 	Widgets.onRepaint(header, function()
 		headerGradient.Color = Theme.sequence(Theme.variant("blue"))
+		band.paint(Theme.band("blue"))
 	end)
 	local line = Widgets.frame(
 		panel,
@@ -458,8 +492,9 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 	return gui, canvas, stopScale
 end
 
--- An arcade button (UI_STYLE §1.3 v3): one flat face with a vertical gradient inside one Ink
--- outline, square corners, no lip, shadow or gloss. A press darkens the face and scales it to 96%
+-- An arcade button (UI_STYLE §1.3 v3.2): one face with a vertical gradient inside one Ink
+-- outline, square corners, a darker bottom band painted inside the face (Widgets.band; no offset
+-- lip, outer shadow or gloss). A press darkens the face and scales it to 96%
 -- for a moment, PC hover brightens it slightly (Widgets.feedback). `round` is kept for old callers
 -- and means nothing now. `color` tints the face (setColor keeps working); setVariant paints an
 -- exact Arcade variant gradient instead. ArcadeButton.new adds price rows and badges on top;
@@ -493,6 +528,9 @@ function Widgets.toyButton(
 	face.ZIndex = 2
 	local stroke = Widgets.stroke(face)
 	local gradient = Widgets.shade(face)
+	-- Under the press/hover tint (ZIndex 2), so a press darkens the band too and it stays visible.
+	local band = Widgets.band(face, 1)
+	band.paint(Theme.bandFor(color))
 	local scaler = Instance.new("UIScale")
 	scaler.Parent = face
 	local feedback = Widgets.feedback(button, face, scaler, 2)
@@ -503,6 +541,9 @@ function Widgets.toyButton(
 	Widgets.fit(label, label.TextSize)
 	local inset = Instance.new("UIPadding")
 	inset.PaddingLeft, inset.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+	-- Centered on the face above the band, like the references' button labels.
+	inset.PaddingBottom = UDim.new(ARCADE.bandRatio, 0)
+	inset.Name = "Inset"
 	inset.Parent = label
 
 	local outlinePx = Theme.StrokePx
@@ -523,6 +564,7 @@ function Widgets.toyButton(
 		end
 		face.BackgroundColor3 = WHITE
 		gradient.Color = Theme.sequence(Theme.variant(vName))
+		band.paint(Theme.band(vName))
 	end
 	local stopRepaint: (() -> ())? = nil
 
@@ -534,10 +576,12 @@ function Widgets.toyButton(
 		label = label,
 		stroke = stroke,
 		gradient = gradient,
+		band = band,
 		setColor = function(c: Color3)
 			variantName = nil
 			face.BackgroundColor3 = c
 			gradient.Color = ColorSequence.new(Theme.ShadeTop, Theme.ShadeBottom)
+			band.paint(Theme.bandFor(Theme.darken(c, 0.15)))
 		end,
 		setText = function(t: string)
 			label.Text = t

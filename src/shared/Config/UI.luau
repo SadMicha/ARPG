@@ -50,6 +50,11 @@ local UI = {
 		pressDarken = 0.72, -- transparency of the black press tint (lower = darker)
 		hoverBrighten = 0.86, -- transparency of the white hover tint (lower = brighter)
 		pressFlashSeconds = 0.08, -- a press without a pointer (gamepad, keyboard) shows this long
+		-- Bottom band (UI_STYLE §1.3 v3.2, banner-closeup.jpg) on every button, tab, window banner
+		-- and the X: painted inside the face, a darker band of the same hue bandRatio of the height,
+		-- with a bandLinePx lighter line on its top edge. No outline of its own, no outer shadow.
+		bandRatio = 0.18,
+		bandLinePx = 2,
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)
 

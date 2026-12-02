@@ -1,10 +1,10 @@
 --!strict
--- ActionButton (UI_STYLE §4 v3, §5 runs): the HUD's square combat button. A chunky square tile
--- with one Ink outline and a flat gradient face, no lip or shadow (Widgets.toyButton), the skill
--- icon centered, an optional key chip above it (PC / gamepad), and the cooldown as a dark overlay
--- that drains from the top down with big stroked seconds. Attack = yellow, skills = blue, locked = grey with a lock and the
--- unlock reason. setCooldown is cheap and allocation-free while the shown second is unchanged, so
--- the HUD may call it every frame.
+-- ActionButton (UI_STYLE §4 v3.2, §5 runs): the HUD's square combat button. A chunky square tile
+-- with one Ink outline and a gradient face with the painted bottom band (Widgets.toyButton), the
+-- skill icon centered, an optional key chip above it (PC / gamepad), and the cooldown as a dark
+-- overlay that drains from the top down with big stroked seconds. Attack = yellow, skills = blue,
+-- locked = grey with a lock and the unlock reason. setCooldown is cheap and allocation-free while
+-- the shown second is unchanged, so the HUD may call it every frame.
 --
 --   local attack = ActionButton.new(canvas, { name = "attack", icon = Glyphs.skillIcon(hero, "attack"),
 --       size = 90, position = UDim2.new(1, -120, 1, -120), variant = "yellow", key = "LMB" })
@@ -180,6 +180,8 @@ function ActionButton.new(parent: Instance?, opts: Options): ActionButton
 		local fade = 1 - math.clamp(alpha, 0, 1)
 		local soft = fade * 0.6 -- icons, outlines and text stay a little more visible
 		face.BackgroundTransparency = fade
+		toy.band.frame.BackgroundTransparency = fade
+		toy.band.line.BackgroundTransparency = fade
 		toy.stroke.Transparency = soft
 		icon.text.TextTransparency = soft
 		icon.image.ImageTransparency = soft

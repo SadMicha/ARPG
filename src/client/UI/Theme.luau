@@ -143,6 +143,9 @@ Theme.Arcade = {
 export type Variant = "green" | "yellow" | "grey" | "red" | "blue"
 export type CardVariant = "green" | "purple" | "red" | "slate" | "row"
 export type Pair = { top: Color3, bottom: Color3 }
+-- The bottom band of a button / tab / banner / X variant (UI_STYLE §1.3 v3.2): the darker band
+-- and the 2 px lighter line between it and the face.
+export type Band = { band: Color3, line: Color3 }
 
 local VARIANT_KEYS: { [string]: string } = {
 	green = "Green",
@@ -159,6 +162,7 @@ local CARD_KEYS: { [string]: string } = {
 	row = "CardRow", -- blue-slate list rows (Daily Goals; quests reference)
 }
 local variantPairs: { [string]: Pair } = {}
+local variantBands: { [string]: Band } = {}
 local cardPairs: { [string]: Pair } = {}
 
 -- Arcade colors with the color-blind swaps (Palette.ColorBlind keys are "Arcade" .. name).
@@ -174,6 +178,10 @@ local function refreshArcade(preset: string)
 			top = Color.fromHex(arcadeHex(key .. "Top", preset)),
 			bottom = Color.fromHex(arcadeHex(key .. "Bottom", preset)),
 		}
+		variantBands[variant] = {
+			band = Color.fromHex(arcadeHex(key .. "Band", preset)),
+			line = Color.fromHex(arcadeHex(key .. "BandLine", preset)),
+		}
 	end
 	for variant, key in CARD_KEYS do
 		cardPairs[variant] = {
@@ -187,6 +195,17 @@ refreshArcade("off")
 -- Gradient colors of a button/tab/bar variant (unknown names fall back to grey).
 function Theme.variant(name: string): Pair
 	return variantPairs[name] or variantPairs.grey
+end
+
+-- Bottom band colors of a button/tab/bar variant (unknown names fall back to grey). Like
+-- Theme.variant, re-read it after a color-blind change.
+function Theme.band(name: string): Band
+	return variantBands[name] or variantBands.grey
+end
+
+-- Band colors derived from any face color (tint-mode buttons that have no variant).
+function Theme.bandFor(color: Color3): Band
+	return { band = Color.darken(color, 0.45), line = color:Lerp(Color3.new(1, 1, 1), 0.45) }
 end
 
 -- Gradient colors of a reward card variant (unknown names fall back to slate).

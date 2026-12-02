@@ -57,6 +57,19 @@ local Palette = {
 		YellowBottom = "#F5B400",
 		GreyTop = "#6B7180", -- inactive tab, locked, disabled
 		GreyBottom = "#454A57",
+		-- Bottom band of every button, tab, window banner and the X (UI_STYLE §1.3 v3.2,
+		-- banner-closeup.jpg): <Variant>Band is a darker shade of the variant's bottom color,
+		-- <Variant>BandLine the 2 px lighter line between the face and the band.
+		BannerBand = "#1A56B8",
+		BannerBandLine = "#8FD0FF",
+		CloseBand = "#9A1222",
+		CloseBandLine = "#FF8A92",
+		GreenBand = "#2C7F10",
+		GreenBandLine = "#B4F57A",
+		YellowBand = "#C98A00",
+		YellowBandLine = "#FFF2A6",
+		GreyBand = "#343843",
+		GreyBandLine = "#8C92A0",
 		CardGreenTop = "#4CC23A", -- Gold and currency rewards
 		CardGreenBottom = "#2A8A1E",
 		CardPurpleTop = "#8E4DFF", -- items, Sparks
@@ -163,11 +176,13 @@ local Palette = {
 	ColorBlind = {
 		-- The Arcade greens ("claimable", active tab, progress) move to a light teal-white: away from
 		-- the red X and ! badges, and clearly apart from the Banner / "blue" variant in hue and
-		-- lightness (UI_STYLE §1.5). Active tabs also get a thick white stroke as a shape cue.
+		-- lightness (UI_STYLE §1.5). The green buttons' bottom band follows the same teal.
 		protanopia = {
 			MintGreen = "#3DA5FF",
 			ArcadeGreenTop = "#BFF7FF",
 			ArcadeGreenBottom = "#3FC6D9",
+			ArcadeGreenBand = "#2A97A8",
+			ArcadeGreenBandLine = "#E2FCFF",
 			ArcadeCardGreenTop = "#5FD6E0",
 			ArcadeCardGreenBottom = "#1E8C99",
 		},
@@ -175,6 +190,8 @@ local Palette = {
 			MintGreen = "#3DA5FF",
 			ArcadeGreenTop = "#BFF7FF",
 			ArcadeGreenBottom = "#3FC6D9",
+			ArcadeGreenBand = "#2A97A8",
+			ArcadeGreenBandLine = "#E2FCFF",
 			ArcadeCardGreenTop = "#5FD6E0",
 			ArcadeCardGreenBottom = "#1E8C99",
 		},

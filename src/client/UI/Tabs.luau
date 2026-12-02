@@ -1,6 +1,6 @@
 --!strict
 -- Tabs (UI_STYLE §4): a row of chunky square tabs; the active one is green, the others grey. Each
--- tab is an ArcadeButton (one gradient face in one Ink outline, no lip, shadow or second ring) with
+-- tab is an ArcadeButton (one gradient face with the painted bottom band in one Ink outline) with
 -- an optional icon and a "!" badge. Labels and icons stay full white on every tab, as in the
 -- references: the grey face alone marks a tab inactive. Selecting fires onChanged listeners.
 --

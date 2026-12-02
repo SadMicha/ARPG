@@ -1,10 +1,10 @@
 --!strict
--- ArcadeButton (UI_STYLE §1.3, §4): the fat flat button in four meanings. green = claim / active,
+-- ArcadeButton (UI_STYLE §1.3, §4): the fat button in four meanings. green = claim / active,
 -- yellow = the one big main action, grey = locked or disabled, red = close or danger (blue for a
 -- neutral secondary). Built on Widgets.toyButton (one gradient face in one Ink outline, square,
--- no lip or shadow; press darkens and scales to 96%, hover brightens), plus an
--- optional price row (coin + number) under the label, an optional icon left of the label and an
--- optional "!" badge.
+-- with the painted bottom band and no outer shadow; press darkens and scales to 96%, hover
+-- brightens), plus an optional price row (coin + number) under the label, an optional icon left
+-- of the label and an optional "!" badge.
 --
 --   local claim = ArcadeButton.new(row, { name = "Claim", size = UDim2.fromOffset(200, 64),
 --       variant = "green", text = Text.get("claim") })
@@ -109,6 +109,12 @@ function ArcadeButton.new(parent: Instance?, opts: Options): ArcadeButton
 		local left = if hasIcon then textPx + 18 else 0
 		label.Position = UDim2.fromOffset(left, 0)
 		label.Size = if hasPrice then UDim2.new(1, -left, 1, -CFG.priceRowPx - 2) else UDim2.new(1, -left, 1, 0)
+		-- Without a price row the label centers above the bottom band; with one, the price row
+		-- already sits over the band.
+		local inset = label:FindFirstChild("Inset")
+		if inset and inset:IsA("UIPadding") then
+			inset.PaddingBottom = UDim.new(if hasPrice then 0 else UI.Arcade.bandRatio, 0)
+		end
 	end
 
 	local function setPrice(price: string?)
