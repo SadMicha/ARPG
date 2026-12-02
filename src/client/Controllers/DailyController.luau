@@ -170,10 +170,6 @@ local function isClaiming(index: number): boolean
 end
 
 -- Seconds to the next 00:00 UTC refresh.
-local function secondsToRefresh(): number
-	return Daily.SecondsPerDay - (os.time() % Daily.SecondsPerDay)
-end
-
 ---------------------------------------------------------------------------------------------
 -- Actions
 
@@ -363,10 +359,10 @@ local function refreshStatus()
 	if not menu.isOpen() then
 		return
 	end
-	local value = Widgets.formatTime(secondsToRefresh())
-	if value ~= lastStatus then
-		lastStatus = value
-		menu.setStatus(Text.get("newGoalsIn"), value)
+	-- No "New goals in ..." countdown (owner decision 2026-12-02, GDD "no timers, no push").
+	if lastStatus ~= "none" then
+		lastStatus = "none"
+		menu.setStatus(nil)
 	end
 end
 

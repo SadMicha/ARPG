@@ -12,11 +12,12 @@ Thick-outlined, glossy arcade panels: dark striped slate windows with a bright b
 1. **Everything has an Ink outline.** Panels, cards, buttons, tiles and bars get a 3–4 px outline in Ink `#14161C`. Text gets a black stroke too (§3).
 2. **Stripes, not flat fills.** Panels, banners and cards carry soft 45° diagonal stripes. Build them with a `UIGradient` on a stripe overlay frame: alternating transparency keypoints, `Rotation = 45`. No image assets.
 3. **Gloss and lip on every button.** A lighter top half (gloss), a darker 4–6 px bottom lip that the button drops into when pressed, and a slight grow on hover (PC).
-4. **One bright banner per window.** The title lives in a blue banner. A big icon overlaps the banner's left end, tilted about −8°. The right side may show one status line ("Next in **18h 26m**", with the time in yellow).
+4. **One bright banner per window.** The title lives in a blue banner. A big icon overlaps the banner's left end, tilted about −8°. The right side may show one status line, such as the Gold balance, with the value in yellow. **No countdowns** (owner decision 2026-12-02, GDD "no timers, no push").
 5. **Color means state.** Green = claimable or active. Yellow = the one big main action. Grey = locked or disabled. Red = close, danger or "best" highlight. Rarity colors stay as in `06` §2.1.
 6. **Badges pull the eye.** A red circle with a white **!** sits on the top-right corner of any tile or button that has something new. It bobs gently, and Reduced Motion turns the bob off.
 7. **Readable first.** Minimum text sizes from `05` §7 still apply. Touch targets are at least 56 pt. Safe-area insets are respected, and phones get full-screen windows (`05` §5).
-8. **Not copied:** Robux skip buttons on timers, "leaving resets progress", luck-potion stacks, "1 in X" roll odds, and any paid randomness. They clash with the GDD's fair-play rules (`07`).
+8. **English only.** All UI text is English; there are no translations and auto-translation stays off (owner decision 2026-12-02).
+9. **Not copied:** Robux skip buttons on timers, "leaving resets progress", luck-potion stacks, "1 in X" roll odds, and any paid randomness. They clash with the GDD's fair-play rules (`07`).
 
 ## 2. Tokens (add to `Config/Palette` and `Config/UI`)
 
@@ -44,7 +45,7 @@ Corners: windows 10 px, cards 8 px, buttons 10 px, badges round. Keep everything
 
 - **Titles, buttons and numbers:** FredokaOne, white. The stroke is Ink and about 8% of the text size, with a minimum of 2 px (Title 44 px → 3.5 px).
 - **Body:** BuilderSans Bold, white with a 1.5 px Ink stroke on dark backgrounds.
-- **Numbers** use the game's short format (1.2k, 3.4M). Times are `07:05` under an hour and `18h 26m` above.
+- **Numbers** use the game's short format (1.2k, 3.4M). Short in-game times (a party countdown, a Prism Climb floor timer) use `07:05`.
 
 ## 4. Components (in `src/client/UI/`)
 
@@ -52,7 +53,7 @@ Corners: windows 10 px, cards 8 px, buttons 10 px, badges round. Keep everything
 |---|---|
 | `Window` (Menu shell) | Slate striped body, blue striped banner with an overlapping tilted icon, title, optional right status line, red square X flush right at banner height |
 | `ArcadeButton` | green / yellow / grey / red variants, gloss, lip, Ink outline, optional price row (coin + number) under the label |
-| `RewardCard` | color variant + stripes, top label, centered icon, footer that shows one of: a day/step label, a countdown, a green **CLAIM!** button, or a dimmed overlay with **✓ CLAIMED!**; optional yellow highlight frame and "?" corner chip |
+| `RewardCard` | color variant + stripes, top label, centered icon, footer that shows one of: a day/step label, a green **CLAIM!** button, or a dimmed overlay with **✓ CLAIMED!**; optional yellow highlight frame and "?" corner chip |
 | `IconTile` | square slate tile with a big icon, a stroked label below, an optional red **!** badge and an optional small timer line |
 | `Badge` | red **!** circle (or a number) |
 | `Tabs` | row of chunky tabs, active = green, others = grey, each with icon + label |
@@ -70,7 +71,7 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 - **Bottom-left:** `CurrencyPill` (Gold).
 - **Left column:** a 2-wide grid of `IconTile`s: Hero, Bag, Map, Forge, Board (Daily Goals), Party. Each tile appears only once unlocked (unlock ladder `05` §3) and pops in with a toast.
 - **Bottom center dock:** big icon buttons with labels: Bag · Shop · **ADVENTURE!** (the largest, yellow, center) · Hero · Map.
-- **Top-right row:** square icon buttons with one gap: Leaderboard, Settings, Welcome Gift (with a countdown or "Ready!" line). The hero chip shrinks to stay clear of it.
+- **Top-right row:** square icon buttons with one gap: Leaderboard, Settings, Welcome Gift (with a "Ready!" line when a gift waits, nothing otherwise). The hero chip shrinks to stay clear of it.
 - Forge, Board and Hero tiles walk the hero to that station and open the screen on arrival (the server checks the station range).
 - **Top center:** hero portrait + name + level.
 
@@ -86,7 +87,7 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 | Shardfall screen | Built like |
 |---|---|
 | Welcome Gifts | the Daily Rewards window: a 7-card grid, today's card with the yellow frame, Day 7 as a tall highlighted card |
-| Daily Goals (Board) | the Quests window: rows with icon, title, `ProgressBar`, `RewardChip`s and a CLAIM button, plus a "New goals in 18h 26m" status line. Tabs only if more than one list exists. |
+| Daily Goals (Board) | the Quests window: rows with icon, title, `ProgressBar`, `RewardChip`s and a CLAIM button. Tabs only if more than one list exists. |
 | Shop | `RewardCard`-style product cards; prices on yellow buttons |
 | Bag / Stash / Forge / Hero / Sparks / Map / Party / Settings / Leaderboard / Inspect | `Window` + `Tabs` + `RewardCard`/`IconTile` grids + `ArcadeButton`s |
 | Toasts and unlocks | a short banner sliding in under the top center, with a stroked title and a tilted icon |

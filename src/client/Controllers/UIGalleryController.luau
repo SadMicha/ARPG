@@ -40,7 +40,7 @@ local PAD = 16
 local DEMO = {
 	title = "UI Gallery",
 	window = "Sample Window",
-	nextIn = "Next in",
+	statusGold = "🪙",
 	claim = "CLAIM!",
 	claimAll = "CLAIM ALL",
 	claimed = "CLAIMED!",
@@ -136,7 +136,7 @@ local function build(t: Trove.Trove)
 		controller = controller,
 		icon = "gift",
 	}, t)
-	menu.setStatus(DEMO.nextIn, Widgets.formatTime(18 * 3600 + 26 * 60))
+	menu.setStatus(DEMO.statusGold, Widgets.formatGrouped(12500))
 
 	-- ArcadeButton
 	heading(scroll, DEMO.sections[1], nextOrder())

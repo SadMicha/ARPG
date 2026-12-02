@@ -697,7 +697,7 @@ function SettingsController.Start()
 	end
 	if RunService:IsStudio() then
 		for _, problem in Text.check() do
-			warn("[Text] may not fit in DE/PT/ES:", problem)
+			warn("[Text] may not fit:", problem)
 		end
 	end
 end

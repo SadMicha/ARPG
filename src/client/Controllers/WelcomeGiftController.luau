@@ -157,11 +157,6 @@ local function claiming(): boolean
 end
 
 -- Seconds to the next UTC day (the next gift can be opened then).
-local function secondsToNextDay(): number
-	local day = WelcomeGifts.SecondsPerDay
-	return day - (os.time() % day)
-end
-
 ---------------------------------------------------------------------------------------------
 -- Drawing
 
@@ -182,9 +177,11 @@ local function refreshStatus()
 			menu.setStatus(nil, Text.get("ready"))
 		end
 	else
-		text = Widgets.formatTime(secondsToNextDay())
+		-- No countdown (owner decision 2026-12-02, GDD "no timers, no push"): tomorrow's gift is
+		-- simply there tomorrow.
+		text = "none"
 		if text ~= lastStatus then
-			menu.setStatus(Text.get("nextIn"), text)
+			menu.setStatus(nil)
 		end
 	end
 	lastStatus = text

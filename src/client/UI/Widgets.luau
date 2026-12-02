@@ -37,7 +37,7 @@ export type ToyButton = {
 
 local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local WHITE = Color3.new(1, 1, 1)
-local FIT_MIN_RATIO = 0.6 -- a long translation may shrink to 60% of the designed size, never below
+local FIT_MIN_RATIO = 0.6 -- a long line may shrink to 60% of the designed size, never below
 -- the UI.MinTextPx floor (Theme.textSize)
 
 -- Settings "Fewer flashes" also calms the UI (05 §7 motion): no bounces, wiggles or pulsing rings.
@@ -82,8 +82,8 @@ function Widgets.isReducedMotion(): boolean
 	return reducedMotion
 end
 
--- Keeps `label` at `maxPx` when the text fits and shrinks it (never clips) when a longer
--- translation does not (05 §7: DE/PT/ES fit). Safe to call again; it only updates the cap.
+-- Keeps `label` at `maxPx` when the text fits and shrinks it (never clips) when a longer line
+-- does not. Safe to call again; it only updates the cap.
 function Widgets.fit(label: TextLabel, maxPx: number?)
 	local cap = math.floor(maxPx or label.TextSize)
 	local constraint = label:FindFirstChildOfClass("UITextSizeConstraint")
@@ -335,6 +335,7 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = displayOrder
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.AutoLocalize = false -- English only (owner decision 2026-12-02)
 	-- CoreUISafeInsets keeps the HUD clear of Roblox's own top-bar buttons (menu, chat) as well as
 	-- notches; with DeviceSafeInsets they covered the Health bar (playtest 2026-12-01).
 	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
@@ -394,7 +395,7 @@ function Widgets.toyButton(
 
 	local label = Widgets.label(face, "Label", text, textPx, UDim2.fromScale(1, 1), nil, true)
 	label.ZIndex = 3
-	-- Buttons have a fixed size, so a long translation shrinks instead of spilling out.
+	-- Buttons have a fixed size, so a long label shrinks instead of spilling out.
 	Widgets.fit(label, label.TextSize)
 	local inset = Instance.new("UIPadding")
 	inset.PaddingLeft, inset.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)

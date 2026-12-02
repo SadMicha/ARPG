@@ -110,7 +110,7 @@ The two riskiest unknowns are tested before any gameplay work (`06` §23).
 - [ ] **Leaderboard:** best Floor per player, top 100, Friends tab (online/party friends, ≤ 20 reads), minimum clear times.
 - [ ] **Welcome Gifts** (L11), **Show-off Stage + Inspect**.
 - [ ] **Shop** (L15): Supporter of the Light pass, Extra Stash Tabs, 6–9 cosmetics with previews; Premium nameplate perk.
-- [ ] Settings complete (controls, display, accessibility incl. color-blind presets and glossary, loot), Battery Saver, localization pass (EN + at least DE/PT/ES auto-translation checks).
+- [ ] Settings complete (controls, display, accessibility incl. color-blind presets and glossary, loot), Battery Saver, English only (no localization; owner decision 2026-12-02).
 - [ ] **LiveConfig** with kill switches and the Gold Rush / Double Goals toggles.
 - [ ] Music: Coralcrest Shores (5 launch tracks total).
 - [ ] Public **open Beta** with a "Beta" label; Founder nameplate for every Beta player.
@@ -123,7 +123,7 @@ The two riskiest unknowns are tested before any gameplay work (`06` §23).
 4. `OrderedDataStore` board (`ClimbBoard_S{season}`), cached reads, server-side clear validation.
 5. `ShopService` (`MarketplaceService`, idempotent `ProcessReceipt`, `UserOwnsGamePassAsync`, `PromptGamePassPurchaseFinished`).
 6. `LiveConfigService` (Roblox experience configs when available, else the `LiveConfig` DataStore key; 60 s refresh, `MessagingService` ping).
-7. `PolicyService` checks, `LocalizationService` tables.
+7. `PolicyService` checks.
 8. CI step that strips/blocks debug remotes in public place builds.
 
 ### Exit check

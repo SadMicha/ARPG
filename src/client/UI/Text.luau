@@ -1,23 +1,16 @@
 --!strict
 -- The one table of player-facing UI words for the client-ui screens (05 §7 "Language": every string
--- short, literal and translatable). Static labels keep AutoLocalize on, so Roblox auto-translation
--- swaps them in place; formatted lines ("Floor 7") translate their template first through the
--- player's Translator, then fill in the numbers, so "Floor %d" needs one table entry, not ten.
+-- short and literal). The game is English only (owner decision 2026-12-02): no translation tables,
+-- and every ScreenGui has AutoLocalize off (Widgets.screenGui), so Roblox auto-translation never
+-- rewrites the UI.
 --
---   Text.get("equipBest")          -> "Equip Best" (translated when a Translator entry exists)
+--   Text.get("equipBest")          -> "Equip Best"
 --   Text.f("floor", 7)             -> "Floor 7"
---   Text.tr(Config string)         -> same rule for copy that lives in Config (toasts, Lumi lines)
+--   Text.tr(Config string)         -> the same string (kept so Config copy has one entry point)
 --
--- Length rule (05 §7: "check German/Portuguese fit"): German runs about 35% longer than English.
--- Keys in FIT are drawn in fixed-size buttons/chips; Text.check() warns in Studio when the English
--- text × LONGEST_RATIO no longer fits, and Widgets.fit / toyButton shrink text (TextScaled with a
--- size cap) instead of clipping it.
-
-local LocalizationService = game:GetService("LocalizationService")
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-
-local LONGEST_RATIO = 1.35 -- DE ≈ +35%, PT/ES ≈ +25-30% over English
+-- Length rule: keys in FIT are drawn in fixed-size buttons/chips; Text.check() warns in Studio when
+-- the English text no longer fits, and Widgets.fit / toyButton shrink text (TextScaled with a size
+-- cap) instead of clipping it.
 
 local S: { [string]: string } = {
 	-- Common
@@ -126,8 +119,6 @@ local S: { [string]: string } = {
 	claimed = "CLAIMED!",
 	open = "OPEN!",
 	ready = "Ready!",
-	nextIn = "Next in",
-	newGoalsIn = "New goals in",
 	bossFight = "BOSS FIGHT!",
 	dayN = "Day %d",
 	goldAmount = "%s Gold",
@@ -260,36 +251,9 @@ local FIT: { [string]: number } = {
 }
 Text.FIT = FIT
 
-local translator: Translator? = nil
-local requested = false
-
--- The player's Translator arrives asynchronously; until then (and in tests) English is used.
-local function ensureTranslator()
-	if requested or not RunService:IsClient() then
-		return
-	end
-	requested = true
-	task.spawn(function()
-		local ok, result = pcall(function()
-			return LocalizationService:GetTranslatorForPlayerAsync(Players.LocalPlayer)
-		end)
-		if ok then
-			translator = result
-		end
-	end)
-end
-
--- Translates any English source line (Config copy included); unknown lines come back unchanged.
+-- English only: Config copy passes through unchanged.
 function Text.tr(source: string): string
-	ensureTranslator()
-	local t = translator
-	if t == nil or source == "" then
-		return source
-	end
-	local ok, out = pcall(function()
-		return t:Translate(game, source)
-	end)
-	return if ok and type(out) == "string" and out ~= "" then out else source
+	return source
 end
 
 function Text.get(key: string): string
@@ -301,19 +265,14 @@ function Text.get(key: string): string
 	return Text.tr(source)
 end
 
--- Translates the template, then formats. A translation that broke the format falls back to English.
+-- Formats a template; a bad format argument falls back to the bare template.
 function Text.f(key: string, ...: any): string
-	local template = Text.get(key)
-	local ok, out = pcall(string.format, template, ...)
-	if ok then
-		return out
-	end
-	local source = S[key] or key
-	local ok2, english = pcall(string.format, source, ...)
-	return if ok2 then english else source
+	local source = Text.get(key)
+	local ok, out = pcall(string.format, source, ...)
+	return if ok then out else source
 end
 
--- Studio-only: warns about fixed-size labels whose longest expected translation would not fit.
+-- Studio-only: warns about fixed-size labels whose English text would not fit.
 function Text.check(): { string }
 	local problems: { string } = {}
 	for key, maxChars in FIT do
@@ -322,8 +281,8 @@ function Text.check(): { string }
 			table.insert(problems, "missing " .. key)
 		else
 			local n = utf8.len(source) or #source
-			if math.ceil(n * LONGEST_RATIO) > maxChars then
-				table.insert(problems, string.format("%s (%q ×%.2f > %d)", key, source, LONGEST_RATIO, maxChars))
+			if n > maxChars then
+				table.insert(problems, string.format("%s (%q > %d)", key, source, maxChars))
 			end
 		end
 	end

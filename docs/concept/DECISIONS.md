@@ -6,6 +6,8 @@
 > **Decided (2026-11-30): the owner accepted every recommendation below** (A1 custom heroes, A2 team of 1–2 engineers + 1 artist + 1 designer, A3 "Shardfall" pending the name/trademark check, A4 reference devices, B1–B4, C1–C5). The MVP is in production.
 > Tech note for the MVP: the save layer is a small in-repo session-locked DataStore wrapper with the same rules as ProfileStore (`06` §19.1). No package manager was reachable from the build environment, so ProfileStore can still replace it later behind the same `DataService` API.
 
+> **Decided (2026-12-02):** (1) **No countdown timers** in the UI ("Next in …", "New goals in …", the gift-tile countdown): the GDD rule "no timers, no push" wins over the Chunky Arcade references. Short gameplay timers (party Ready countdown, Prism Climb floor time) stay. (2) **English only:** no translations and Roblox auto-translation off.
+
 ---
 
 ## A. Blocking (decide before MVP production)

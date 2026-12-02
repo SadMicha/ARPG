@@ -27,7 +27,7 @@
 New fields on the returned menu:
 - `banner: Frame`: the blue title banner. Extra banner content goes at ZIndex 4 or above.
 - `status: TextLabel`: the right status line.
-- `setStatus(prefix: string?, value: string?)`: for example "Next in" plus "18h 26m". The value is drawn in GoldText. `setStatus(nil)` hides the line.
+- `setStatus(prefix: string?, value: string?)`: for example "🪙" plus "12,500". Never a countdown (UI_STYLE §1). The value is drawn in GoldText. `setStatus(nil)` hides the line.
 - `setIcon(icon: string?)`: `nil` removes the icon.
 
 Unchanged: `body`, `title`, `closeToy` (now a red square X flush right), `open`, `close`, `isOpen`, `isCompact`, `onClosed`, `onLayout`, `openTrove`. Phones get a full-screen window (`UI.Arcade.window.phoneMargin` = 0) inside the CoreUISafeInsets canvas. A PC screen that is too small keeps an 8 pt edge.
@@ -282,7 +282,7 @@ Set `game.Players.LocalPlayer:SetAttribute("UIGallery", true)` in the command ba
 ## 14. Text keys
 
 All screen words are in `UI/Text` now; never add an English fallback in a controller. The Arcade keys include
-`claim` ("CLAIM!"), `claimAll` ("CLAIM ALL"), `claimed` ("CLAIMED!"), `open` ("OPEN!"), `ready` ("Ready!"), `nextIn` ("Next in"), `newGoalsIn` ("New goals in"), `bossFight` ("BOSS FIGHT!"), `dayN` ("Day %d"), `goldAmount` ("%s Gold"), the HUD tile words (`forge`, `goals`, `party`, `shop`, `gifts`, `ranks`) and the window titles (`welcomeGifts`, `dailyGoals`, `prismClimb`).
+`claim` ("CLAIM!"), `claimAll` ("CLAIM ALL"), `claimed` ("CLAIMED!"), `open` ("OPEN!"), `ready` ("Ready!"), `bossFight` ("BOSS FIGHT!"), `dayN` ("Day %d"), `goldAmount` ("%s Gold"), the HUD tile words (`forge`, `goals`, `party`, `shop`, `gifts`, `ranks`) and the window titles (`welcomeGifts`, `dailyGoals`, `prismClimb`).
 
 ## 15. ConfirmDialog
 

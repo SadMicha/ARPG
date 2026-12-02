@@ -46,7 +46,6 @@ local Coralcrest = require(Shared.Config.Coralcrest)
 local LanternConfig = require(Shared.Config.Lantern)
 local SparksConfig = require(Shared.Config.Sparks)
 local AssetIds = require(Shared.Assets.AssetIds)
-local WelcomeGifts = require(Shared.Config.WelcomeGifts)
 local Color = require(Shared.Util.Color)
 local Trove = require(Shared.Util.Trove)
 
@@ -1990,12 +1989,6 @@ local function tileBadge(def: TileDef): boolean
 	return pending
 end
 
--- Seconds to the next UTC midnight (Welcome Gifts roll over then; same day length as the server).
-local function secondsToRollover(): number
-	local day = WelcomeGifts.SecondsPerDay
-	return day - (os.time() % day)
-end
-
 local function refreshGiftTimer()
 	local tile = Ui.tiles.gift
 	if tile == nil or not tile.shown then
@@ -2009,22 +2002,11 @@ local function refreshGiftTimer()
 		end
 		return
 	end
-	local left = secondsToRollover()
-	if S.giftSecond > 0 and left > S.giftSecond + 1 then
-		-- Midnight passed: the server's once-a-minute rollover check sends canClaim soon; until
-		-- then show "…" rather than a fresh "24h 00m".
-		S.giftWrapped = true
-	end
-	if S.giftWrapped then
-		if S.giftSecond ~= -3 then
-			S.giftSecond = -3
-			tile.view.setTimer("…", true)
-		end
-		return
-	end
-	if left ~= S.giftSecond then
-		S.giftSecond = left
-		tile.view.setTimer(Widgets.formatTime(left), false)
+	-- No countdown on the tile (owner decision 2026-12-02, GDD "no timers, no push"): it only says
+	-- "Ready!" when a gift waits.
+	if S.giftSecond ~= -4 then
+		S.giftSecond = -4
+		tile.view.setTimer(nil)
 	end
 end
 
