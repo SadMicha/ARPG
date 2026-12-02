@@ -1,7 +1,7 @@
 --!strict
 -- Small builders for the "Chunky Arcade" UI (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md): Ink
 -- outlines on everything, thin dense 45° stripes, flat square buttons (one vertical gradient inside
--- one Ink outline: no lip, shadow or gloss), chunky bars and stroked Montserrat Black text
+-- one Ink outline: no lip, shadow or gloss), chunky bars and stroked Montserrat ExtraBold text
 -- (UI_STYLE v3: square corners, nothing round except badges, coins, the level disc and tiny dots).
 -- All UI is built in code (no image assets); icons are emoji or Glyphs until Assets/AssetIds.Icons
 -- get real ids. The bigger components (ArcadeButton,
@@ -136,7 +136,7 @@ function Widgets.stroke(parent: Instance, thickness: number?, color: Color3?, tr
 	return s
 end
 
--- The thick Arcade Ink outline (UI_STYLE §1.1): 4 px on panels and cards, 3 px on small parts.
+-- The Arcade Ink outline (UI_STYLE §1.1): UI.Arcade.outlinePx (3) on panels and cards, outlineSmallPx (2.5) on small parts.
 function Widgets.outline(parent: Instance, small: boolean?): UIStroke
 	return Widgets.stroke(parent, if small then ARCADE.outlineSmallPx else ARCADE.outlinePx, Theme.Arcade.Ink)
 end
@@ -367,7 +367,7 @@ function Widgets.frame(parent: Instance?, name: string, size: UDim2, position: U
 	return f
 end
 
--- Slate panel (menus, prompt chips, toasts): slate gradient, thin stripes and a 4 px Ink outline,
+-- Slate panel (menus, prompt chips, toasts): slate gradient, thin stripes and a 3 px Ink outline,
 -- square corners. Callers may recolor BackgroundColor3; the shade multiplies it.
 local SLATE_RATIO = Color3.new(
 	Theme.Arcade.SlateBottom.R / math.max(Theme.Arcade.SlateTop.R, 0.01),
@@ -431,7 +431,7 @@ function Widgets.label(
 	l.TextWrapped = true
 	l.RichText = false
 	local s = Instance.new("UIStroke")
-	-- UI_STYLE §3: titles stroke at 9% of the size (min 2 px), body text at 1.75 px.
+	-- UI_STYLE §3: titles stroke at 6% of the size (min 1.5 px), body text at 1.75 px.
 	s.Thickness = Theme.strokeFor(textPx, title ~= false)
 	s.Color = Theme.Ink
 	s.LineJoinMode = Enum.LineJoinMode.Round

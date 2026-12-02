@@ -377,8 +377,9 @@ local function build()
 	meRow = makeRow(menu.body, "Me", L.ME_H)
 	meRow.frame.Position = UDim2.new(0, 4, 1, -L.ME_H - 4)
 	meRow.frame.Size = UDim2.new(1, -8, 0, L.ME_H)
-	local ring = Widgets.frame(meRow.frame, "Highlight", UDim2.new(1, 8, 1, 8), UDim2.fromOffset(-4, -4))
-	Widgets.stroke(ring, UI.Arcade.card.highlightPx, Theme.Arcade.Highlight)
+	-- Drawn on the row's outline, like RewardCard's highlight (no gap around the row).
+	local ring = Widgets.frame(meRow.frame, "Highlight", UDim2.fromScale(1, 1))
+	Widgets.stroke(ring, math.max(UI.Arcade.card.highlightPx, UI.Arcade.outlinePx), Theme.Arcade.Highlight)
 	ring.ZIndex = 12
 end
 

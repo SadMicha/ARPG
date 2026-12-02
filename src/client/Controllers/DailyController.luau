@@ -201,7 +201,8 @@ end
 local function makeRow(i: number): RowView
 	local root = Widgets.frame(list, "Row" .. i, UDim2.new(1, -8, 0, L.ROW_H), nil, Color3.new(1, 1, 1))
 	Widgets.outline(root)
-	local gradient = Widgets.fill(root, Theme.card("slate"))
+	-- Blue-slate rows like the Quests reference (UI_STYLE §6 Daily Goals).
+	local gradient = Widgets.fill(root, Theme.card("row"))
 	Widgets.stripes(root, UI.Arcade.stripeTransparencyBright)
 
 	-- Icon in a small framed square on the left.
@@ -283,7 +284,7 @@ local function makeRow(i: number): RowView
 		index = -1,
 	}
 	Widgets.onRepaint(root, function()
-		gradient.Color = Theme.sequence(Theme.card("slate"))
+		gradient.Color = Theme.sequence(Theme.card("row"))
 	end)
 	trove:Connect(button.button.Activated, function()
 		if view.index >= 0 then

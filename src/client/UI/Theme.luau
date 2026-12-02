@@ -14,16 +14,17 @@ local Color = require(Shared.Util.Color)
 
 local Theme = {}
 
--- Montserrat (UI_STYLE §3 v2): Black for titles, buttons and numbers, Bold for body text. The
+-- Montserrat (UI_STYLE §3, owner review v3.1): ExtraBold for titles, buttons and numbers (the
+-- references' weight, lighter than Black), Bold for body text. The
 -- family ships with the Roblox client (rbxasset://fonts/families/Montserrat.json). Font.new never
 -- throws for a well-formed family string, so there is no fallback here; Theme.checkFonts() preloads
 -- the family once at startup and warns if it does not load.
-Theme.TitleFont = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Heavy, Enum.FontStyle.Normal)
+Theme.TitleFont = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.ExtraBold, Enum.FontStyle.Normal)
 Theme.BodyFont = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Bold, Enum.FontStyle.Normal)
 Theme.NumberFont = Theme.TitleFont
--- Client world text (nameplates, damage numbers) uses the same heavy sans as the menus. Server-built
--- signs keep UI.Fonts.title (an Enum.Font name).
-Theme.WorldFont = Theme.TitleFont
+-- Client world text (nameplates, damage numbers) keeps Montserrat Black so it reads over the 3D
+-- scene (the 2D UI moved to ExtraBold). Server-built signs keep UI.Fonts.title (an Enum.Font name).
+Theme.WorldFont = Font.new(UI.Fonts.uiFamily, Enum.FontWeight.Heavy, Enum.FontStyle.Normal)
 
 -- Preloads the UI font family once and warns when it fails (a misnamed family would otherwise fall
 -- back to Roblox's default font silently). Call from the client bootstrap; never yields the caller.
@@ -104,6 +105,8 @@ export type ArcadeColors = {
 	CoinTop: Color3,
 	CoinBottom: Color3,
 	CoinRim: Color3,
+	HudTileTop: Color3,
+	HudTileBottom: Color3,
 }
 Theme.Arcade = {
 	Ink = Color.fromHex(A.Ink),
@@ -132,11 +135,13 @@ Theme.Arcade = {
 	CoinTop = Color.fromHex(A.CoinTop),
 	CoinBottom = Color.fromHex(A.CoinBottom),
 	CoinRim = Color.fromHex(A.CoinRim),
+	HudTileTop = Color.fromHex(A.HudTileTop),
+	HudTileBottom = Color.fromHex(A.HudTileBottom),
 } :: ArcadeColors
 
 -- Button / tab / bar variants and card variants: name -> { top, bottom } gradient colors.
 export type Variant = "green" | "yellow" | "grey" | "red" | "blue"
-export type CardVariant = "green" | "purple" | "red" | "slate"
+export type CardVariant = "green" | "purple" | "red" | "slate" | "row"
 export type Pair = { top: Color3, bottom: Color3 }
 
 local VARIANT_KEYS: { [string]: string } = {
@@ -151,6 +156,7 @@ local CARD_KEYS: { [string]: string } = {
 	purple = "CardPurple",
 	red = "CardRed",
 	slate = "CardSlate",
+	row = "CardRow", -- blue-slate list rows (Daily Goals; quests reference)
 }
 local variantPairs: { [string]: Pair } = {}
 local cardPairs: { [string]: Pair } = {}
@@ -193,7 +199,7 @@ function Theme.sequence(pair: Pair): ColorSequence
 	return ColorSequence.new(pair.top, pair.bottom)
 end
 
--- Text stroke for a size (UI_STYLE §3): titles 9% of the size, at least 2 px; body 1.75 px.
+-- Text stroke for a size (UI_STYLE §3): titles 6% of the size, at least 1.5 px; body 1.75 px.
 function Theme.strokeFor(textPx: number, title: boolean): number
 	if not title then
 		return UI.Arcade.bodyStrokePx

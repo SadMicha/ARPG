@@ -1,8 +1,8 @@
 --!strict
 -- Tabs (UI_STYLE §4): a row of chunky square tabs; the active one is green, the others grey. Each
 -- tab is an ArcadeButton (one gradient face in one Ink outline, no lip, shadow or second ring) with
--- an optional icon and a "!" badge. Besides the color, inactive tabs dim their label and icon, so
--- the active tab never relies on hue alone (05 §7). Selecting fires onChanged listeners.
+-- an optional icon and a "!" badge. Labels and icons stay full white on every tab, as in the
+-- references: the grey face alone marks a tab inactive. Selecting fires onChanged listeners.
 --
 --   local tabs = Tabs.new(menu.body, { name = "Tabs", tabs = { { id = "bag", text = Text.get("bag") },
 --       { id = "stash", text = Text.get("stash") } }, selected = "bag" })
@@ -18,7 +18,6 @@ local ArcadeButton = require(script.Parent.ArcadeButton)
 
 local CFG = UI.Arcade.tabs
 local MAX_TAB_WIDTH = 240
-local INACTIVE_TEXT = 0.3 -- label/icon transparency of an inactive tab (a non-color cue)
 
 local Tabs = {}
 
@@ -58,20 +57,7 @@ function Tabs.new(parent: Instance?, opts: Options): Tabs
 
 	local function paint()
 		for id, b in buttons do
-			local active = id == current
-			b.setVariant(if active then "green" else "grey")
-			local alpha = if active then 0 else INACTIVE_TEXT
-			b.label.TextTransparency = alpha
-			local icon = b.toy.face:FindFirstChild("Icon")
-			if icon then
-				for _, part in icon:GetChildren() do
-					if part:IsA("TextLabel") then
-						part.TextTransparency = alpha
-					elseif part:IsA("ImageLabel") then
-						part.ImageTransparency = alpha
-					end
-				end
-			end
+			b.setVariant(if id == current then "green" else "grey")
 		end
 	end
 

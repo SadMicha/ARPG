@@ -113,7 +113,7 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	Widgets.fit(status, status.TextSize)
 
 	-- Red square X built into the banner (UI_STYLE §4 v2): its right end, exactly the banner's height,
-	-- sharing the banner's top and bottom edges and its 4 px Ink outline, with no lip or shadow.
+	-- sharing the banner's top and bottom edges and its window-weight Ink outline, with no lip or shadow.
 	local closeToy = Widgets.toyButton(
 		panel,
 		"Close",

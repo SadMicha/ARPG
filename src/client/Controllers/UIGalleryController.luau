@@ -2,7 +2,8 @@
 -- Studio-only visual check for the Chunky Arcade kit (docs/tech/UI_KIT.md): every component and
 -- variant on one scrollable screen (v3: square shapes, flat faces with no lip or shadow, thin tiled
 -- stripes, a pressed button, drawn rarity markers, Montserrat, CurrencyBar, ItemSlot,
--- ActionButton), plus a "Window" button that opens a sample Menu window. It is
+-- ActionButton; v3.1: the slate / hud / bare IconTile styles and the blue-slate "row" card), plus a
+-- "Window" button that opens a sample Menu window. It is
 -- built only in Studio while the local player has the attribute UIGallery = true (set it in the
 -- Explorer or the command bar: game.Players.LocalPlayer:SetAttribute("UIGallery", true)); turning
 -- the attribute off destroys it again. Never runs in a live server.
@@ -279,7 +280,7 @@ local function build(t: Trove.Trove)
 	heading(scroll, DEMO.sections[2], nextOrder())
 	local cards = row(scroll, "Cards", 250, nextOrder())
 	local footers = { "claimed", "claim", "label", "gold", "none" }
-	for i, v in { "green", "red", "purple", "slate", "green" } do
+	for i, v in { "green", "red", "purple", "slate", "row" } do
 		local card = RewardCard.new(cards, {
 			name = "Card" .. i,
 			size = UDim2.fromOffset(160, 210),
@@ -325,6 +326,8 @@ local function build(t: Trove.Trove)
 			-- Status lines only, never countdowns (GDD "no timers, no push").
 			timer = if i == 2 then string.format(DEMO.day, 3) elseif i == 3 then DEMO.ready else nil,
 			layoutOrder = i,
+			-- The three styles: slate (menus), hud (hub grid / top-right row), bare (hub dock).
+			style = if i <= 2 then "slate" elseif i <= 4 then "hud" else "bare",
 		})
 		if i == 6 then
 			tile.setDim(true)

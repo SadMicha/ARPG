@@ -1,9 +1,9 @@
 --!strict
--- ItemSlot (UI_STYLE §4 v3, §6 Bag): the Bag / gear slot. A square dark face with a thick
--- rarity-colored border inside one Ink edge (square corners, no light band or shadow), the item
--- icon centered, a short stroked caption along the bottom ("▲42", a stat or the slot name; it may
--- overhang the border so it never clips on phones) and an optional stroked marker top-right ("x2",
--- "🔒"). The rarity shape marker (a drawn dot, two dots or a diamond, about 8 px) sits on the
+-- ItemSlot (UI_STYLE §4 v3, §6 Bag): the Bag / gear slot, like the Backpack reference. A square
+-- dark gradient face with a thick rarity-colored border (about 7% of the side) inside one Ink edge
+-- (square corners, no light band or shadow), the item icon centered a little high, a short stroked
+-- caption inside the face above the bottom border ("▲42", a stat or the slot name) and an optional
+-- big stroked marker top-right ("x2", "🔒"). The rarity shape marker (a drawn dot, two dots or a diamond, about 8 px) sits on the
 -- top-left border corner, outside the icon's box, so rarity never relies on color alone (05 §7)
 -- and never covers the icon.
 -- States: item (setItem), empty gear slot (setEmpty: grey frame, faded slot icon), locked
@@ -70,14 +70,16 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 	button.LayoutOrder = opts.layoutOrder or 0
 
 	-- Three nested squares (no strokes, so the widths are exact): the Ink edge, the thick rarity
-	-- border inside it, and the dark face inside that.
+	-- border inside it (about 7% of the side, re-fit when the caller resizes the slot), and the
+	-- dark gradient face inside that.
 	local ink = Widgets.frame(button, "Ink", UDim2.fromScale(1, 1), nil, Theme.Arcade.Ink)
-	local o = A.outlineSmallPx -- the same Ink token as every other small kit part (UI_STYLE §1.1)
+	local o = CFG.inkPx
 	local border =
 		Widgets.frame(ink, "Border", UDim2.new(1, -o * 2, 1, -o * 2), UDim2.fromOffset(o, o), Theme.rarityColor(1))
-	local b = CFG.borderPx
-	local face =
-		Widgets.frame(border, "Face", UDim2.new(1, -b * 2, 1, -b * 2), UDim2.fromOffset(b, b), Theme.Arcade.SlotFill)
+	local face = Widgets.frame(border, "Face", UDim2.fromScale(1, 1), nil, Theme.Arcade.SlotFill)
+	-- Multiplies BackgroundColor3, so setItem / setEmpty / setLocked keep recoloring the face.
+	local shade = CFG.faceShade
+	Widgets.shade(face, Color3.new(shade, shade, shade))
 	local scaler = Instance.new("UIScale")
 	scaler.Parent = ink
 	Widgets.feedback(button, face, scaler, 1)
@@ -89,37 +91,32 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 	inner.ZIndex = 5
 	inner.Visible = false
 
-	local icon = Widgets.icon(face, "Icon", "", math.floor(side * 0.5), UDim2.fromScale(0.66, 0.66))
+	-- The icon sits a little high so the caption below it reads like the reference's "x3 Gold".
+	local icon = Widgets.icon(face, "Icon", "", math.floor(side * 0.48), UDim2.fromScale(0.62, 0.62))
 	icon.root.AnchorPoint = Vector2.new(0.5, 0.5)
-	icon.root.Position = UDim2.fromScale(0.5, 0.42)
+	icon.root.Position = UDim2.fromScale(0.5, 0.4)
 	icon.root.ZIndex = 2
 	icon.text.ZIndex = 2
 	icon.image.ZIndex = 2
 
-	-- The caption spans the whole outer slot and overhangs it by CAPTION_OVERHANG on each side
-	-- (like IconTile's label), sitting on the bottom border, so "▲42" fits a 56 pt phone cell at
-	-- the text floor instead of clipping to "▲…".
-	local CAPTION_OVERHANG = 4
-	local caption = Widgets.label(
-		button,
-		"Caption",
-		"",
-		CFG.captionPx,
-		UDim2.new(1, CAPTION_OVERHANG * 2, 0, CFG.captionPx + 6),
-		UDim2.new(0, -CAPTION_OVERHANG, 1, -CFG.captionPx - 6),
-		false
-	)
+	-- The caption sits inside the face, just above the bottom border. It may run under the side
+	-- borders (the whole border box is its width), so "▲1.2k" still fits a 56 pt phone cell at the
+	-- text floor; short captions stay inside the face.
+	local captionH = CFG.captionPx + 4
+	local caption = Widgets.label(border, "Caption", "", CFG.captionPx, UDim2.new(1, 0, 0, captionH), nil, true)
 	caption.TextWrapped = false
+	caption.TextYAlignment = Enum.TextYAlignment.Bottom
 	caption.ZIndex = 6
 	Widgets.fit(caption, caption.TextSize)
 
+	-- The count / marker top-right ("x2", "🔒"), big like the reference's "x2".
 	local marker = Widgets.label(
 		face,
 		"Marker",
 		"",
 		CFG.markerPx,
-		UDim2.new(0.6, 0, 0, CFG.markerPx + 6),
-		UDim2.new(0.4, -4, 0, 1),
+		UDim2.new(0.7, 0, 0, CFG.markerPx + 4),
+		UDim2.new(0.3, -3, 0, 0),
 		true
 	)
 	marker.TextXAlignment = Enum.TextXAlignment.Right
@@ -127,8 +124,25 @@ function ItemSlot.new(parent: Instance?, opts: Options): ItemSlot
 	marker.ZIndex = 4
 	Widgets.fit(marker, marker.TextSize)
 
+	-- Border width from the slot's real size (the Bag and Forge resize pooled slots).
+	local lastBorder = -1
+	local function fitBorder()
+		local px = button.AbsoluteSize.X / math.max(Scale.get(), 0.01)
+		local sidePts = if px > 0 then px else button.Size.X.Offset
+		local b = math.max(CFG.borderMinPx, math.floor(sidePts * CFG.borderRatio + 0.5))
+		if b == lastBorder then
+			return
+		end
+		lastBorder = b
+		face.Size = UDim2.new(1, -b * 2, 1, -b * 2)
+		face.Position = UDim2.fromOffset(b, b)
+		caption.Position = UDim2.new(0, 0, 1, -b - captionH - 1)
+	end
+	fitBorder()
+	button:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBorder)
+
 	-- On the Ink edge and rarity border at the top-left corner: the icon's box starts further in
-	-- (it is 66% of the face, centered), so the shapes never cover the icon at any slot size.
+	-- (it is 62% of the face, centered), so the shapes never cover the icon at any slot size.
 	local rarityMarker = Widgets.rarityMarker(ink, 1, CFG.rarityPx)
 	rarityMarker.frame.Position = UDim2.fromOffset(0, 0)
 

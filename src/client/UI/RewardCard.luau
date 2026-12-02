@@ -76,15 +76,11 @@ function RewardCard.new(parent: Instance?, opts: Options): RewardCard
 	hit.ZIndex = 1
 	hit.Parent = root
 
-	-- Yellow frame outside the Ink outline.
-	local ring = A.outlinePx + CFG.highlightPx
-	local highlight = Widgets.frame(
-		root,
-		"Highlight",
-		UDim2.new(1, ring * 2 - 2, 1, ring * 2 - 2),
-		UDim2.fromOffset(-ring + 1, -ring + 1)
-	)
-	Widgets.stroke(highlight, CFG.highlightPx, Theme.Arcade.Highlight)
+	-- Yellow frame drawn ON the card's outline (it hugs the card like the reference's "today" frame:
+	-- no gap, never reaching past the Ink outline into a neighbour). A Border stroke of the outline's
+	-- width on a frame the card's size paints exactly over the Ink outline.
+	local highlight = Widgets.frame(root, "Highlight", UDim2.fromScale(1, 1))
+	Widgets.stroke(highlight, math.max(CFG.highlightPx, A.outlinePx), Theme.Arcade.Highlight)
 	highlight.ZIndex = 12
 
 	local label = Widgets.label(

@@ -196,6 +196,9 @@ local stopSimpleGlow: (() -> ())? = nil
 local stopBestGlow: (() -> ())? = nil
 
 local statsRoom = true -- the card is tall enough for the stats box
+local wornFull, wornShort = "", "" -- the Worn line with and without the worn item's stats
+local WORN_LINE_H = 22 -- one 18 pt body line
+local WORN_FULL_LINES = 4 -- the full Worn line wraps to at most this many lines on a 240 pt card
 local cardRows: { { ArcadeButton.ArcadeButton } } = { {}, {} } -- reused by placeButtons
 
 -- Forward declarations: build-time handlers call these before their definitions below.
@@ -558,7 +561,10 @@ local function buildGrid(body: Frame)
 end
 
 -- Stats, the Legendary power and the "Worn:" line are stacked by their real text height inside
--- the stats box; a line that would overflow the box hides (the ▲ box already compares).
+-- the stats box; a line that would overflow the box hides (the ▲ box already compares). The Worn
+-- line gets all the room left under them: the full line (worn name, Power and its stats) when it
+-- has room for WORN_FULL_LINES, else the short form (name and Power) on what is left, truncated
+-- with "…" rather than cut off by the box.
 local function stackCardLines()
 	local boxH = Ui.statsBox.Size.Y.Offset
 	local y = Ui.cardStats.Position.Y.Offset + math.max(Ui.cardStats.TextBounds.Y, 18) + 4
@@ -569,8 +575,15 @@ local function stackCardLines()
 			Ui.cardLegend.Visible = false
 		end
 	end
+	local room = boxH - y - 4
 	Ui.cardWorn.Position = UDim2.fromOffset(8, y)
-	if Ui.card.AbsoluteSize.Y > 0 and y + 18 > boxH then
+	Ui.cardWorn.Size = UDim2.new(1, -16, 0, math.max(0, room))
+	if room >= WORN_FULL_LINES * WORN_LINE_H then
+		Ui.cardWorn.Text = wornFull
+	else
+		Ui.cardWorn.Text = wornShort
+	end
+	if Ui.card.AbsoluteSize.Y > 0 and room < WORN_LINE_H then
 		Ui.cardWorn.Visible = false
 	end
 end
@@ -639,6 +652,7 @@ local function buildCard(body: Frame)
 	Ui.cardWorn.TextColor3 = Theme.Disabled
 	Ui.cardWorn.TextYAlignment = Enum.TextYAlignment.Top
 	Ui.cardWorn.TextXAlignment = Enum.TextXAlignment.Left
+	Ui.cardWorn.TextTruncate = Enum.TextTruncate.AtEnd -- never clipped mid-line by the stats box
 	Ui.cardWorn.ZIndex = 3
 
 	-- Sizes and places come from placeButtons (one or two rows, by the card's height).
@@ -1062,15 +1076,17 @@ refreshCard = function()
 		Ui.cardStats.Text = table.concat(ItemInfo.statLines(item), "\n")
 		local worn = ItemInfo.worn(item)
 		if worn then
-			Ui.cardWorn.Text = Text.f(
+			wornFull = Text.f(
 				"wornLine",
 				ItemInfo.name(worn),
 				Glyphs.ActionIcon.power,
 				ItemInfo.power(worn),
 				table.concat(ItemInfo.statLines(worn), " · ")
 			)
+			wornShort = Text.f("wornShort", ItemInfo.name(worn), Glyphs.ActionIcon.power, ItemInfo.power(worn))
 		else
-			Ui.cardWorn.Text = Text.get("wornEmpty")
+			wornFull = Text.get("wornEmpty")
+			wornShort = wornFull
 		end
 		stackCardLines()
 	end

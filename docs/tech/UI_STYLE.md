@@ -9,8 +9,8 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 
 ## 1. Rules
 
-1. **Everything has an Ink outline.** Panels, cards, buttons, tiles and bars get a 3–4 px outline in Ink `#14161C`. Text gets a black stroke too (§3).
-2. **Stripes, not flat fills.** Panels, banners and cards carry soft 45° diagonal stripes, **thin and dense like the references (about 14–18 px pitch)**. One `UIGradient` holds at most 4 stripes, so the stripe overlay is a row of tiled gradient frames inside a clipping container. No image assets.
+1. **Everything has an Ink outline.** Panels, cards, buttons, tiles and bars get a light outline in Ink `#14161C`, as thin as the references': about 3 px on panels and windows (the banner and its X share it), 2.5 px on small parts. Text gets a black stroke too (§3).
+2. **Stripes, not flat fills.** Panels, banners and cards carry soft 45° diagonal stripes, **fine and faint like the references (about a 10 pt pitch; about 94% transparent on cards, rows and banners, fainter still on window bodies)**. One `UIGradient` holds at most 4 stripes, so the stripe overlay is a grid of tiled square gradient frames inside a clipping container; only very large areas widen the pitch, to stay under the tile cap. No image assets.
 3. **Flat faces, no shadows (owner review v3).** Buttons, tabs, tiles, slots, cards, the window banner and the X have **no drop shadow, no bottom lip, no gloss band and no second outline**. A face is one vertical gradient (lighter top, darker bottom, as in the references) inside one Ink outline. Pressed = the face darkens and scales to 96% for a moment; hover (PC) = it brightens slightly.
 4. **One bright banner per window.** The title lives in a blue banner. A big icon overlaps the banner's left end, tilted about −8°. The right side may show one status line, such as the Gold balance, with the value in yellow. **No countdowns** (owner decision 2026-12-02, GDD "no timers, no push").
 5. **Color means state.** Green = claimable or active. Yellow = the one big main action. Grey = locked or disabled. Red = close, danger or "best" highlight. Rarity colors stay as in `06` §2.1.
@@ -35,7 +35,9 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 | CardPurple | `#8E4DFF` → `#5A23C4` | Items, Sparks, potions-style rewards |
 | CardRed | `#F0414B` → `#A3101F` | Hero, boss and "big" rewards |
 | CardSlate | `#4A5060` → `#30343F` | Plain or locked rewards |
-| Highlight | `#FFD23F` | 3 px frame on the "today", "next" or "best" card |
+| Highlight | `#FFD23F` | 3 px frame on the "today", "next" or "best" card, drawn on the card's outline (it hugs the card, no gap) |
+| CardRow | `#42598A` → `#27355A` | Blue-slate list rows (Daily Goals, like the Quests rows) |
+| HudTile | `#2E3139` → `#1A1C22`, ~18% transparent | HUD tiles (hub left grid, top-right row, run column) |
 | Badge | `#F2283A` | The **!** badge |
 | GoldText | `#FFD23F` | Currency numbers, times |
 
@@ -44,7 +46,7 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 ## 3. Type
 
 - **Font family: Montserrat** (Roblox built-in, `rbxasset://fonts/families/Montserrat.json`), matching the heavy geometric sans of the references. Fallback: GothamBlack / BuilderSans ExtraBold.
-- **Titles, buttons and numbers:** Montserrat **Black**, white. The stroke is Ink and about 9% of the text size, with a minimum of 2 px (Title 44 px → 4 px). Window titles are big (about 1.6× the old size) and sit left in the banner.
+- **Titles, buttons and numbers:** Montserrat **ExtraBold**, white, like the references' titles ("Daily Rewards", "Backpack", "Quests"). The stroke is Ink and about 6% of the text size, with a minimum of 1.5 px (Title 52 px → about 3 px). Window titles are mixed case ("Bag", "Forge", "Map"), never all caps. Window titles are big (about 1.6× the old size) and sit left in the banner.
 - **Body and small labels** (slot captions like "x1.5 DPS", "Premium"): Montserrat **Bold**, white with a 1.5–2 px Ink stroke.
 - **Numbers** use the game's short format (1.2k, 3.4M). Short in-game times (a party countdown, a Prism Climb floor timer) use `07:05`.
 
@@ -55,13 +57,13 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 | `Window` (Menu shell) | Slate striped body, blue striped banner with an overlapping tilted icon, title, optional right status line, red square **X built into the banner**: it is the banner's right end, a square exactly the banner's height, sharing its top and bottom edges and outline, with no gap, no overhang and no separate shadow (owner review v2) |
 | `ArcadeButton` | green / yellow / grey / red variants, flat gradient face, one Ink outline, no shadow, optional price row (coin + number) under the label |
 | `RewardCard` | color variant + stripes, top label, centered icon, footer that shows one of: a day/step label, a green **CLAIM!** button, or a dimmed overlay with **✓ CLAIMED!**; optional yellow highlight frame and "?" corner chip |
-| `IconTile` | square slate tile with a big icon, a stroked label below, an optional red **!** badge and an optional small status line ("Ready!", never a countdown) |
+| `IconTile` | square tile with a big icon, a stroked label below, an optional red **!** badge and an optional small status line ("Ready!", never a countdown). Styles: slate (menus), HUD (darker, slightly translucent, thinner outline, like the hud-boss tiles) and bare (no frame: the bottom dock's big icons with stroked labels) |
 | `Badge` | red **!** circle (or a number) |
-| `Tabs` | row of chunky tabs, active = green, others = grey, each with icon + label |
+| `Tabs` | row of chunky tabs, active = green, others = grey, each with icon + label; labels and icons stay full white on every tab (the grey face alone marks a tab inactive) |
 | `ProgressBar` | dark trough, green striped fill, centered stroked "1,768/2,500" |
 | `RewardChip` | small square with a gold (orange frame) or item (purple frame) icon and "x5" in the bottom-right |
 | `CurrencyBar` (was CurrencyPill) | a **big coin** (about 1.3× the bar height) overlapping the left end of a **dark bar with no outline** that fades from ~35% transparent at the coin to fully transparent at the right end (UIGradient). The number is large Montserrat Black in a pale gold `#F4D68A` with a thick Ink stroke. No rounded ends, no border. |
-| `ItemSlot` | the Bag/gear slot: a dark square (`#1E222B`) with a **thick rarity-colored border** (4 px; colors in §2 and `06` §2.1), the item icon centered, a short stroked caption along the bottom ("▲42", a stat, or the slot name; it may overhang the slot so it never clips; phones hide the slot-name caption of an empty gear slot), and an optional stroked count/marker top-right ("x2", "🔒"). Empty gear slot: same frame in grey with the slot icon faded. Locked slot: dark grey with a lock icon and the unlock reason ("Lv 20"). Selected: a white or yellow inner frame. The rarity shape marker is a small drawn shape (about 8 px, not text), so it never overlaps the icon. |
+| `ItemSlot` | the Bag/gear slot, like backpack.png: a dark vertical-gradient face (`#2C313B` to near black) with a **thick rarity-colored border** (about 7% of the slot: 5 pt on a 76 pt slot; colors in §2 and `06` §2.1) inside a slightly heavier Ink edge, the item icon centered a little high, a short stroked caption inside the face above the bottom border ("x3 Gold", "▲42", a stat, or the slot name; phones hide the slot-name caption of an empty gear slot), and an optional big stroked count/marker top-right ("x2", "🔒"). Empty gear slot: same frame in grey with the slot icon faded. Locked slot: dark grey with a lock icon and the unlock reason ("Lv 20"). Selected: a white or yellow inner frame. The rarity shape marker is a small drawn shape (about 8 px, not text), so it never overlaps the icon. |
 | `StageTrack` | the room or floor track: small nodes · · · a big current node · · · next node, each with a number underneath |
 | `ActionButton` | square tile (sharp corners) with one Ink outline and a flat gradient face, no shadow, the skill icon centered, the key chip above on PC, and the cooldown as a dark overlay draining top-to-bottom with big stroked seconds. Attack = yellow, skills = blue, locked = grey. |
 | `BossBar` | dark boxy bar with a square boss portrait at the left, the name across the bar, red fill, and under it a red stroked **BOSS FIGHT!** (left) with the Health text (right) |
@@ -73,7 +75,7 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 **Hub (Lumen Square)**
 - **Bottom-left:** `CurrencyBar` (Gold) with mouse and gamepad. **Touch exception:** the thumbstick owns the bottom-left corner (the hero walks in the hub too, and the reference game has no joystick), so on touch the Gold bar sits under the left grid, with the story line under it.
 - **Left column:** a 2-wide grid of `IconTile`s: Forge, Board (Daily Goals), Party. Each tile appears only once unlocked (unlock ladder `05` §3) and pops in with a toast. Labels overhang at most half the gap and wrap to two lines instead of running into a neighbour.
-- **Bottom center dock:** big icon buttons with labels: Bag · Shop · **ADVENTURE!** (the largest, yellow, center) · Hero · Map. Bag, Hero and Map live only here, not also in the grid (one good place each).
+- **Bottom center dock:** like the reference's bottom row, bare big icons with stroked labels and no tile frames: Bag · Shop · **ADVENTURE!** (the largest, a yellow button, center: the one main action) · Hero · Map. Bag, Hero and Map live only here, not also in the grid (one good place each).
 - **Top-right row:** square icon buttons with one gap: Leaderboard, Settings, Welcome Gift (with a "Ready!" line when a gift waits, nothing otherwise). The hero chip shrinks to stay clear of it.
 - Forge, Board and Hero tiles walk the hero to that station and open the screen on arrival (the server checks the station range).
 - **Top center:** hero portrait + name + level.
@@ -91,7 +93,7 @@ Icons are emoji or `Glyphs` for now. Each icon has a slot in `Assets/AssetIds` (
 | Shardfall screen | Built like |
 |---|---|
 | Welcome Gifts | the Daily Rewards window: a 7-card grid, today's card with the yellow frame, Day 7 as a tall highlighted card |
-| Daily Goals (Board) | the Quests window: rows with icon, title, `ProgressBar`, `RewardChip`s and a CLAIM button. Tabs only if more than one list exists. |
+| Daily Goals (Board) | the Quests window: blue-slate striped rows (`CardRow`) with icon, title, `ProgressBar`, `RewardChip`s and a CLAIM button. Tabs only if more than one list exists. |
 | Shop | `RewardCard`-style product cards; prices on yellow buttons |
 | Bag / Stash | the Backpack reference's composition with **our** content: Tabs top-left (Bag · Stash, icon + label, green active); left panel = a blue-slate gear panel with the 3D hero in the middle, our 6 gear `ItemSlot`s in two columns beside it (left: Weapon, Helmet, Armor; right: Gloves, Boots, Charm), and a name plate under the hero (hero name + "Lv 16" and Power) with a grey "Equip Best" button; right panel = a dark inset grid of `ItemSlot`s for the 30 Bag items. Tapping an item opens the compare card as a square panel over the left gear panel (it compares against the worn gear), so the item grid always stays visible, as in the reference; full-screen phone windows, whose gear panel is too narrow, float it over the grid (▲/▼, stats, Equip / Lock / Sell). |
 | Forge / Hero / Sparks / Map / Party / Settings / Leaderboard / Inspect | `Window` + `Tabs` + `RewardCard`/`IconTile` grids + `ArcadeButton`s |

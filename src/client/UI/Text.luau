@@ -81,6 +81,7 @@ local S: { [string]: string } = {
 	actDodge = "Dodge",
 	actBag = "Bag",
 	actMap = "Map",
+	roomMap = "Room Map",
 	actHero = "Hero",
 	footerVersion = "%s · v%d",
 	leave = "Leave",
@@ -163,8 +164,8 @@ local S: { [string]: string } = {
 	stay = "Stay",
 
 	-- Bag (05 §5.1)
-	bagTitle = "BAG",
-	stashTitle = "%s STASH %d/%d",
+	bagTitle = "Bag",
+	stashTitle = "%s Stash %d/%d",
 	stashCount = "%s %d/%d",
 	bagEmpty = "Your Bag is empty.",
 	stashEmpty = "Your Stash is empty.",
@@ -175,6 +176,7 @@ local S: { [string]: string } = {
 	sellJunk = "Sell junk",
 	worn = "Worn",
 	wornLine = "Worn: %s  %s %d\n%s",
+	wornShort = "Worn: %s  %s %d",
 	wornEmpty = "Worn: empty slot",
 	lockItem = "Lock",
 	unlockItem = "Unlock",
@@ -208,7 +210,7 @@ local S: { [string]: string } = {
 	yourHero = "Your hero!",
 
 	-- Forge (03 §6)
-	forgeTitle = "FORGE",
+	forgeTitle = "Forge",
 	forgeEmpty = "Nothing to upgrade yet.",
 	upgrade = "Upgrade",
 	upgradeFree = "Upgrade · Free!",

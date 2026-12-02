@@ -771,7 +771,7 @@ local function fetch()
 		mode = if isRunShape then "run" else "hub"
 		hubView.Visible = mode == "hub"
 		runView.Visible = mode == "run"
-		menu.title.Text = if mode == "run" then "ROOM MAP" else "MAP"
+		menu.title.Text = if mode == "run" then Text.get("roomMap") else Text.get("actMap")
 		refreshStatus()
 		if mode == "run" then
 			applyRunData(data)
@@ -1199,7 +1199,7 @@ function MapController.Init(reg: Types.Registry)
 	registry = reg
 	menu = Menu.new({
 		name = "Map",
-		title = "MAP",
+		title = Text.get("actMap"),
 		displayOrder = 13,
 		width = MENU_W,
 		height = MENU_H,

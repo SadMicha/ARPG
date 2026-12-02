@@ -505,7 +505,7 @@ local function build()
 	root = Widgets.frame(canvas, "Minimap", UDim2.fromOffset(size, size + METER_H + 8))
 	root.Position = UDim2.new(1, -EDGE - size, 0, EDGE + TOP_OFFSET)
 
-	-- "Chunky Arcade" frame (UI_STYLE §1): a dark trough with the 4 px Ink outline, the window
+	-- "Chunky Arcade" frame (UI_STYLE §1): a dark trough with the Ink outline, the window
 	-- corner and soft stripes; the room outlines and dots draw over it.
 	mapFrame = Widgets.frame(root, "Map", UDim2.fromOffset(size, size), nil, Theme.Arcade.Trough)
 	mapFrame.BackgroundTransparency = 0.2

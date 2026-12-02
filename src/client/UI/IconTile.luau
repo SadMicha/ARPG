@@ -4,6 +4,9 @@
 -- The whole tile is a button with a square, flat striped face in one Ink outline (no lip or shadow,
 -- UI_STYLE v3): a press darkens it and scales it to 96%, PC hover brightens it (Widgets.feedback).
 -- Used for the hub's left grid, the top-right row and the run's compact column.
+-- Styles (owner review v3.1): "slate" (default: a striped slate tile, as in menus), "hud" (the HUD
+-- tiles of the hud-boss reference: darker, slightly translucent, thinner outline, no stripes) and
+-- "bare" (the reference's bottom row: no frame at all, a bigger icon and the stroked label).
 --
 --   local bag = IconTile.new(column, { name = "Bag", icon = "bag", label = Text.get("bag") })
 --   trove:Connect(bag.button.Activated, openBag)
@@ -37,7 +40,10 @@ export type Options = {
 	labelOverhang: number?,
 	-- 2 = a long label wraps onto a second line at the text floor instead of being cut off.
 	labelLines: number?,
+	style: Style?, -- default "slate"
 }
+
+export type Style = "slate" | "hud" | "bare"
 
 export type IconTile = {
 	button: TextButton, -- the tile itself; connect Activated
@@ -65,17 +71,40 @@ function IconTile.new(parent: Instance?, opts: Options): IconTile
 	button.Position = opts.position or UDim2.new()
 	button.LayoutOrder = opts.layoutOrder or 0
 
+	local style: Style = opts.style or "slate"
+	local bare = style == "bare"
+	local function basePair(): Theme.Pair
+		return if style == "hud"
+			then { top = Theme.Arcade.HudTileTop, bottom = Theme.Arcade.HudTileBottom }
+			else { top = Theme.Arcade.SlateTop, bottom = Theme.Arcade.SlateBottom }
+	end
 	local face = Widgets.frame(button, "Face", UDim2.fromScale(1, 1), nil, Theme.Arcade.SlateTop)
-	local stroke = Widgets.outline(face)
-	local gradient = Widgets.fill(face, { top = Theme.Arcade.SlateTop, bottom = Theme.Arcade.SlateBottom })
-	Widgets.stripes(face)
+	local stroke = Widgets.outline(face, style == "hud")
+	local gradient = Widgets.fill(face, basePair())
+	if style == "hud" then
+		face.BackgroundTransparency = CFG.hudTransparency
+	elseif bare then
+		face.BackgroundTransparency = 1
+		stroke.Enabled = false -- only gamepad focus shows an outline on a bare tile
+	else
+		Widgets.stripes(face)
+	end
 	local scaler = Instance.new("UIScale")
 	scaler.Parent = face
-	Widgets.feedback(button, face, scaler, 1)
+	local feedback = Widgets.feedback(button, face, scaler, 1)
+	-- A bare tile has no face to tint: it only scales on press.
+	feedback.tint.Visible = not bare
 
-	local icon = Widgets.icon(face, "Icon", opts.icon, math.floor(side * 0.55), UDim2.fromScale(0.72, 0.72))
+	local iconScale = if bare then 0.92 else 0.72
+	local icon = Widgets.icon(
+		face,
+		"Icon",
+		opts.icon,
+		math.floor(side * (if bare then 0.75 else 0.55)),
+		UDim2.fromScale(iconScale, iconScale)
+	)
 	icon.root.AnchorPoint = Vector2.new(0.5, 0.5)
-	icon.root.Position = UDim2.fromScale(0.5, 0.4)
+	icon.root.Position = UDim2.fromScale(0.5, if bare then 0.42 else 0.4)
 	icon.root.ZIndex = 2
 	icon.text.ZIndex = 2
 	icon.image.ZIndex = 2
@@ -131,19 +160,18 @@ function IconTile.new(parent: Instance?, opts: Options): IconTile
 	local variant: string? = nil
 	local dimmed = false
 	local function paint()
-		local pair = if dimmed
-			then Theme.variant("grey")
-			elseif variant then Theme.variant(variant)
-			else { top = Theme.Arcade.SlateTop, bottom = Theme.Arcade.SlateBottom }
+		local pair = if dimmed then Theme.variant("grey") elseif variant then Theme.variant(variant) else basePair()
 		gradient.Color = Theme.sequence(pair)
 	end
 	Widgets.onRepaint(button, paint)
 
 	button.SelectionGained:Connect(function()
 		stroke.Color = Theme.Cyan
+		stroke.Enabled = true
 	end)
 	button.SelectionLost:Connect(function()
 		stroke.Color = Theme.Arcade.Ink
+		stroke.Enabled = not bare
 	end)
 
 	button.Parent = parent

@@ -1323,6 +1323,9 @@ local function buildTiles()
 			-- line at the text floor instead of running into the neighbour (UI_KIT IconTile).
 			labelOverhang = if def.group == "dock" then nil else math.floor(K.GAP / 2),
 			labelLines = 2,
+			-- Like the references: the bottom dock is bare big icons with stroked labels; the left
+			-- grid, the top-right row and the run column are dark, translucent HUD tiles.
+			style = if def.group == "dock" then "bare" else "hud",
 		})
 		view.button.Visible = false
 		if def.variant then

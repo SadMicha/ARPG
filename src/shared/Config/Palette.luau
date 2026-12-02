@@ -65,6 +65,8 @@ local Palette = {
 		CardRedBottom = "#A3101F",
 		CardSlateTop = "#4A5060", -- plain or locked rewards
 		CardSlateBottom = "#30343F",
+		CardRowTop = "#42598A", -- blue-slate list rows (Daily Goals, like the Quests reference)
+		CardRowBottom = "#27355A",
 		Highlight = "#FFD23F", -- frame on the "today" / "next" / "best" card
 		Badge = "#F2283A", -- the ! badge
 		GoldText = "#FFD23F", -- currency numbers, times
@@ -77,7 +79,7 @@ local Palette = {
 		-- v2 (owner review 2026-12-02): coin bar, Bag item slots, inset panels, coin drawing.
 		CurrencyText = "#F4D68A", -- pale gold number on the CurrencyBar
 		CurrencyBar = "#0E1015", -- the bar behind the coin (fades to transparent)
-		SlotFill = "#1E222B", -- ItemSlot face
+		SlotFill = "#2C313B", -- ItemSlot face (top; a vertical shade darkens it to near black)
 		SlotEmpty = "#5A606E", -- empty gear slot frame
 		SlotLocked = "#2B2F38", -- locked slot face
 		Inset = "#191C23", -- dark inset panel (the Bag grid)
@@ -86,6 +88,8 @@ local Palette = {
 		CoinTop = "#FFE15A", -- the code-drawn coin
 		CoinBottom = "#E99A0B",
 		CoinRim = "#B86A00",
+		HudTileTop = "#2E3139", -- HUD tiles (hub grid, top-right row, run column): dark, translucent
+		HudTileBottom = "#1A1C22",
 	},
 
 	-- 7.1 Hero accents

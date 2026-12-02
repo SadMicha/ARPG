@@ -1,7 +1,7 @@
 --!strict
 -- CurrencyBar (UI_STYLE §4 v2, was CurrencyPill): a big coin (about 1.3x the bar height) over the
 -- left end of a dark bar with no outline that fades from ~35% transparent at the coin to fully
--- transparent at its right end. The number is large Montserrat Black in pale gold with a thick
+-- transparent at its right end. The number is large Montserrat ExtraBold in pale gold with a thick
 -- Ink stroke, in the short format ("40.7K"). No rounded ends, no border. countTo animates the
 -- number (instant with Reduced Motion).
 --

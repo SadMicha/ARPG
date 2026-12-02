@@ -30,17 +30,19 @@ local UI = {
 
 	-- "Chunky Arcade" kit metrics (docs/tech/UI_STYLE.md, docs/tech/UI_KIT.md). Pixels are phone points.
 	Arcade = {
-		outlinePx = 4, -- panels, windows, cards, tiles, bars
-		outlineSmallPx = 3, -- buttons, chips, badges
+		-- Outlines as light as the references' (owner review v3.1): about 3 px on panels and windows
+		-- (the banner and its X share it), 2.5 px on small parts.
+		outlinePx = 3, -- panels, windows, cards, tiles, bars
+		outlineSmallPx = 2.5, -- buttons, chips, badges
 		-- Square (UI_STYLE §2 v3): no UICorner on windows, cards, buttons, tiles or chips. Only badges,
 		-- coins, the level disc and tiny status dots are round.
 		corner = { window = 0, card = 0, button = 0, tile = 0, chip = 0 },
-		stripeTransparency = 0.94, -- white stripes over slate
-		stripeTransparencyBright = 0.88, -- white stripes over banners and cards
-		stripePitchPx = 16, -- thin, dense 45° stripes: one stripe + gap, measured across them (UI scale 1)
+		stripeTransparency = 0.965, -- white stripes over window bodies and slate: very faint
+		stripeTransparencyBright = 0.94, -- white stripes over banners, cards and rows
+		stripePitchPx = 10, -- fine 45° stripes: one stripe + gap, measured across them (UI scale 1)
 		stripeTileBudget = 256, -- stripe tiles per overlay; a bigger area widens the pitch instead
-		textStrokeRatio = 0.09, -- title stroke = 9% of the text size...
-		textStrokeMinPx = 2, -- ...never thinner than this
+		textStrokeRatio = 0.06, -- title stroke = 6% of the text size (the references' ExtraBold)...
+		textStrokeMinPx = 1.5, -- ...never thinner than this
 		bodyStrokePx = 1.75, -- body / small labels (1.5–2 px)
 		-- Flat faces (UI_STYLE §1.3 v3): no lip, shadow or gloss. A press darkens the face and
 		-- scales it to pressScale for a moment; PC hover brightens it slightly.
@@ -65,7 +67,7 @@ local UI = {
 		},
 		button = { textPx = 26, pricePx = 20, priceRowPx = 22 },
 		card = { labelPx = 20, footerPx = 24, footerH = 56, highlightPx = 3, chipPx = 30 },
-		tile = { size = 92, labelPx = 18, timerPx = 16 },
+		tile = { size = 92, labelPx = 18, timerPx = 16, hudTransparency = 0.18 },
 		badge = { size = 28, textPx = 20, bobPx = 3, bobSeconds = 0.6 },
 		tabs = { height = 56, textPx = 22, gap = 8, minWidth = 120 },
 		progress = { height = 30, textPx = 20 },
@@ -73,11 +75,18 @@ local UI = {
 		-- CurrencyBar (was the pill): coin about 1.3x the bar height, no outline, fading bar.
 		pill = { height = 48, coinPx = 64, textPx = 38, minWidth = 220, fadeFrom = 0.35 },
 		-- rarityPx: the drawn rarity shape (dot / dots / diamond) on the slot's top-left border corner.
+		-- ItemSlot like the Backpack reference (owner review v3.1): the rarity border is about 7% of
+		-- the slot's side (5 pt on a 76 pt cell, never under borderMinPx) inside a slightly heavier
+		-- Ink edge; the face is a dark vertical gradient (SlotFill × faceShade at the bottom); the
+		-- caption sits inside the face above the bottom border; the "x2" marker is big.
 		slot = {
 			size = 96,
-			borderPx = 4,
-			captionPx = 16,
-			markerPx = 18,
+			borderRatio = 0.07,
+			borderMinPx = 4,
+			inkPx = 3.5,
+			faceShade = 0.5, -- the face's bottom brightness as a fraction of its top
+			captionPx = 18,
+			markerPx = 24,
 			rarityPx = 8,
 			selectedPx = 3,
 			emptyIconAlpha = 0.6,

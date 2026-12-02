@@ -297,6 +297,7 @@ local function build()
 		icon = "💬",
 		size = BUTTON,
 		position = UDim2.new(1, -EDGE - BUTTON, 0, BUTTON_TOP_RUN),
+		style = "hud",
 	})
 	chatTile.button.Visible = false
 	trove:Connect(chatTile.button.Activated, function()

@@ -7,12 +7,12 @@
 
 - **Shapes are square (v3).** No `UICorner` on windows, banners, the X, buttons, tabs, tiles, slots, cards, chips, bars or overlays. The `UI.Arcade.corner` tokens are all 0 and the kit never calls `Widgets.cornerPx`; do not add one to your own boxes. Only the `!` badge, coins, the level disc and tiny status dots stay round (`Widgets.corner(x, 0.5)`). Outlines use `LineJoinMode.Miter`, so their outer corners are square too. `Widgets.toyButton(..., round = true)` and `ArcadeButton { round = true }` draw the same square button.
 - **Flat faces, no shadows (v3).** A face is one vertical gradient inside ONE Ink outline: no lip, drop shadow, gloss band, bevel or second outline (on buttons, tabs, tiles, slots, cards, the window banner, the X, bars). Press = the face darkens and scales to 96% for a moment; PC hover = it brightens slightly (`Widgets.feedback`). Never build your own lip or shadow frame.
-- **Font (v2):** Montserrat. `Widgets.label(..., title = true/nil)` is Montserrat Black (titles, buttons, numbers); `title = false` is Montserrat Bold (body, slot captions). Never set `Font`/`FontFace` yourself; use `Theme.TitleFont`, `Theme.BodyFont` or `Theme.NumberFont` if you must build a raw TextLabel. Client world text (nameplates, damage numbers, the Legendary moment) uses `Theme.WorldFont`, which is Montserrat Black too; only the server-built signs keep `UI.Fonts.title`. `Theme.checkFonts()` (called once by the HUD) preloads the family and warns if it fails; there is no silent fallback.
+- **Font (v3.1):** Montserrat. `Widgets.label(..., title = true/nil)` is Montserrat ExtraBold (titles, buttons, numbers; the references' weight) with an Ink stroke of 6% of the size (at least 1.5 px, `UI.Arcade.textStrokeRatio` / `textStrokeMinPx`); `title = false` is Montserrat Bold (body, slot captions). Window titles are mixed case ("Bag", "Forge", "Map"). Never set `Font`/`FontFace` yourself; use `Theme.TitleFont`, `Theme.BodyFont` or `Theme.NumberFont` if you must build a raw TextLabel. Client world text (nameplates, damage numbers, the Legendary moment) uses `Theme.WorldFont`, which stays Montserrat Black so it reads over the 3D scene; only the server-built signs keep `UI.Fonts.title`. `Theme.checkFonts()` (called once by the HUD) preloads the family and warns if it fails; there is no silent fallback.
 
 - **Words** come from `UI/Text` (`Text.get`, `Text.f`, `Text.tr`). Components never contain player-facing words. Callers pass every label, footer and title. Symbols (`!`, `?`, `✓`, `x5`) are fine.
 - **Icons** are a `Glyphs` key (`"gold"`, `"bag"`, `"hero"`, ...) or a literal emoji. Each key has a slot in `Assets/AssetIds.Icons` (0 = show the emoji). An uploaded image replaces the emoji with no code change.
 - **Sizes** are phone points from `Config/UI.Arcade`. Touch targets stay at 56 pt or more. Text never goes below `UI.MinTextPx`: `Widgets.label` applies the floor to `TextSize`, and `Widgets.fit` never lets `TextScaled` shrink below it either (what still does not fit is truncated with "…"). Emoji icons (`Widgets.icon`) are pictures and may shrink further.
-- **Colors** come from `Theme` only: `Theme.variant(name)` for buttons, tabs and bars (`green`, `yellow`, `grey`, `red`, `blue`), `Theme.card(name)` for cards (`green`, `purple`, `red`, `slate`), and `Theme.Arcade.*` for single colors (Ink, GoldText, Highlight, Badge, Trough, ...). Never cache a `Theme.variant` pair across a color-blind change. Every kit component repaints itself through `Widgets.onRepaint`.
+- **Colors** come from `Theme` only: `Theme.variant(name)` for buttons, tabs and bars (`green`, `yellow`, `grey`, `red`, `blue`), `Theme.card(name)` for cards (`green`, `purple`, `red`, `slate`, and `row`: the blue-slate list rows of Daily Goals, like the Quests reference), and `Theme.Arcade.*` for single colors (Ink, GoldText, Highlight, Badge, Trough, ...). Never cache a `Theme.variant` pair across a color-blind change. Every kit component repaints itself through `Widgets.onRepaint`.
 - **Meaning of color:** green = claimable or active, yellow = the one big main action, grey = locked or disabled, red = close or danger. Use one yellow button per screen.
 - **Motion:** components check `Widgets.isReducedMotion()`. Looping effects listen to `Widgets.onReducedMotionChanged`. Do the same for any loop you add.
 - **Cleanup:** destroy a component by destroying its `root` (or `button`) Instance, usually with the screen's Trove. Repaint and motion hooks disconnect on `Destroying`.
@@ -36,7 +36,7 @@ New fields on the returned menu:
 
 - `headerPx(): number`: the banner height right now. It is `UI.Arcade.window.bannerPx` (76) on centered windows and `bannerCompactPx` (60) in full-screen (phone) mode, where the title also drops from 52 to 40 pt. Size content from `menu.body` (or `headerPx()`), not from `bannerPx`.
 
-Unchanged: `body`, `title`, `closeToy` (the red square X built into the banner: `toy.setFlat(4)` gives it the window's 4 pt Ink outline; exactly the banner's height, square corners, no lip or shadow; a press darkens it and scales it to 96% like every button), `open`, `close`, `isOpen`, `isCompact`, `onClosed`, `onLayout`, `openTrove`. Phones get a full-screen window (`UI.Arcade.window.phoneMargin` = 0) inside the CoreUISafeInsets canvas. A PC screen that is too small keeps an 8 pt edge.
+Unchanged: `body`, `title`, `closeToy` (the red square X built into the banner: `toy.setFlat(UI.Arcade.outlinePx)` gives it the window's 3 pt Ink outline, so the banner and the X share one weight; exactly the banner's height, square corners, no lip or shadow; a press darkens it and scales it to 96% like every button), `open`, `close`, `isOpen`, `isCompact`, `onClosed`, `onLayout`, `openTrove`. Phones get a full-screen window (`UI.Arcade.window.phoneMargin` = 0) inside the CoreUISafeInsets canvas. A PC screen that is too small keeps an 8 pt edge.
 
 ```lua
 menu = Menu.new({ name = "Daily", title = Text.get("dailyGoals"), displayOrder = 20,
@@ -83,7 +83,7 @@ trove:Connect(buy.button.Activated, function() request(item.id) end)
 | `icon` | `string?` | centered icon |
 | `iconScale` | `number?` | 0.55 of the card width |
 | `subtitle` | `string?` | small gold line under the icon |
-| `highlight` | `boolean?` | yellow frame ("today", "next", "best") |
+| `highlight` | `boolean?` | yellow frame ("today", "next", "best"), drawn ON the card's outline (a Border stroke of the outline's width on a card-sized frame): it hugs the card with no gap and never reaches a neighbour |
 | `cornerChip` | `string?` | small dark chip in the top-right corner (for example `"?"`) |
 
 Returns `{ root, hit, label, icon, subtitle, footer, claim, badge, setVariant, setLabel, setIcon, setSubtitle, setFooter, setHighlight, setCornerChip }`.
@@ -112,8 +112,9 @@ card.setFooter(if claimable then "claim" else "label", if claimable then Text.ge
 | `timer` | `string?` | small status line above the tile ("Ready!", "Day 3"; never a countdown). Leave about 20 pt above the tile for it. |
 | `badge` | `boolean?` | false |
 | `layoutOrder` | `number?` | 0 |
+| `style` | `"slate" \| "hud" \| "bare"?` | `"slate"` (striped slate, menus). `"hud"`: the hud-boss tiles: darker (`Theme.Arcade.HudTileTop/Bottom`), `UI.Arcade.tile.hudTransparency` (0.18) translucent, the thin small outline, no stripes (hub left grid, top-right row, run column, Quick Chat). `"bare"`: no face and no outline (gamepad focus still shows a cyan one), a bigger icon and the stroked label; a press only scales it (the hub's bottom dock). |
 
-Returns `{ button, face, icon, label, timer, badge, setIcon, setLabel, setTimer(text?, gold?), setDim(bool), setVariant(name?) }`. `setVariant` paints the face with a `Theme.variant` (`"red"` for the HUD's Leave tile; `nil` = slate) and repaints on a color-blind change. The face is square, flat and striped in one Ink outline; a press darkens it and scales it to 96%, PC hover brightens it.
+Returns `{ button, face, icon, label, timer, badge, setIcon, setLabel, setTimer(text?, gold?), setDim(bool), setVariant(name?) }`. `setVariant` paints the face with a `Theme.variant` (`"red"` for the HUD's Leave tile; `nil` = slate) and repaints on a color-blind change. The face is square and flat in one Ink outline (striped for `"slate"`); a press darkens it and scales it to 96%, PC hover brightens it.
 
 ```lua
 local bagTile = IconTile.new(leftGrid, { name = "Bag", icon = "bag", label = Text.get("bag"), layoutOrder = 2 })
@@ -151,7 +152,7 @@ badge.set(ClientState.get().shopHasNew == true)
 | `size` | `UDim2?` | full width × 56 pt (`UI.Arcade.tabs.height`) |
 | `position` | `UDim2?` | |
 
-Returns `{ root, buttons: {[id]: ArcadeButton}, select(id), selected(), onChanged(fn) -> unsubscribe, setBadge(id, on), setText(id, text) }`. The active tab is green and the others are grey, all square flat faces in one Ink outline (no ring, lip or shadow, v3). Inactive tabs also dim their label and icon to 70%, a brightness cue that does not rely on hue (the color-blind presets turn "green" into a light teal). `select` fires `onChanged` only when the tab actually changes.
+Returns `{ root, buttons: {[id]: ArcadeButton}, select(id), selected(), onChanged(fn) -> unsubscribe, setBadge(id, on), setText(id, text) }`. The active tab is green and the others are grey, all square flat faces in one Ink outline (no ring, lip or shadow, v3). Labels and icons stay full white on every tab, as in the references (v3.1): the grey face alone marks a tab inactive. `select` fires `onChanged` only when the tab actually changes.
 
 ```lua
 local tabs = Tabs.new(menu.body, { name = "Tabs", tabs = { { id = "bag", text = Text.get("bag"), icon = "bag" },
@@ -260,7 +261,7 @@ boss.set(Text.tr(def.name), hp / maxHp, Widgets.formatShort(hp) .. " HP")
 
 `ItemSlot.new(parent: Instance?, opts: ItemSlot.Options): ItemSlot.ItemSlot`
 
-The Bag / gear slot (UI_STYLE §4, §6): a dark square (`SlotFill`) inside a 4 pt rarity-colored border inside a 3 pt Ink edge (`UI.Arcade.outlineSmallPx`), the icon centered, a Montserrat Bold caption along the bottom (it spans the whole slot and overhangs it by 4 pt each side, so it never clips on a 56 pt phone cell), a stroked marker top-right and the rarity shape marker top-left. Square corners, no light band or inner outline (v3).
+The Bag / gear slot (UI_STYLE §4, §6), like backpack.png (v3.1): a dark vertical-gradient face (`SlotFill` at the top, `UI.Arcade.slot.faceShade` × it at the bottom; a multiply, so the state setters still recolor it) inside a thick rarity-colored border of about 7% of the slot's side (`slot.borderRatio`, at least `borderMinPx` 4; 5 pt on a 76 pt cell; re-fit when the caller resizes the slot) inside a 3.5 pt Ink edge (`slot.inkPx`). The icon sits centered a little high (62% of the face). The stroked caption (Montserrat ExtraBold, `slot.captionPx`) sits inside the face just above the bottom border, like the reference's "x3 Gold"; it may run under the side borders so "▲1.2k" fits a 56 pt phone cell. The top-right marker ("x2", "🔒") is big (`slot.markerPx` 24). The rarity shape marker sits top-left. Square corners, no light band or inner outline (v3).
 
 The rarity marker is drawn, not text (v3): `Widgets.rarityMarker` makes about 8 pt shapes (`UI.Arcade.slot.rarityPx`): nothing for Common, one dot for Uncommon, two stacked dots for Rare and a diamond for Legendary, each white with an Ink edge. It sits on the Ink edge and rarity border at the top-left corner, outside the icon's box (66% of the face, centered), so it never covers the icon at any slot size, 56 pt phone cells included.
 
@@ -319,8 +320,8 @@ skill.setCooldown(cd.remaining, cd.total)
 ## 12. Widgets (old API restyled, plus new helpers)
 
 The old functions keep their signatures and now draw the Arcade look:
-- `toyButton` (v3): one flat face filling the button, a vertical gradient inside one Ink outline, square corners; no lip, shadow or gloss. Press darkens and scales to 96%, hover brightens (`Widgets.feedback`); `setPressed(on)` drives the same look (InputController). `round` means nothing now. The `ToyButton` type keeps `base` as an invisible, empty frame for old callers, plus `gradient`, `setVariant(name)` and `setFlat(outlinePx)` (now only sets the outline width; the window's X uses 4).
-- `panel`: slate gradient, stripes, 4 pt Ink outline, square.
+- `toyButton` (v3): one flat face filling the button, a vertical gradient inside one Ink outline, square corners; no lip, shadow or gloss. Press darkens and scales to 96%, hover brightens (`Widgets.feedback`); `setPressed(on)` drives the same look (InputController). `round` means nothing now. The `ToyButton` type keeps `base` as an invisible, empty frame for old callers, plus `gradient`, `setVariant(name)` and `setFlat(outlinePx)` (now only sets the outline width; the window's X uses `UI.Arcade.outlinePx`).
+- `panel`: slate gradient, very faint stripes, 3 pt Ink outline, square.
 - `sweep(parent, color, transparency)`: same API, a square dark overlay that drains from the top down (`set(fraction)`, 1 = fully covered).
 - `icon`: `"gold"` / `"coin"` without an uploaded image draw the code-built coin (`Widgets.coin`) instead of the emoji, everywhere (price rows, cards, chips).
 - `bar` (Health, XP, BossBar): square dark trough with a flat striped fill (no shine band).
@@ -336,9 +337,9 @@ New helpers:
 | `Widgets.cornerPx(parent, px)` | fixed-pixel corner (not used by the kit since v3; square is the rule) |
 | `Widgets.feedback(button, face, scaler, tintZ) -> Feedback` | v3 press/hover look for a flat face: a `Tint` frame on `face` at `tintZ` darkens it while pressed (`UI.Arcade.pressDarken`) and brightens it on hover (`hoverBrighten`); `scaler` (a UIScale) goes to `pressScale` 0.96 while pressed (not with Reduced Motion). Gamepad/keyboard activation shows a brief press. Returns `{ tint, setPressed, setHover, flash }`. Used by toyButton, IconTile and ItemSlot. |
 | `Widgets.rarityMarker(parent, rarity, px) -> RarityMarker` | v3 drawn rarity shape (dot / two dots / diamond, white with an Ink edge, about `px` = 8): `{ frame, set(rarity) }`; Common hides it. The caller places `frame`. |
-| `Widgets.outline(parent, small?)` | Ink outline (4 pt, or 3 pt when `small`) |
+| `Widgets.outline(parent, small?)` | Ink outline (3 pt, or 2.5 pt when `small`; v3.1) |
 | `Widgets.fill(surface, pair) -> UIGradient` | exact Top→Bottom gradient (the surface turns white) |
-| `Widgets.stripes(parent, transparency?, cornerPx?) -> Frame` | thin, dense 45° stripe overlay at ZIndex 0 (v3): a `ClipsDescendants` frame covering the parent, holding a grid of square tiles, each with one 45° UIGradient of 4 hard-edged stripes (16 keypoints; a NumberSequence holds at most 20). An even stripe count per tile makes the bands run on seamlessly across tiles. The pitch is `UI.Arcade.stripePitchPx` 16 pt; tile sides are whole screen pixels. The grid is sized from the overlay's AbsoluteSize, rebuilt only when it changes (no per-frame work) and pooled (a resize reuses and hides tiles). An area that would need more than `UI.Arcade.stripeTileBudget` (256) tiles widens the pitch a little instead. `cornerPx` is ignored. Use it on windows, banners, cards and tiles. |
+| `Widgets.stripes(parent, transparency?, cornerPx?) -> Frame` | fine, faint 45° stripe overlay at ZIndex 0 (v3): a `ClipsDescendants` frame covering the parent, holding a grid of square tiles, each with one 45° UIGradient of 4 hard-edged stripes (16 keypoints; a NumberSequence holds at most 20). An even stripe count per tile makes the bands run on seamlessly across tiles. The pitch is `UI.Arcade.stripePitchPx` 10 pt (v3.1); the default transparency `stripeTransparency` 0.965 is for window bodies and slate, `stripeTransparencyBright` 0.94 for banners, cards and rows; tile sides are whole screen pixels. The grid is sized from the overlay's AbsoluteSize, rebuilt only when it changes (no per-frame work) and pooled (a resize reuses and hides tiles). An area that would need more than `UI.Arcade.stripeTileBudget` (256) tiles widens the pitch a little instead. `cornerPx` is ignored. Use it on windows, banners, cards and tiles. |
 | `Widgets.icon(parent, name, icon, px, size?, position?) -> IconView` | an icon slot: image if `AssetIds.Icons[key] ~= 0`, emoji otherwise. `view.set(newIcon)` changes it. |
 | `Widgets.iconContent(key) -> string?` | the asset content for a key, or nil |
 | `Widgets.onRepaint(root, fn) -> stop` | re-run `fn` on a color-blind change until `root` is destroyed |
@@ -384,3 +385,10 @@ Always-on HUD guis stay below every menu window: HUD 5, Minimap 6, Quick Chat 8.
 - **Corners:** every `Widgets.cornerPx` call and every local `UICorner` on boxes is gone from `src/client/UI` and `src/client/Controllers` (world billboard health bars in `EntityRenderer` included). Round stays only on the `!` badge, coins, the level disc, the minimap's dots and the tutorial's thumbstick ring.
 - **Lips and shadows:** `Widgets.gloss` is removed (the toast called it), and so are the button lip, the window bevel, the banner's bottom strip, the bar/progress shine bands, the ItemSlot light band and inner outline, and the Tabs' active ring. `Theme.BasePx`, `Theme.PressDropPx`, `Theme.PressBounce`, `UI.ButtonBasePx`, `UI.PressDropPx`, `UI.PressBounce`, `UI.Arcade.hoverGrow` and `UI.Arcade.glossTransparency` are gone; the new tokens are `UI.Arcade.pressScale`, `pressDarken`, `hoverBrighten` and `pressFlashSeconds`.
 - **Bag compare card:** on PC and tablets it covers the gear panel (it compares against the worn gear), so the item grid always stays visible; full-screen phone windows keep the overlay on the grid.
+
+## 19. v3.1 notes (side-by-side check against the references)
+
+- **Weights:** `UI.Arcade.outlinePx` 3 (panels, windows, the banner and its X), `outlineSmallPx` 2.5 (buttons, chips, badges). Titles, buttons and numbers are Montserrat ExtraBold with a 6% stroke (min 1.5 px).
+- **Stripes:** 10 pt pitch; 0.94 on cards, rows and banners, 0.965 on window bodies. The tile budget stays 256, so only very large areas (whole window bodies) widen the pitch.
+- **New tokens:** `Palette.Arcade.CardRowTop/Bottom` (`Theme.card("row")`), `HudTileTop/Bottom`, `UI.Arcade.tile.hudTransparency`, `UI.Arcade.slot.borderRatio`, `borderMinPx`, `inkPx`, `faceShade`; `slot.captionPx` 18, `slot.markerPx` 24. `SlotFill` is lighter (`#2C313B`) because the face now shades down to near black.
+- **Screens:** Daily Goals rows use `Theme.card("row")`. The HUD's tiles use `style = "hud"`, the hub dock `style = "bare"` (Adventure! stays a yellow ArcadeButton). Window titles are mixed case (`bagTitle` "Bag", `forgeTitle` "Forge", the Map's `actMap` / `roomMap`). The Bag's Worn line takes all the room left in the stats box: the full line when 4 lines fit, else the short `wornShort` form, truncated with "…" rather than clipped. The Leaderboard's "you" frame is drawn on the row's outline like RewardCard's highlight.
