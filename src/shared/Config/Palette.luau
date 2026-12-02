@@ -71,6 +71,9 @@ local Palette = {
 		GreenBevel = "#BEFF70",
 		YellowBevel = "#FFF08F",
 		GreyBevel = "#81898C",
+		-- The X: a soft light-red frame all round (banner-closeup.jpg), not the pink band line.
+		CloseBevel = "#F7958C",
+		CloseBevelBottom = "#EE7A70",
 		YellowBand = "#B36F00",
 		YellowBandLine = "#F2C23C",
 		GreyBand = "#2A2E31",

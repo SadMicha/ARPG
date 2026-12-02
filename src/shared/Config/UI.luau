@@ -23,7 +23,7 @@ local UI = {
 		joystickArea = 0.4, -- left 40% of the screen
 	},
 	ButtonCorner = 0, -- square corners (UI_STYLE v3); kept for old callers of Widgets.corner
-	ButtonStrokePx = 3, -- chunky Ink outline (top Roblox games use 3+ px)
+	ButtonStrokePx = 4, -- chunky Ink outline (the reference buttons: 4 px)
 
 	-- Viewport height (px) where the UI scale is 1 on PC/console, and the extra TV boost (Scale).
 	ScaleTuning = { referenceHeight = 720, tenFootBoost = 1.15 },
@@ -78,7 +78,7 @@ local UI = {
 		card = { labelPx = 20, footerPx = 24, footerH = 56, highlightPx = 3, chipPx = 30 },
 		tile = { size = 92, labelPx = 18, timerPx = 16, hudTransparency = 0.18 },
 		badge = { size = 28, textPx = 20, bobPx = 3, bobSeconds = 0.6 },
-		tabs = { height = 56, textPx = 22, gap = 8, minWidth = 120 },
+		tabs = { height = 48, textPx = 22, gap = 8, minWidth = 120 },
 		progress = { height = 30, textPx = 20 },
 		chip = { size = 64, amountPx = 18 },
 		-- CurrencyBar (was the pill): coin about 1.3x the bar height, no outline, fading bar.

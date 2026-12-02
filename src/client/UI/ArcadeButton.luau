@@ -68,7 +68,10 @@ function ArcadeButton.new(parent: Instance?, opts: Options): ArcadeButton
 	local label = toy.label
 
 	-- Optional icon left of the label.
-	local icon = Widgets.icon(face, "Icon", opts.icon or "", textPx + 6, UDim2.new(0, textPx + 10, 1, -8))
+	-- The icon box covers the face above the bottom band, so icon and label centre together
+	-- (reference tabs: Daily / Weekly).
+	local icon =
+		Widgets.icon(face, "Icon", opts.icon or "", textPx + 6, UDim2.new(0, textPx + 10, 1 - UI.Arcade.bandRatio, -8))
 	icon.root.Position = UDim2.fromOffset(8, 4)
 	icon.root.ZIndex = 3
 	icon.text.ZIndex = 3
@@ -138,7 +141,7 @@ function ArcadeButton.new(parent: Instance?, opts: Options): ArcadeButton
 		enabled = on == true
 		toy.button.Interactable = enabled -- no Activated while disabled
 		toy.setVariant(if enabled then variant else "grey")
-		label.TextTransparency = if enabled then 0 else 0.25
+		label.TextTransparency = 0 -- the reference grey CLAIM keeps a full white label
 	end
 
 	return {

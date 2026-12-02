@@ -139,6 +139,14 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		false
 	)
 	closeToy.setVariant("red")
+	-- Unlike other buttons, the close-up X has a stepped face (lighter upper half, darker lower).
+	local function paintCloseFace()
+		closeToy.gradient.Color = Theme.sequence(Theme.variant("red"))
+	end
+	paintCloseFace()
+	Widgets.onRepaint(closeToy.button, function()
+		task.defer(paintCloseFace)
+	end)
 	closeToy.setFlat(OUTLINE)
 	closeToy.button.ZIndex = 5
 	-- The reference X (banner-closeup.jpg): a dark maroon bottom band with no line of its own, and

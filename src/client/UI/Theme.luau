@@ -187,7 +187,10 @@ local function refreshArcade(preset: string)
 		local top = variantPairs[variant].top
 		variantBevels[variant] = {
 			top = if bevelHex then Color.fromHex(bevelHex) else top:Lerp(Color3.new(1, 1, 1), 0.35),
-			bottom = variantBands[variant].line,
+			bottom = (function(): Color3
+				local hex: string? = arcadeHex(key .. "BevelBottom", preset)
+				return if hex then Color.fromHex(hex) else variantBands[variant].line
+			end)(),
 		}
 	end
 	for variant, key in CARD_KEYS do
