@@ -83,7 +83,7 @@ function Widgets.isReducedMotion(): boolean
 end
 
 -- Keeps `label` at `maxPx` when the text fits and shrinks it (never clips) when a longer line
--- does not. Safe to call again; it only updates the cap.
+-- does not (a translation of the English base text can run longer). Safe to call again.
 function Widgets.fit(label: TextLabel, maxPx: number?)
 	local cap = math.floor(maxPx or label.TextSize)
 	local constraint = label:FindFirstChildOfClass("UITextSizeConstraint")
@@ -335,7 +335,6 @@ function Widgets.screenGui(name: string, displayOrder: number): (ScreenGui, Fram
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = displayOrder
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.AutoLocalize = false -- English only (owner decision 2026-12-02)
 	-- CoreUISafeInsets keeps the HUD clear of Roblox's own top-bar buttons (menu, chat) as well as
 	-- notches; with DeviceSafeInsets they covered the Health bar (playtest 2026-12-01).
 	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets

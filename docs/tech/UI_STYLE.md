@@ -16,7 +16,7 @@ Thick-outlined, glossy arcade panels: dark striped slate windows with a bright b
 5. **Color means state.** Green = claimable or active. Yellow = the one big main action. Grey = locked or disabled. Red = close, danger or "best" highlight. Rarity colors stay as in `06` §2.1.
 6. **Badges pull the eye.** A red circle with a white **!** sits on the top-right corner of any tile or button that has something new. It bobs gently, and Reduced Motion turns the bob off.
 7. **Readable first.** Minimum text sizes from `05` §7 still apply. Touch targets are at least 56 pt. Safe-area insets are respected, and phones get full-screen windows (`05` §5).
-8. **English only.** All UI text is English; there are no translations and auto-translation stays off (owner decision 2026-12-02).
+8. **English base text.** All UI text is written in English; Roblox auto-translation is on and translates it for other languages, so labels shrink instead of clipping (owner decision 2026-12-02).
 9. **Not copied:** Robux skip buttons on timers, "leaving resets progress", luck-potion stacks, "1 in X" roll odds, and any paid randomness. They clash with the GDD's fair-play rules (`07`).
 
 ## 2. Tokens (add to `Config/Palette` and `Config/UI`)

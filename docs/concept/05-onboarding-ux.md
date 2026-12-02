@@ -336,7 +336,7 @@ One panel: your party (up to 4 portraits), **Invite friends** (`SocialService:Pr
 | Motion | Shake setting, "reduce flashes", slow motion can be turned off (the dodge lesson then pauses). |
 | Motor | Auto-Attack, button size L, hold-to-repeat, no rapid tapping, no timed menus, generous dodge timing. |
 | Hearing | Every important sound has a visual twin. No spoken dialogue; subtitles for barks. |
-| Language | English only (owner decision 2026-12-02): all strings in one text table, short and literal; no translations, auto-translation off. |
+| Language | English base text in one text table, short and literal; Roblox auto-translation is on for other languages, and fixed-size labels shrink rather than clip (owner decision 2026-12-02). |
 | Cognitive | One prompt at a time, no timers on decisions, free Spark changes, confirm before selling Rare+, Lock. |
 
 ---
