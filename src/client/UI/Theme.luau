@@ -80,6 +80,8 @@ Theme.Pill = Color.fromHex(A.Trough)
 -- so components re-read them in their Widgets.onRepaint callback.
 export type ArcadeColors = {
 	Ink: Color3,
+	CloseRim: Color3,
+	BannerRim: Color3,
 	SlateTop: Color3,
 	SlateBottom: Color3,
 	Stripe: Color3,
@@ -110,6 +112,8 @@ export type ArcadeColors = {
 }
 Theme.Arcade = {
 	Ink = Color.fromHex(A.Ink),
+	CloseRim = Color.fromHex(A.CloseRim),
+	BannerRim = Color.fromHex(A.BannerRim),
 	SlateTop = Color.fromHex(A.SlateTop),
 	SlateBottom = Color.fromHex(A.SlateBottom),
 	Stripe = Color.fromHex(A.Stripe),

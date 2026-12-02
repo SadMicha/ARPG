@@ -76,6 +76,10 @@ local Palette = {
 		-- clear one at the middle).
 		BannerStops = { "#7EBBF4", "#64A7F7", "#508FF0", "#4785EA", "#1F55B9" },
 		CloseStops = { "#F28274", "#EF6B5E", "#E5443C", "#E0392F", "#C5362E" },
+		-- Solid rims (banner-closeup.jpg): the X has a constant light-coral rim on its top, left and
+		-- right sides; the banner a light-blue strip along its top edge.
+		CloseRim = "#EE7463",
+		BannerRim = "#9FCEF8",
 		-- The X: a soft light-red frame all round (banner-closeup.jpg), not the pink band line.
 		CloseBevel = "#F7958C",
 		CloseBevelBottom = "#EE7A70",

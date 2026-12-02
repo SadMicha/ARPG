@@ -63,6 +63,7 @@ local UI = {
 		-- a 4 pt light line on its top edge.
 		headerBandRatio = 0.12,
 		headerBandLinePx = 4,
+		headerRimPx = 3, -- the X rim and the banner's top strip (about 4% of the tile)
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)
 

@@ -158,6 +158,18 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	closeToy.band.line.Size = UDim2.new(1, 0, 0, UI.Arcade.headerBandLinePx)
 	local closeStripes = Widgets.stripes(closeToy.face, UI.Arcade.stripeTransparencyBright)
 	closeStripes.ZIndex = closeToy.band.frame.ZIndex - 1
+	-- The solid light-coral rim on the X's top, left and right sides, down to the band's light
+	-- line (a stroke on a frame inset by its own width, so it fills the outer rim of the face).
+	local rimPx = UI.Arcade.headerRimPx
+	local closeRim = Widgets.frame(
+		closeToy.face,
+		"Rim",
+		UDim2.new(1, -2 * rimPx, 1 - UI.Arcade.headerBandRatio, -UI.Arcade.headerBandLinePx - rimPx),
+		UDim2.fromOffset(rimPx, rimPx)
+	)
+	closeRim.ZIndex = closeToy.band.frame.ZIndex
+	local rimStroke = Widgets.stroke(closeRim, rimPx, Theme.Arcade.CloseRim, 0)
+	rimStroke.LineJoinMode = Enum.LineJoinMode.Miter
 	local glyphStroke = closeToy.label:FindFirstChildOfClass("UIStroke")
 	local function sizeGlyphStroke(h: number)
 		if glyphStroke then

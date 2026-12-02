@@ -435,6 +435,9 @@ function Widgets.windowChrome(panel: Frame, headerPx: number, cornerPx: number):
 	-- The banner's band is 12% plus its 4 pt light line (banner-closeup.jpg).
 	band.frame.Size = UDim2.new(1, 0, ARCADE.headerBandRatio, ARCADE.headerBandLinePx)
 	band.line.Size = UDim2.new(1, 0, 0, ARCADE.headerBandLinePx)
+	-- The light-blue strip along the banner's top edge.
+	local rim = Widgets.frame(header, "TopRim", UDim2.new(1, 0, 0, ARCADE.headerRimPx), nil, Theme.Arcade.BannerRim)
+	rim.ZIndex = 2
 	Widgets.onRepaint(header, function()
 		headerGradient.Color = Theme.headerSequence("banner")
 		band.paint(Theme.band("blue"))
