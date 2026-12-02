@@ -18,7 +18,9 @@ local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local Climb = require(Shared.Config.Climb)
 local UI = require(Shared.Config.UI)
+local Palette = require(Shared.Config.Palette)
 local Trove = require(Shared.Util.Trove)
+local Color = require(Shared.Util.Color)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
@@ -37,15 +39,19 @@ local L = {
 	HEAD_H = 26,
 	REFRESH_W = 150,
 	GAP = 10,
+	ROW_GAP = 16, -- 8 pt between two rows' 4 pt Ink outlines (quests.png: 12 px)
 }
 
 local MEDAL = { "🥇", "🥈", "🥉" }
+local SC = UI.ScreenCards
+local PC = Palette.ScreenCards
 
 local LeaderboardController = {}
 
 type RowView = {
 	frame: Frame,
 	gradient: UIGradient,
+	rim: UIStroke,
 	variant: string,
 	chip: Frame,
 	rank: TextLabel,
@@ -121,31 +127,107 @@ end
 ---------------------------------------------------------------------------------------------
 -- Rows (pooled: up to Climb.Leaderboard.top frames, reused across tabs and refreshes)
 
--- Arcade card colors per row (UI_STYLE §2): your row green, the top three purple, the rest slate.
+-- Row colors (UI_STYLE §2, §6): your row green, the top three purple, the rest the blue-slate list
+-- row of the Quests reference. Faces and rims are the sampled ones (Palette.ScreenCards: quests.png
+-- rows, playtime-rewards.png green and purple cards); the kit has no rimmed row (a kit gap).
 local function rowVariant(row: Types.LeaderboardRow): string
 	if row.userId == localPlayer.UserId then
 		return "green"
 	end
-	return if row.rank >= 1 and row.rank <= #MEDAL then "purple" else "slate"
+	return if row.rank >= 1 and row.rank <= #MEDAL then "purple" else "row"
+end
+
+local function rowKey(variant: string): string
+	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
+	if variant == "green" and swaps ~= nil and swaps.ArcadeCardGreenTop ~= nil then
+		return "greenCB"
+	end
+	return variant
+end
+
+local function paintRow(view: RowView)
+	local key = rowKey(view.variant)
+	local points = {}
+	for i, hex in (PC.CardStops :: any)[key] :: { string } do
+		table.insert(points, ColorSequenceKeypoint.new(SC.stopAt[i], Color.fromHex(hex)))
+	end
+	view.gradient.Color = ColorSequence.new(points)
+	view.rim.Color = Color.fromHex((PC.CardRims :: any)[key])
+end
+
+local function solidStroke(parent: Instance, px: number, color: Color3?): UIStroke
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = px
+	stroke.Color = color or Color3.new(1, 1, 1)
+	stroke.LineJoinMode = Enum.LineJoinMode.Miter
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = parent
+	return stroke
+end
+
+-- The rank chip as the references' value box (prestige.png "146 Souls"): a flat dark face, a 1 pt
+-- gap, a 3 pt rim lit from the top, inside the Ink outline.
+local function valueBox(box: Frame, height: number)
+	box.BackgroundColor3 = Color.fromHex(PC.ValueFace)
+	Widgets.outline(box, true)
+	local o = SC.valueGapPx + SC.valueRimPx
+	local rimFrame = Widgets.frame(box, "Rim", UDim2.new(1, -2 * o, 1, -2 * o), UDim2.fromOffset(o, o))
+	rimFrame.Active = false
+	local stroke = solidStroke(rimFrame, SC.valueRimPx)
+	local e = SC.valueRimPx / math.max(1, height - 2 * SC.valueGapPx)
+	local top, side, bottom =
+		Color.fromHex(PC.ValueRimTop), Color.fromHex(PC.ValueRimSide), Color.fromHex(PC.ValueRimBottom)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 90
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, top),
+		ColorSequenceKeypoint.new(e - 0.002, top),
+		ColorSequenceKeypoint.new(e, side),
+		ColorSequenceKeypoint.new(1 - e, side),
+		ColorSequenceKeypoint.new(1 - e + 0.002, bottom),
+		ColorSequenceKeypoint.new(1, bottom),
+	})
+	g.Parent = stroke
 end
 
 local function makeRow(parent: Instance, name: string, height: number): RowView
 	local frame = Widgets.frame(parent, name, UDim2.new(1, -12, 0, height), nil, Color3.new(1, 1, 1))
-	Widgets.outline(frame, true)
-	local gradient = Widgets.fill(frame, Theme.card("slate"))
-	Widgets.stripes(frame, UI.Arcade.stripeTransparencyBright)
+	Widgets.outline(frame)
+	local gradient = Widgets.fill(frame, Theme.card("row"))
+	Widgets.stripes(frame, SC.rowStripeTransparency)
+	-- The light rim inside the Ink outline and the darker band along the bottom (quests.png rows).
+	local rimFrame =
+		Widgets.frame(frame, "Rim", UDim2.new(1, -2 * SC.rimPx, 1, -2 * SC.rimPx), UDim2.fromOffset(SC.rimPx, SC.rimPx))
+	rimFrame.Active = false
+	rimFrame.ZIndex = 2
+	local rim = solidStroke(rimFrame, SC.rimPx)
+	local shade = Widgets.frame(
+		frame,
+		"BottomShade",
+		UDim2.new(1, -2 * SC.rimPx, 0, SC.rowShadePx),
+		UDim2.new(0, SC.rimPx, 1, -SC.rimPx),
+		Color3.new(0, 0, 0)
+	)
+	shade.AnchorPoint = Vector2.new(0, 1)
+	shade.BackgroundTransparency = SC.shadeTransparency
+	shade.Active = false
 
 	-- Rank: a medal (top three) or "#12" on a dark chip, in a fixed slot on the left.
-	local slot = height - 8
-	local chip =
-		Widgets.frame(frame, "RankChip", UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4), Theme.Arcade.Trough)
+	local slot = height - 20
+	local chip = Widgets.frame(
+		frame,
+		"RankChip",
+		UDim2.fromOffset(slot + 18, slot),
+		UDim2.fromOffset(10, 10),
+		Theme.Arcade.Trough
+	)
 	chip.ZIndex = 3
-	Widgets.outline(chip, true)
-	local rank = Widgets.label(frame, "Rank", "", 20, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4), true)
+	valueBox(chip, slot)
+	local rank = Widgets.label(frame, "Rank", "", 20, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(10, 10), true)
 	rank.ZIndex = 4
 	rank.TextWrapped = false
 	Widgets.fit(rank, rank.TextSize)
-	local medal = Widgets.icon(frame, "Medal", "", slot, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(6, 4))
+	local medal = Widgets.icon(frame, "Medal", "", slot, UDim2.fromOffset(slot + 18, slot), UDim2.fromOffset(10, 10))
 	medal.root.ZIndex = 4
 	medal.text.ZIndex = 4
 	medal.image.ZIndex = 4
@@ -166,7 +248,8 @@ local function makeRow(parent: Instance, name: string, height: number): RowView
 	local view: RowView = {
 		frame = frame,
 		gradient = gradient,
-		variant = "slate",
+		rim = rim,
+		variant = "row",
 		chip = chip,
 		rank = rank,
 		medal = medal,
@@ -174,8 +257,9 @@ local function makeRow(parent: Instance, name: string, height: number): RowView
 		floor = floor,
 		time = time,
 	}
+	paintRow(view)
 	Widgets.onRepaint(frame, function()
-		gradient.Color = Theme.sequence(Theme.card(view.variant))
+		paintRow(view)
 	end)
 	return view
 end
@@ -196,7 +280,7 @@ local function fillRow(view: RowView, row: Types.LeaderboardRow)
 	local variant = rowVariant(row)
 	if variant ~= view.variant then
 		view.variant = variant
-		view.gradient.Color = Theme.sequence(Theme.card(variant))
+		paintRow(view)
 	end
 end
 
@@ -336,12 +420,12 @@ local function build()
 	end)
 
 	local header = Widgets.frame(menu.body, "Header", UDim2.new(1, -12, 0, L.HEAD_H), UDim2.fromOffset(0, tabH + L.GAP))
-	local slot = L.ROW_H - 8
+	local slot = L.ROW_H - 20
 	local function head(text: string, size: UDim2, pos: UDim2)
 		local l = Widgets.label(header, "H_" .. text, Text.tr(text), 18, size, pos, false)
 		l.TextTransparency = 0.25
 	end
-	head("Rank", UDim2.fromOffset(slot + 18, L.HEAD_H), UDim2.fromOffset(6, 0))
+	head("Rank", UDim2.fromOffset(slot + 18, L.HEAD_H), UDim2.fromOffset(10, 0))
 	head("Player", UDim2.fromOffset(120, L.HEAD_H), UDim2.fromOffset(slot + 34, 0))
 	head("Best", UDim2.fromOffset(130, L.HEAD_H), UDim2.new(1, -220, 0, 0))
 	head("Time", UDim2.fromOffset(80, L.HEAD_H), UDim2.new(1, -88, 0, 0))
@@ -367,7 +451,7 @@ local function build()
 	pad.Parent = scroll
 	local list = Instance.new("UIListLayout")
 	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Padding = UDim.new(0, 8)
+	list.Padding = UDim.new(0, L.ROW_GAP)
 	list.Parent = scroll
 
 	emptyLabel = Widgets.label(scroll, "Empty", "", 22, UDim2.new(1, -12, 0, 60), nil, true)
@@ -379,7 +463,7 @@ local function build()
 	meRow.frame.Size = UDim2.new(1, -8, 0, L.ME_H)
 	-- Drawn on the row's outline, like RewardCard's highlight (no gap around the row).
 	local ring = Widgets.frame(meRow.frame, "Highlight", UDim2.fromScale(1, 1))
-	Widgets.stroke(ring, math.max(UI.Arcade.card.highlightPx, UI.Arcade.outlinePx), Theme.Arcade.Highlight)
+	Widgets.stroke(ring, math.max(UI.Arcade.card.highlightPx, UI.Arcade.outlinePx), Color.fromHex(PC.Highlight))
 	ring.ZIndex = 12
 end
 

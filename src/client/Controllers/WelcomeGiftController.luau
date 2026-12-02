@@ -19,14 +19,18 @@ local Remotes = require(Shared.Net.Remotes)
 local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local WelcomeGifts = require(Shared.Config.WelcomeGifts)
+local Palette = require(Shared.Config.Palette)
 local Shop = require(Shared.Config.Shop)
 local Lumi = require(Shared.Config.Lumi)
 local UI = require(Shared.Config.UI)
 local AssetIds = require(Shared.Assets.AssetIds)
 local Trove = require(Shared.Util.Trove)
+local Color = require(Shared.Util.Color)
 
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
+local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local Scale = require(UIFolder.Scale)
 local Text = require(UIFolder.Text)
 local Menu = require(UIFolder.Menu)
 local RewardCard = require(UIFolder.RewardCard)
@@ -41,6 +45,9 @@ local COMPACT_LAST_W = 176
 local CLAIM_TIMEOUT = 4
 local STATUS_TICK = 1 -- seconds between "Next in" updates while the window is open
 
+local SC = UI.ScreenCards
+local PC = Palette.ScreenCards
+
 local RARITY_NAME = { "Common", "Magic", "Rare", "Legendary" }
 local COSMETIC_GLYPH: { [string]: string } =
 	{ nameplate = "🏷️", glow = "✨", back = "🪁", title = "📜", skin = "🧥", emote = "💃" }
@@ -54,6 +61,7 @@ local trove = Trove.new()
 local menu: Menu.Menu
 
 local cards: { RewardCard.RewardCard } = {}
+local skins: { (variant: string) -> () } = {} -- repaints a card's measured face and rim
 -- An item gift shows as the kit's Bag slot (rarity border + marker) in its card's icon spot.
 local slots: { ItemSlot.ItemSlot } = {}
 local sparkle: TextLabel
@@ -161,6 +169,183 @@ end
 
 -- Seconds to the next UTC day (the next gift can be opened then).
 ---------------------------------------------------------------------------------------------
+-- Card skin, measured on daily-rewards.png and playtime-rewards.png (UI_STYLE §6). The kit's
+-- RewardCard paints a two-color face with no rim (a kit gap), so each card gets the references'
+-- details on top: the sampled 5-stop face, the solid light rim inside the Ink outline, the dark
+-- band along the bottom, the claimed dim, the "today" frame color and the "?" chip as a grey
+-- mini button (Ink, light bevel, even face, dark band).
+
+local function greenSwapped(): boolean
+	local swaps = (Palette.ColorBlind :: any)[Theme.colorBlind()]
+	return swaps ~= nil and swaps.ArcadeCardGreenTop ~= nil
+end
+
+local function cardKey(variant: string): string
+	if variant == "green" and greenSwapped() then
+		return "greenCB"
+	end
+	return if (PC.CardStops :: any)[variant] then variant else "slate"
+end
+
+local function stopSequence(hexes: { string }, at: { number }): ColorSequence
+	local points = {}
+	for i, hex in hexes do
+		table.insert(points, ColorSequenceKeypoint.new(at[i], Color.fromHex(hex)))
+	end
+	return ColorSequence.new(points)
+end
+
+local function ring(parent: GuiObject, name: string, px: number, zIndex: number): (Frame, UIStroke)
+	local frame = Widgets.frame(parent, name, UDim2.new(1, -2 * px, 1, -2 * px), UDim2.fromOffset(px, px))
+	frame.ZIndex = zIndex
+	frame.Active = false
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = px
+	stroke.LineJoinMode = Enum.LineJoinMode.Miter
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = frame
+	return frame, stroke
+end
+
+-- The "?" chip (daily-rewards.png "Mythic Hero"): built like a grey button, 21% of the card
+-- wide, right under the top label.
+local function skinCornerChip(root: Frame)
+	local chip = root:FindFirstChild("Corner")
+	if chip == nil or not chip:IsA("Frame") then
+		return
+	end
+	chip.AnchorPoint = Vector2.new(1, 0)
+	chip.Size = UDim2.fromScale(SC.cornerChipRatio, SC.cornerChipRatio)
+	chip.Position = UDim2.new(1, -SC.cornerChipInsetPx, 0, UI.Arcade.card.labelPx + 20)
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.DominantAxis = Enum.DominantAxis.Width
+	aspect.Parent = chip
+	local outline = chip:FindFirstChildOfClass("UIStroke")
+	if outline then
+		outline.Thickness = UI.Arcade.outlinePx
+	end
+	local gradient = Widgets.fill(chip, Theme.variant("grey"))
+	local band = Widgets.frame(chip, "Band", UDim2.fromScale(1, SC.cornerChipBandRatio), nil, Color3.new(1, 1, 1))
+	band.AnchorPoint = Vector2.new(0, 1)
+	band.Position = UDim2.fromScale(0, 1)
+	band.ZIndex = 12
+	local t = UI.Arcade.bevelPx + 1 -- 4 px light inner frame like the reference chip
+	local bevel =
+		Widgets.frame(chip, "Bevel", UDim2.new(1, -2 * t, 1 - SC.cornerChipBandRatio, -2 * t), UDim2.fromOffset(t, t))
+	bevel.ZIndex = 12
+	local bevelStroke = Instance.new("UIStroke")
+	bevelStroke.Thickness = t
+	bevelStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	bevelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	bevelStroke.Color = Color3.new(1, 1, 1)
+	bevelStroke.Parent = bevel
+	local bevelGradient = Instance.new("UIGradient")
+	bevelGradient.Rotation = 90
+	bevelGradient.Parent = bevelStroke
+	local mark = chip:FindFirstChild("Mark")
+	if mark and mark:IsA("TextLabel") then
+		local pad = Instance.new("UIPadding")
+		pad.PaddingBottom = UDim.new(SC.cornerChipBandRatio, 0)
+		pad.Parent = mark
+		local function fitMark()
+			local side = chip.AbsoluteSize.Y / math.max(Scale.get(), 0.01)
+			if side > 0 then
+				mark.TextSize = math.max(Theme.textSize(0), math.floor(side * SC.cornerChipTextRatio))
+			end
+		end
+		trove:Connect(chip:GetPropertyChangedSignal("AbsoluteSize"), fitMark)
+		fitMark()
+	end
+	local function paint()
+		gradient.Color = Theme.linear(Theme.variant("grey"))
+		band.BackgroundColor3 = Theme.band("grey").band
+		local b = Theme.bevel("grey")
+		bevelGradient.Color = ColorSequence.new(b.top, b.bottom)
+	end
+	paint()
+	Widgets.onRepaint(chip, paint)
+end
+
+-- The center glow of a card face: horizontal strips of the rim color, each with a horizontal
+-- opacity curve (UI.ScreenCards.glowX) scaled by its band's peak, under the stripes.
+local function cardGlow(root: Frame): { Frame }
+	local strips: { Frame } = {}
+	for _, band in SC.glowBands do
+		local from, to, peak = band[1], band[2], band[3]
+		local strip =
+			Widgets.frame(root, "Glow", UDim2.fromScale(1, to - from), UDim2.fromScale(0, from), Color3.new(1, 1, 1))
+		strip.ZIndex = 0
+		strip.Active = false
+		local points = {}
+		for _, k in SC.glowX do
+			table.insert(points, NumberSequenceKeypoint.new(k[1], 1 - k[2] * peak))
+		end
+		local g = Instance.new("UIGradient")
+		g.Transparency = NumberSequence.new(points)
+		g.Parent = strip
+		table.insert(strips, strip)
+	end
+	-- The stripes sit over the glow, like the references' stripes run across the bright middle.
+	local stripes = root:FindFirstChild("Stripes")
+	if stripes and stripes:IsA("Frame") then
+		stripes.ZIndex = 1
+	end
+	return strips
+end
+
+local function skinCard(card: RewardCard.RewardCard, variant: string): (string) -> ()
+	local root = card.root
+	local face = root:FindFirstChild("Shade")
+	local _, rim = ring(root, "Rim", SC.rimPx, 2)
+	local glow = cardGlow(root)
+	local shade = Widgets.frame(
+		root,
+		"BottomShade",
+		UDim2.new(1, -2 * SC.rimPx, 0, SC.cardShadePx),
+		UDim2.new(0, SC.rimPx, 1, -SC.rimPx),
+		Color3.new(0, 0, 0)
+	)
+	shade.AnchorPoint = Vector2.new(0, 1)
+	shade.BackgroundTransparency = SC.shadeTransparency
+	shade.ZIndex = 1
+	shade.Active = false
+	local highlight = root:FindFirstChild("Highlight")
+	local frameStroke = highlight and highlight:FindFirstChildOfClass("UIStroke")
+	if frameStroke then
+		frameStroke.Color = Color.fromHex(PC.Highlight)
+	end
+	local dim = root:FindFirstChild("Dim")
+	if dim and dim:IsA("Frame") then
+		dim.BackgroundTransparency = SC.cardDimTransparency
+	end
+	skinCornerChip(root)
+	local current = variant
+	local function paint(v: string)
+		current = v
+		local key = cardKey(v)
+		if face and face:IsA("UIGradient") then
+			face.Color = stopSequence((PC.CardStops :: any)[key], SC.stopAt)
+		end
+		local rimColor = Color.fromHex((PC.CardRims :: any)[key])
+		rim.Color = rimColor
+		for _, strip in glow do
+			strip.BackgroundColor3 = rimColor
+		end
+	end
+	paint(variant)
+	-- Registered after the card's own repaint, so it runs after it and keeps the measured face.
+	Widgets.onRepaint(root, function()
+		paint(current)
+	end)
+	return paint
+end
+
+local function setCardVariant(i: number, variant: string)
+	cards[i].setVariant(variant)
+	skins[i](variant)
+end
+
+---------------------------------------------------------------------------------------------
 -- Drawing
 
 local function refreshStatus()
@@ -203,7 +388,7 @@ local function drawCard(i: number, card: RewardCard.RewardCard, claimed: number,
 	card.setHighlight(isToday or i == WelcomeGifts.Days)
 	card.badge.set(isToday and not claiming())
 	if opened or isToday then
-		card.setVariant(giftVariant(i, g))
+		setCardVariant(i, giftVariant(i, g))
 		card.setLabel(giftText(g))
 		setGiftIcon(card, g)
 		card.icon.text.TextTransparency = 0
@@ -212,7 +397,7 @@ local function drawCard(i: number, card: RewardCard.RewardCard, claimed: number,
 	else
 		-- Tomorrow's gift is a silhouette you can already see (07 §2.3); later ones stay a surprise.
 		local isTomorrow = i == tomorrow
-		card.setVariant(if i == WelcomeGifts.Days then "red" else "slate")
+		setCardVariant(i, if i == WelcomeGifts.Days then "red" else "slate")
 		card.setLabel(if isTomorrow then Text.tr(WelcomeGifts.TomorrowText) else "")
 		if isTomorrow then
 			setGiftIcon(card, g)
@@ -382,6 +567,7 @@ local function buildCard()
 			end
 		end)
 		cards[i] = card
+		skins[i] = skinCard(card, "slate")
 		-- Built once per card and re-set by drawCard; it fills the card's icon square.
 		local slot = ItemSlot.new(card.icon.root, { name = "ItemSlot" })
 		slot.button.Size = UDim2.fromScale(1, 1)
