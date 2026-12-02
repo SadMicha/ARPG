@@ -49,6 +49,7 @@ local Trove = require(Shared.Util.Trove)
 local UIFolder = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UIFolder.Theme)
 local Widgets = require(UIFolder.Widgets)
+local CloseButton = require(UIFolder.CloseButton)
 local Glyphs = require(UIFolder.Glyphs)
 local ItemInfo = require(UIFolder.ItemInfo)
 local ConfirmDialog = require(UIFolder.ConfirmDialog)
@@ -665,16 +666,8 @@ local function buildCard(body: Frame)
 	Ui.sell = cardButton("Sell", "blue", Text.get("sell"), nil, "0")
 
 	-- The card covers the gear panel (or part of the grid on phones); this red square X puts it away.
-	Ui.cardBack = Widgets.toyButton(
-		card,
-		"Back",
-		UDim2.fromOffset(BACK_PX, BACK_PX),
-		UDim2.new(1, -BACK_PX - 6, 0, 6),
-		Theme.Danger,
-		"X",
-		24
-	)
-	Ui.cardBack.setVariant("red")
+	Ui.cardBack = CloseButton.new(card, { size = BACK_PX, name = "Back" }).toy
+	Ui.cardBack.button.Position = UDim2.new(1, -BACK_PX - 6, 0, 6)
 	Ui.cardBack.button.ZIndex = 6
 	trove:Connect(Ui.cardBack.button.Activated, function()
 		playSound("UIClick")

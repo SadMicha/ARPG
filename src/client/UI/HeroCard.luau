@@ -14,6 +14,7 @@ local UI = require(Shared.Config.UI)
 
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
+local CloseButton = require(script.Parent.CloseButton)
 local Glyphs = require(script.Parent.Glyphs)
 local ArcadeButton = require(script.Parent.ArcadeButton)
 local Text = require(script.Parent.Text)
@@ -117,17 +118,9 @@ function HeroCard.build(canvas: Frame): View
 		textPx = 36,
 	})
 
-	local closeToy = Widgets.toyButton(
-		frame,
-		"Close",
-		UDim2.fromOffset(CLOSE_PX, CLOSE_PX),
-		UDim2.new(1, -CLOSE_PX - 8, 0, 8),
-		Theme.Danger,
-		"X",
-		30
-	)
-	closeToy.setVariant("red")
-	closeToy.button.ZIndex = 5
+	-- The same measured red X as every window (CloseButton).
+	local closeToy = CloseButton.new(frame, { size = CLOSE_PX }).toy
+	closeToy.button.Position = UDim2.new(1, -CLOSE_PX - 8, 0, 8)
 
 	local currentId = ""
 	local open = false

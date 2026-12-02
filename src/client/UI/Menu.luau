@@ -20,6 +20,7 @@ local Trove = require(Shared.Util.Trove)
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
 local Scale = require(script.Parent.Scale)
+local CloseButton = require(script.Parent.CloseButton)
 
 local WIN = UI.Arcade.window
 local PAD = WIN.pad
@@ -33,11 +34,6 @@ local function closeWidth(h: number): number
 	return math.max(UI.MenuCloseButton, math.floor(h * CLOSE_WIDE + 0.5))
 end
 local CLOSE = closeWidth(HEADER)
--- Font size of the X glyph as a share of the banner height: Montserrat's capital X is ~70% of
--- the font size, so 0.61 gives the reference's white X at 43% of the tile height.
-local CLOSE_GLYPH = 0.61
--- The reference X glyph has a heavier, rounder black stroke than the titles.
-local CLOSE_GLYPH_STROKE = 0.085
 local ICON = WIN.iconPx
 local MENU_ATTR = "ShardfallMenu"
 local PHONE_MARGIN = WIN.phoneMargin -- full-screen windows on phones (05 §5)
@@ -122,62 +118,11 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	status.Visible = false
 	Widgets.fit(status, status.TextSize)
 
-	-- Red square X built into the banner (UI_STYLE §4 v3.2): its right end, exactly the banner's
-	-- height, sharing the banner's top and bottom edges and its window-weight Ink outline. Like the
-	-- banner it has the painted bottom band (darker red, same ratio, so the two bands line up); no
-	-- offset lip and no outer shadow.
-	local closeToy = Widgets.toyButton(
-		panel,
-		"Close",
-		UDim2.fromOffset(CLOSE, HEADER),
-		UDim2.new(1, -CLOSE, 0, 0),
-		Theme.Danger,
-		"X",
-		math.floor(HEADER * CLOSE_GLYPH),
-		false
-	)
-	closeToy.setVariant("red")
-	-- The reference X (measured on banner-closeup.jpg) is built like the banner, not like the
-	-- other buttons: the sampled stepped coral face with stripes, no inner frame, and a 12% maroon
-	-- band with a 4 pt light line on its top edge. It shares the banner's single outline.
-	local function paintCloseFace()
-		closeToy.gradient.Color = Theme.headerSequence("close")
-	end
-	paintCloseFace()
-	Widgets.onRepaint(closeToy.button, function()
-		task.defer(paintCloseFace)
-	end)
-	closeToy.setFlat(OUTLINE)
-	closeToy.button.ZIndex = 5
-	local closeBevel = closeToy.face:FindFirstChild("Bevel")
-	if closeBevel then
-		closeBevel:Destroy()
-	end
-	closeToy.band.line.Visible = true
-	closeToy.band.frame.Size = UDim2.new(1, 0, UI.Arcade.headerBandRatio, UI.Arcade.headerBandLinePx)
-	closeToy.band.line.Size = UDim2.new(1, 0, 0, UI.Arcade.headerBandLinePx)
-	local closeStripes = Widgets.stripes(closeToy.face, UI.Arcade.stripeTransparencyBright)
-	closeStripes.ZIndex = closeToy.band.frame.ZIndex - 1
-	-- The solid light-coral rim on the X's top, left and right sides, down to the band's light
-	-- line (a stroke on a frame inset by its own width, so it fills the outer rim of the face).
-	local rimPx = UI.Arcade.headerRimPx
-	local closeRim = Widgets.frame(
-		closeToy.face,
-		"Rim",
-		UDim2.new(1, -2 * rimPx, 1 - UI.Arcade.headerBandRatio, -UI.Arcade.headerBandLinePx - rimPx),
-		UDim2.fromOffset(rimPx, rimPx)
-	)
-	closeRim.ZIndex = closeToy.band.frame.ZIndex
-	local rimStroke = Widgets.stroke(closeRim, rimPx, Theme.Arcade.CloseRim, 0)
-	rimStroke.LineJoinMode = Enum.LineJoinMode.Miter
-	local glyphStroke = closeToy.label:FindFirstChildOfClass("UIStroke")
-	local function sizeGlyphStroke(h: number)
-		if glyphStroke then
-			glyphStroke.Thickness = math.max(2, h * CLOSE_GLYPH * CLOSE_GLYPH_STROKE)
-			glyphStroke.LineJoinMode = Enum.LineJoinMode.Round
-		end
-	end
-	sizeGlyphStroke(HEADER)
+	-- The red square X built into the banner's right end (UI_STYLE §1.12): the shared CloseButton,
+	-- as tall as the banner, sharing its single outline.
+	local closeX = CloseButton.new(panel, { size = CLOSE, outlinePx = OUTLINE })
+	local closeToy = closeX.toy
+	closeToy.button.Position = UDim2.new(1, -CLOSE, 0, 0)
 
 	-- BODY_GAP keeps content off the line under the header banner.
 	local body = Widgets.frame(
@@ -198,10 +143,8 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 		if headerLine then
 			headerLine.Position = UDim2.fromOffset(0, h)
 		end
-		closeToy.button.Size = UDim2.fromOffset(closeWidth(h), h)
+		closeX.resize(closeWidth(h))
 		closeToy.button.Position = UDim2.new(1, -closeWidth(h), 0, 0)
-		Widgets.fit(closeToy.label, math.floor(h * CLOSE_GLYPH))
-		sizeGlyphStroke(h)
 		Widgets.fit(title, titlePx)
 		Widgets.fit(status, WIN.statusPx)
 		body.Size = UDim2.new(1, -PAD * 2, 1, -h - PAD - BODY_GAP)
