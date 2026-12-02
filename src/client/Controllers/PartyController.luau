@@ -512,7 +512,7 @@ local function refreshStatus()
 			else "Make a party to play with friends!"
 	elseif left > 0 then
 		statusLabel.Text = string.format("Starting %s in %d…", zoneText(target), left)
-		menu.setStatus(Glyphs.ActionIcon.clock, tostring(left))
+		menu.setStatus("clock", tostring(left))
 		return
 	elseif target == Climb.ZoneId then
 		local ready, total = readyCount(party)

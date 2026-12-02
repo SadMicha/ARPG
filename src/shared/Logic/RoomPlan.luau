@@ -63,7 +63,7 @@ export type Plan = {
 
 export type Opts = {
 	seed: number, -- stored in the plan only (the caller made `rng` from it)
-	level: number, -- zone level (Logic/PartyScaling.zoneLevel)
+	level: number, -- zone level (fixed per zone, Config baseLevel; 10 §1.1)
 	partySize: number,
 	originX: number,
 	originZ: number,

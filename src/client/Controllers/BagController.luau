@@ -277,6 +277,14 @@ local function toast(text: string, icon: string?)
 	end
 end
 
+-- A pickup goes to the HUD's corner loot feed, not the big toast.
+local function loot(text: string, icon: string?)
+	local HUD = controller("HUDController")
+	if HUD and HUD.loot then
+		HUD.loot(text, icon)
+	end
+end
+
 local function selectedItem(): Item?
 	if selectedId == 0 then
 		return nil
@@ -1164,7 +1172,7 @@ refreshAll = function()
 		return -- open() refreshes everything
 	end
 	local profile = ClientState.get()
-	Ui.menu.setStatus(nil, Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(if profile then profile.gold else 0))
+	Ui.menu.setStatus("gold", Damage.formatShort(if profile then profile.gold else 0))
 	Ui.tabs.buttons.stash.button.Visible = stashAccess
 	if stashMode then
 		-- Stash mode: the row over the Bag grid shows how full the Bag is.
@@ -1630,7 +1638,7 @@ function BagController.Start()
 	end))
 	trove:Add(StateEvents.on(E.SoldJunk, function(ev)
 		local gold = tonumber(ev.gold) or 0
-		toast(string.format(Text.tr(UI.Toasts.soldJunk), gold), "gold")
+		loot(string.format(Text.tr(UI.Toasts.soldJunk), gold), "gold")
 		playSound("Coin")
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function()

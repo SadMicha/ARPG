@@ -55,6 +55,7 @@ local UI = require(Shared.Config.UI)
 local Color = require(Shared.Util.Color)
 local Pool = require(Shared.Util.Pool)
 local Trove = require(Shared.Util.Trove)
+local Widgets = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Widgets"))
 
 -- Local constants (not design numbers; reported as gaps where relevant).
 -- Grouped in one table: this file sits near Luau's 200-locals-per-scope limit.
@@ -116,6 +117,16 @@ local registry: Types.Registry
 local trove = Trove.new()
 local localPlayer = Players.LocalPlayer
 
+-- [art] A bone of a skinned enemy mesh that the code animates (legs walk, mandibles bite).
+type MeshBone = {
+	bone: Bone,
+	kind: string, -- "leg" | "mandible"
+	side: number, -- +1 left, -1 right
+	phase: number, -- tripod gait group: 0 or pi
+	swing: Vector3, -- the mesh's side axis in the bone's own frame (legs swing around it)
+	yaw: Vector3, -- the mesh's up axis in the bone's own frame (mandibles open around it)
+}
+
 type ModelData = {
 	typeId: number,
 	model: Model,
@@ -137,6 +148,7 @@ type ModelData = {
 	hpFill: Frame,
 	ring: BasePart?, -- summons: owner party-color ring (not in `parts`: never flashes)
 	bubble: BasePart?, -- [v3] Shielded shell bubble, built on first use (not in `parts` either)
+	bones: { MeshBone }?, -- [art] skinned mesh enemies (AssetIds.Models); nil = code-built rig
 }
 
 type View = {
@@ -172,6 +184,7 @@ type View = {
 	roll: number, -- Bomber: accumulated rolling angle
 	dizzyUntil: number, -- os.clock(); stars while > now
 	stars: { BasePart }?,
+	gait: number, -- [art] leg cycle angle of a skinned mesh enemy (advances with distance walked)
 }
 
 local views: { [number]: View } = {}
@@ -205,6 +218,7 @@ local INK = Color.fromHex(Palette.Ink)
 local ELITE = Color.fromHex(Palette.ElitePurple)
 local RED = Color.fromHex(Palette.DangerRed)
 local CYAN = Color.fromHex(Palette.PlayerCyan)
+local ENEMY_RED = Color.fromHex(Palette.DangerRed) -- enemy Health, like the reference plates
 
 ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -343,7 +357,7 @@ local function newData(typeId: number, radius: number): ModelData
 	crown.TextColor3 = ELITE
 	crown.TextStrokeColor3 = INK
 	crown.TextStrokeTransparency = 0
-	crown.Text = "♛"
+	crown.Text = "👑"
 	crown.Visible = false
 	crown.Parent = plate
 
@@ -363,19 +377,27 @@ local function newData(typeId: number, radius: number): ModelData
 	local hpBack = Instance.new("Frame")
 	hpBack.Name = "HpBack"
 	hpBack.AnchorPoint = Vector2.new(0.5, 1)
-	hpBack.Position = UDim2.fromScale(0.5, 1)
-	hpBack.Size = UDim2.new(0.6, 0, 0, 8)
-	hpBack.BackgroundColor3 = INK
+	-- The same bar anatomy as the HUD's Health bar (Widgets.bar): Ink outline, dark trough, a fill
+	-- with a light top line and a dark bottom band (UI_STYLE §1.13).
+	hpBack.Position = UDim2.new(0.5, 0, 1, -2)
+	hpBack.Size = UDim2.new(0.6, 0, 0, 12)
 	hpBack.BorderSizePixel = 0
 	hpBack.Visible = false
 	hpBack.Parent = plate
+	Widgets.barTrough(hpBack)
+	local hpStroke = Instance.new("UIStroke")
+	hpStroke.Color = INK
+	hpStroke.Thickness = 2
+	hpStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	hpStroke.Parent = hpBack
 
 	local hpFill = Instance.new("Frame")
 	hpFill.Name = "Fill"
 	hpFill.Size = UDim2.fromScale(1, 1)
-	hpFill.BackgroundColor3 = Color.fromHex(Palette.Text)
+	hpFill.BackgroundColor3 = ENEMY_RED
 	hpFill.BorderSizePixel = 0
 	hpFill.Parent = hpBack
+	Widgets.barFace(hpFill, 2)
 
 	return {
 		typeId = typeId,
@@ -398,6 +420,7 @@ local function newData(typeId: number, radius: number): ModelData
 		hpFill = hpFill,
 		ring = nil,
 		bubble = nil,
+		bones = nil,
 	}
 end
 
@@ -1269,6 +1292,119 @@ local function buildDecoy(typeId: number, radius: number): ModelData
 	return d
 end
 
+---------------------------------------------------------------------------------------------
+-- [art] Skinned enemy meshes (06 §3.2, §9): ModelService loads AssetIds.Models into
+-- ReplicatedStorage.EnemyModels. The mesh is welded to the same Root as a code-built rig, so
+-- placement, Elite scaling, flashes and nameplates work unchanged; animateBones moves its bones.
+
+local MODEL_FOLDER = "EnemyModels"
+local LEG_SWING = 0.5 -- radians at full walking speed
+local WALK_SPEED_FULL = 6 -- studs/s where the legs reach full swing
+local MANDIBLE_OPEN = 0.6 -- radians during the bite wind-up
+
+local function meshTemplate(typeId: number): Model?
+	local def = enemyDef(typeId)
+	local folder = ReplicatedStorage:FindFirstChild(MODEL_FOLDER)
+	local m = if def and folder then folder:FindFirstChild(def.key) else nil
+	return if m and m:IsA("Model") then m else nil
+end
+
+local function buildMesh(typeId: number, radius: number): ModelData
+	local def = enemyDef(typeId)
+	local template = meshTemplate(typeId)
+	assert(template, "buildMesh without a template")
+	local d = newData(typeId, radius)
+	local rig = if def and type(def.rig) == "string" then def.rig else "Swarmer"
+	d.rig = rig
+	d.unit = radius / (RIG_RADIUS[rig] or radius)
+	local clone = template:Clone()
+	if math.abs(d.unit - 1) > 0.01 then
+		clone:ScaleTo(d.unit)
+	end
+	local mesh = clone:FindFirstChildWhichIsA("MeshPart", true)
+	assert(mesh, "enemy model without a MeshPart")
+	local offset = CFrame.new(0, mesh.Size.Y / 2, 0) -- feet on the Root (the floor); faces -Z like every rig
+	mesh.CFrame = offset
+	mesh.Anchored = false
+	mesh.Massless = true
+	mesh.CanCollide = false
+	mesh.CanQuery = false
+	mesh.CanTouch = false
+	local weld = Instance.new("Weld")
+	weld.Part0 = d.root
+	weld.Part1 = mesh
+	weld.C0 = offset
+	weld.Parent = mesh
+	mesh.Parent = d.model
+	clone:Destroy()
+	table.insert(d.parts, mesh)
+	table.insert(d.colors, mesh.Color)
+	table.insert(d.materials, mesh.Material)
+	d.height = mesh.Size.Y
+	local bones: { MeshBone } = {}
+	for _, b in mesh:GetDescendants() do
+		if b:IsA("Bone") then
+			local name = b.Name
+			local kind = if name:sub(1, 3) == "Leg"
+				then "leg"
+				elseif name:sub(1, 8) == "Mandible" then "mandible"
+				else ""
+			if kind ~= "" then
+				local rel = mesh.CFrame:ToObjectSpace(b.WorldCFrame)
+				local side = if name:sub(-1) == "L" then 1 else -1
+				local index = tonumber(name:sub(4, 4)) or 0
+				-- Tripod gait: Leg0_L, Leg1_R and Leg2_L step together, the other three opposite.
+				local group = (index + (if side == 1 then 0 else 1)) % 2
+				table.insert(bones, {
+					bone = b,
+					kind = kind,
+					side = side,
+					phase = group * math.pi,
+					swing = rel:VectorToObjectSpace(Vector3.xAxis),
+					yaw = rel:VectorToObjectSpace(Vector3.yAxis),
+				})
+			end
+		end
+	end
+	d.bones = bones
+	return d
+end
+
+-- Legs walk with the distance covered (tripod gait), twitch while stunned and breathe at idle;
+-- the mandibles open over the bite's wind-up and snap shut on the bite.
+local function animateBones(view: View, moved: number, dt: number)
+	local bones = view.data.bones
+	if bones == nil then
+		return
+	end
+	local d = view.data
+	local s = view.state
+	local t = animClock - view.stateSince
+	local stride = math.max(0.5, d.radius * d.scale * 0.6)
+	view.gait = (view.gait + moved / stride * math.pi) % (2 * math.pi)
+	local walk = if dt > 0 then math.clamp(moved / dt / WALK_SPEED_FULL, 0, 1) else 0
+	local open = 0
+	if s == State.Telegraph then
+		open = math.min(1, t / 0.3)
+	elseif s == State.Attack then
+		open = math.max(0, 1 - t / 0.08)
+	end
+	local stunned = s == State.Stunned
+	for _, mb in bones do
+		if mb.kind == "leg" then
+			local a = math.sin(view.gait + mb.phase) * LEG_SWING * walk
+			if stunned then
+				a += math.sin(animClock * 18 + mb.phase) * 0.25
+			elseif walk < 0.05 then
+				a += math.sin(animClock * 2 + view.phase + mb.phase) * 0.04
+			end
+			mb.bone.Transform = CFrame.fromAxisAngle(mb.swing, a)
+		else
+			mb.bone.Transform = CFrame.fromAxisAngle(mb.yaw, open * MANDIBLE_OPEN * mb.side)
+		end
+	end
+end
+
 local function buildGeneric(typeId: number, radius: number): ModelData
 	local d = newData(typeId, radius)
 	addPart(
@@ -1293,6 +1429,9 @@ local BUILDERS: { [number]: (number, number) -> ModelData } = {
 }
 
 local function builderFor(typeId: number): (number, number) -> ModelData
+	if meshTemplate(typeId) then
+		return buildMesh
+	end
 	local fixed = BUILDERS[typeId]
 	if fixed then
 		return fixed
@@ -1320,6 +1459,11 @@ local function resetData(d: ModelData)
 	d.hpBack.Visible = false
 	if d.bubble then
 		d.bubble.Transparency = 1
+	end
+	if d.bones then
+		for _, mb in d.bones do
+			mb.bone.Transform = CFrame.identity
+		end
 	end
 end
 
@@ -1424,11 +1568,11 @@ local function updatePlate(view: View)
 	d.crown.Visible = elite
 	if elite then
 		local mod = Enemies.Elite.Modifiers[view.variant]
-		d.crown.Text = if mod then "♛ " .. mod.name else "♛"
+		d.crown.Text = if mod then "👑 " .. mod.name else "👑"
 	end
 	d.hpBack.Visible = damaged or elite
 	d.hpFill.Size = UDim2.fromScale(math.clamp(view.hpFrac, 0, 1), 1)
-	d.hpFill.BackgroundColor3 = if elite then ELITE else Color.fromHex(Palette.Text)
+	d.hpFill.BackgroundColor3 = if elite then ELITE else ENEMY_RED
 	d.plate.Enabled = elite or damaged
 end
 
@@ -1560,6 +1704,7 @@ local function createView(e: SnapshotCodec.Entity, time: number): View
 		roll = 0,
 		dizzyUntil = dizzyPending[e.id] or 0,
 		stars = nil,
+		gait = 0,
 	}
 	dizzyPending[e.id] = nil
 	views[e.id] = view
@@ -2288,6 +2433,7 @@ local function onRender(dt: number)
 		else
 			d.root.CFrame = CFrame.new(x, y, z) * CFrame.Angles(0, yaw + yawWobble, 0) * CFrame.Angles(pitch, 0, roll)
 		end
+		animateBones(view, moved, dt * timeScale)
 		updateStars(view, nowClock)
 	end
 	if not frozen then

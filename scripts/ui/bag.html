@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<link rel="stylesheet" href="common.css" />
+		<script src="pieces.js"></script>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script>
+			// Bag screen mockup (1280x720 Roblox canvas) in the angular style, with the HUD around it.
+			const { P, text, icon, tile, button, namePlate, currency, navButton, slantToy, bar, well, rays, tabIdle } = UI;
+			let b = "";
+			// stand-in world + dim
+			b += `<rect width="1280" height="720" fill="${UI.vgrad(null, null, [[0, "#7FD8E6"], [0.42, "#2EC4B6"], [0.43, "#F4D58D"], [1, "#E2B872"]])}"/>`;
+			b += `<ellipse cx="260" cy="470" rx="150" ry="70" fill="#F2A28A" opacity="0.6"/><ellipse cx="1060" cy="420" rx="120" ry="60" fill="#7A6A9E" opacity="0.6"/>`;
+			b += `<rect width="1280" height="720" fill="${P.ink}" opacity="0.5"/>`;
+
+			// ---- HUD corners
+			P.rarity.Portrait = P.cyan;
+			b += tile(20, 18, 92, "Portrait", { icon: "IconHero" });
+			b += text("12", 104, 100, 26);
+			b += text("Shardling", 130, 36, 26, { anchor: "start" });
+			b += bar(128, 58, 250, 26, 0.62, P.cyan, "620 / 1,000 XP");
+			b += icon("IconPower", 388, 54, 34) + text("1,240", 422, 71, 24, { anchor: "start", fill: "#FFD23F" });
+			b += currency(930, 16, "IconGold", "12,480", 330);
+
+			// ---- Window
+			const x = 190, y = 150, w = 900, h = 478;
+			b += UI.window(x, y, w, h, "Bag", "IconBag", P.accent);
+			// toolbar
+			b += slantToy(x + 26, y + 46, 150, 54, UI.lighten(P.accent, 0.05), { s: 12, lip: 6 }) + text("Gear", x + 101, y + 70, 24);
+			b += tabIdle(x + 186, y + 52, 170, 46, "Materials");
+			b += text("18 / 30", x + 380, y + 74, 22, { anchor: "start", body: true, fill: P.muted });
+			b += button(x + 500, y + 46, 150, 54, P.light, "Sort", { s: 12, lip: 6, size: 22 });
+			b += button(x + 660, y + 46, 214, 54, P.danger, "Salvage junk", { s: 12, lip: 6, size: 22 });
+			// grid
+			const gx = x + 26, gy = y + 114, S = 92, G = 12;
+			b += well(gx, gy, 5 * S + 4 * G + 28, 3 * S + 2 * G + 40);
+			const items = [
+				["Legendary", "IconSpark", 25, { selected: true, equipped: true, glow: true }],
+				["Rare", "IconPower", 22, { equipped: true }],
+				["Magic", "IconForge", 18, {}],
+				["Magic", "IconHero", 15, {}],
+				["Common", "IconStash", 12, {}],
+				["Rare", "IconLock", 10, {}],
+				["Common", "IconSpark", 9, {}],
+				["Magic", "IconPower", 7, {}],
+				["Common", "IconForge", 5, {}],
+				["Common", "IconHero", 3, {}],
+				["Rare", "IconStash", 2, {}],
+				["Magic", "IconLock", 1, {}],
+				[null], [null], [null],
+			];
+			items.forEach(([r, ic, lv, o], i) => {
+				b += tile(gx + 14 + (i % 5) * (S + G), gy + 14 + Math.floor(i / 5) * (S + G), S, r, { icon: ic, level: lv, ...(o || {}) });
+			});
+			// item card
+			const cx = x + 580, cw = w - 580 - 26, cy = y + 114, ch = 3 * S + 2 * G + 40;
+			b += well(cx, cy, cw, ch, { tint: P.rarity.Legendary, stroke: UI.darken(P.rarity.Legendary, 0.2) });
+			b += `<g clip-path="${UI.clip(`<rect x="${cx + 2}" y="${cy + 2}" width="${cw - 4}" height="${ch - 4}" rx="9"/>`)}">${rays(cx + 66, cy + 64, 150, P.rarity.Legendary, 16, 0.6)}</g>`;
+			b += tile(cx + 16, cy + 16, 100, "Legendary", { icon: "IconSpark", glow: true });
+			b += namePlate(cx + 2, cy + 100, 130, P.rarity.Legendary, "Legendary", 18);
+			b += text("Sunflare", cx + 132, cy + 36, 26, { anchor: "start", fill: "#FFB347" });
+			b += text("Blade", cx + 132, cy + 66, 26, { anchor: "start", fill: "#FFB347" });
+			b += text("Lv 25", cx + 132, cy + 96, 18, { anchor: "start", body: true, fill: P.muted, outline: false });
+			const rows = [["IconPower", "Power", "+186", "▲ 42"], ["IconSpark", "Crit", "+12%", "▲ 4%"], ["IconHero", "Speed", "+6%", ""]];
+			rows.forEach(([ic, k, v, d], i) => {
+				const ry = cy + 150 + i * 38;
+				b += `<rect x="${cx + 14}" y="${ry}" width="${cw - 28}" height="34" rx="7" fill="#FFFFFF" fill-opacity="0.07"/><rect x="${cx + 14}" y="${ry + 33}" width="${cw - 28}" height="2" fill="#000" fill-opacity="0.3"/>`;
+				b += icon(ic, cx + 20, ry + 3, 28);
+				b += text(k, cx + 56, ry + 17, 18, { anchor: "start", body: true, outline: false });
+				b += text(v, cx + 150, ry + 17, 19, { anchor: "start", drop: 0, sw: 4 });
+				if (d) b += text(d, cx + cw - 24, ry + 17, 18, { anchor: "end", fill: P.mint, drop: 0, sw: 4 });
+			});
+			b += button(cx + 12, cy + ch - 68, 136, 58, P.go, "Equip", { s: 12, lip: 6, size: 24 });
+			b += button(cx + cw - 12 - 128, cy + ch - 68, 128, 58, P.danger, "Salvage", { s: 12, lip: 6, size: 22 });
+
+			// ---- bottom nav (overlaps the window's bottom edge, like the reference)
+			const nav = [["#7B6BFF", "IconBag", "Bag"], ["#FF9A1F", "IconForge", "Forge"], ["#FF5FA8", "IconShop", "Shop", 3], ["#3FD16A", "IconDaily", "Daily"], ["#3D8BFF", "IconMap", "Map"]];
+			nav.forEach(([c, ic, l, badge], i) => (b += navButton(320 + i * 128, 582, c, ic, l, { badge })));
+
+			document.getElementById("root").innerHTML = UI.svg(1280, 720, b);
+		</script>
+	</body>
+</html>

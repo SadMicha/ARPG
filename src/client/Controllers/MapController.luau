@@ -297,7 +297,7 @@ end
 -- Banner status line: your ⚡ Power, so every card's number has something to compare against.
 local function refreshStatus()
 	if mode == "hub" then
-		menu.setStatus(Glyphs.ActionIcon.power, Widgets.formatShort(ClientState.stats.power))
+		menu.setStatus("power", Widgets.formatShort(ClientState.stats.power))
 	else
 		menu.setStatus(nil)
 	end
@@ -686,7 +686,7 @@ local function roomView(i: number): RoomView
 	card.root.LayoutOrder = i * 2
 	card.hit.Active = false
 	card.hit.Selectable = false
-	local link = Widgets.label(roomRow, "Link" .. i, "➜", 26, UDim2.fromOffset(24, ROOM_H), nil, true)
+	local link = Widgets.label(roomRow, "Link" .. i, "➡", 26, UDim2.fromOffset(24, ROOM_H), nil, true)
 	link.LayoutOrder = i * 2 + 1
 	link.TextColor3 = Color.fromHex(Palette.GoldenTrail)
 	local made: RoomView = { card = card, link = link }

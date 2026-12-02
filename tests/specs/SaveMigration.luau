@@ -131,8 +131,19 @@ return function(t)
 	local describe, it, expect = t.describe, t.it, t.expect
 
 	describe("SaveMigration", function()
-		it("targets schema v3", function()
-			expect(Save.SchemaVersion).toBe(3)
+		it("targets schema v4", function()
+			expect(Save.SchemaVersion).toBe(4)
+		end)
+
+		it("v3 -> v4 adds an empty orb purse and keeps a real one", function()
+			local data = v1Save()
+			SaveMigration.migrate(data, 3, ctx3)
+			expect(SaveMigration.migrate(data, 4, ctx3)).toBe(3)
+			expect(data.orbs).toEqual({})
+			data.orbs.swirl = 4
+			data.schemaVersion = 3
+			SaveMigration.migrate(data, 4, ctx3)
+			expect(data.orbs.swirl).toBe(4)
 		end)
 
 		it("migrates v1 -> v2 without losing anything", function()
@@ -193,7 +204,7 @@ return function(t)
 
 		it("migrates a real v2 save -> v3 without losing anything", function()
 			local data = v2Save()
-			local from = SaveMigration.migrate(data, Save.SchemaVersion, ctx3)
+			local from = SaveMigration.migrate(data, 3, ctx3)
 			expect(from).toBe(2)
 			expect(data.schemaVersion).toBe(3)
 			-- everything the Alpha wrote is untouched

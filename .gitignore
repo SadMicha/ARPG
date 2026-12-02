@@ -27,3 +27,15 @@ Thumbs.db
 # Stray downloads
 *.whl
 *.tar.gz
+scripts/ui/.fonts/
+# Built from the licensed dobo_ui icon pack (outside the repo): rebuild with
+# `python scripts/icons/recolor_pack.py --write`. Don't publish pack-derived art in this public repo.
+assets/icons/*.png
+!assets/icons/_own/
+assets/ui/preview/
+# Blender autosave backups
+*.blend1
+# Slicer previews (scripts/icons/slice_sheets.py) are rebuilt on every run.
+assets/icons/_gen/preview_*.png
+# Third-party reference screenshots (style study only): never publish them in this public repo.
+docs/refs/

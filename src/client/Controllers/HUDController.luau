@@ -122,6 +122,11 @@ local K = {
 	TOAST_W = 500,
 	TOAST_H = 62,
 	TOAST_ICON = 64,
+	LOOT_W = 260, -- the corner loot feed (pickups): small rows on the right edge
+	LOOT_H = 40,
+	LOOT_TOP = 300, -- under the minimap / the top-right row
+	LOOT_MAX = 5,
+	LOOT_SECONDS = 3,
 }
 
 -- Square action buttons: yellow = the main action (Attack), blue = the rest; grey while locked.
@@ -351,6 +356,7 @@ type UiRefs = {
 	bossNotches: Frame,
 	promptAnchor: Frame,
 	toastHost: Frame,
+	lootFeed: Frame?, -- the corner loot feed (HUDController.loot)
 	toastCard: Frame,
 	toastFill: UIGradient,
 	toastIcon: Widgets.IconView,
@@ -425,6 +431,7 @@ local S = {
 	endingSeenThisSession = false,
 	toastQueue = {} :: { ToastEntry },
 	toastRunning = false,
+	lootOrder = 0, -- LayoutOrder of the newest loot feed row
 	-- StageTrack: "none" (hub / prologue), "rooms" (a zone run) or "climb" (endless floors)
 	stageMode = "none",
 	roomIds = {} :: { string },
@@ -1712,6 +1719,21 @@ local function buildOverlay()
 		UDim2.new(0.5, -K.TOAST_W / 2, 0, K.EDGE + 76)
 	)
 	buildToast(Ui.toastHost)
+	-- Loot feed (pickups): a column of small rows on the right edge, newest at the bottom.
+	local lootFeed = Widgets.frame(
+		oc,
+		"LootFeed",
+		UDim2.fromOffset(K.LOOT_W, (K.LOOT_H + 6) * K.LOOT_MAX),
+		UDim2.new(1, -K.EDGE, 0, K.LOOT_TOP)
+	)
+	lootFeed.AnchorPoint = Vector2.new(1, 0)
+	Ui.lootFeed = lootFeed
+	local lootLayout = Instance.new("UIListLayout")
+	lootLayout.FillDirection = Enum.FillDirection.Vertical
+	lootLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	lootLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	lootLayout.Padding = UDim.new(0, 6)
+	lootLayout.Parent = lootFeed
 
 	Ui.deathLabel = Widgets.label(oc, "Death", "", 34, UDim2.fromOffset(460, 48), UDim2.new(0.5, -230, 0.3, 0), true)
 	Ui.deathLabel.Visible = false
@@ -2047,7 +2069,7 @@ local function refreshHeroChip()
 	local heroId = activeHeroId()
 	local def = (Heroes :: any)[heroId]
 	Ui.heroName.Text = if def and type(def.name) == "string" then Text.tr(def.name) else ""
-	Ui.heroPortrait.set(Glyphs.skillIcon(heroId, "attack"))
+	Ui.heroPortrait.set("hero") -- the same painted icon as the dock's Hero button
 end
 
 local function refreshGold()
@@ -2257,7 +2279,7 @@ local function refreshParty()
 			local colorHex = Palette.Party[math.clamp(m.colorIndex, 1, #Palette.Party)] or Palette.Party[1]
 			local color = Color.fromHex(colorHex)
 			row.portrait.BackgroundColor3 = color
-			row.portraitIcon.Text = Glyphs.skillIcon(m.heroId, "attack")
+			row.portraitIcon.Text = Glyphs.skillEmoji(m.heroId, "attack")
 			row.name.Text = string.format("%s · %s", m.name, Text.f("lvN", m.level))
 			row.name.TextColor3 = color
 			row.flag.Visible = party ~= nil and party.leaderUserId == m.userId
@@ -2627,6 +2649,70 @@ function HUDController.toast(text: string, icon: string?)
 	end
 	table.insert(S.toastQueue, at, entry)
 	runToasts()
+end
+
+-- A pickup ("+1 Prism Orb", "+200 Gold!") in the corner loot feed: a small HUD-tile row with the
+-- icon, sliding in from the right edge and fading out after a few seconds. Never blocks the view;
+-- the big toast stays for messages the player has to read.
+function HUDController.loot(text: string, icon: string?)
+	local feed = Ui.lootFeed
+	if feed == nil then
+		HUDController.toast(text, icon)
+		return
+	end
+	S.lootOrder += 1
+	local row = Instance.new("CanvasGroup")
+	row.Name = "Loot"
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.fromOffset(K.LOOT_W, K.LOOT_H)
+	row.LayoutOrder = S.lootOrder
+	local card = Widgets.frame(row, "Card", UDim2.new(1, -4, 1, -4), UDim2.fromOffset(2, 2), Color3.new(1, 1, 1))
+	Widgets.fill(card, { top = Theme.Arcade.HudTileTop, bottom = Theme.Arcade.HudTileBottom })
+	card.BackgroundTransparency = 0.1
+	Widgets.outline(card, true)
+	local iconView =
+		Widgets.icon(card, "Icon", toastIconKey(icon), 28, UDim2.fromOffset(32, 32), UDim2.fromOffset(4, 2))
+	iconView.root.ZIndex = 3
+	iconView.image.ZIndex = 3
+	iconView.text.ZIndex = 3
+	local label = Widgets.label(card, "Text", Text.tr(text), 20, UDim2.new(1, -46, 1, 0), UDim2.fromOffset(40, 0), true)
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextWrapped = false
+	label.ZIndex = 3
+	Widgets.fit(label, 20)
+	row.Parent = feed
+	-- Keep the newest few; the oldest goes first.
+	local rows = {}
+	for _, child in feed:GetChildren() do
+		if child:IsA("CanvasGroup") then
+			table.insert(rows, child)
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.LayoutOrder < b.LayoutOrder
+	end)
+	for i = 1, #rows - K.LOOT_MAX do
+		rows[i]:Destroy()
+	end
+	local calm = Widgets.isReducedMotion()
+	if not calm then
+		card.Position = UDim2.fromOffset(K.LOOT_W, 2)
+		Widgets.tween(card, 0.2, { Position = UDim2.fromOffset(2, 2) }, Enum.EasingStyle.Back)
+		Widgets.pop(iconView.root, 0.3)
+	end
+	task.delay(K.LOOT_SECONDS, function()
+		if row.Parent == nil then
+			return
+		end
+		if calm then
+			row:Destroy()
+			return
+		end
+		Widgets.tween(row, 0.3, { GroupTransparency = 1 })
+		task.delay(0.3, function()
+			row:Destroy()
+		end)
+	end)
 end
 
 function HUDController.setCombatHudVisible(on: boolean)

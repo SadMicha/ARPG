@@ -3424,11 +3424,8 @@ function ZoneService.startRun(players: { Player }, handoff: Types.PartyHandoff):
 	if climb then
 		level = Climb.BaseLevel -- every climb room is the launch cap (04 §8.3)
 	else
-		local highest = 1
-		for _, p in party do
-			highest = math.max(highest, heroLevel(p))
-		end
-		level = PartyScaling.zoneLevel(highest, zone.baseLevel, source.levelCap)
+		-- v3 (10 §1.1): every zone has a fixed level; going back later is easy and farmable.
+		level = zone.baseLevel
 	end
 	local originX, originZ = slotOrigin(slot)
 	local plan = RoomPlan.plan(Rng.new(handoff.seed) :: any, source.cfg, Enemies, handoff.zoneId, {

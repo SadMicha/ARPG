@@ -173,6 +173,8 @@ Every player rolls their own loot on the server. Allies can't see or take your d
 
 ## 7. The Forge (one button)
 
+> **Extended by v3** (`10` §3): the Forge gets **Craft** (Orbs) and **Market** tabs next to Upgrade.
+
 **One sentence:** Spend Gold to make an item stronger.
 
 The Forge is one station in Lumen Square. It unlocks at **L9** with: **"Forge unlocked! Make gear stronger."**

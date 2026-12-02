@@ -3316,12 +3316,17 @@ function VFXController.applyLightingPreset(name: string)
 	local info = TweenInfo.new(LightingConfig.TweenSeconds, Enum.EasingStyle.Sine)
 	TweenService:Create(Lighting, info, {
 		ClockTime = preset.ClockTime,
+		Brightness = preset.Brightness or base.Brightness,
 		Ambient = Color3.new(0, 0, 0):Lerp(shadow, base.AmbientStrength),
 		OutdoorAmbient = Color3.new(0, 0, 0):Lerp(shadow, base.OutdoorAmbientStrength),
 	}):Play()
 	local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
 	if atmo then
-		TweenService:Create(atmo, info, { Color = fog, Decay = fog:Lerp(shadow, 0.45) }):Play()
+		TweenService:Create(atmo, info, {
+			Color = fog,
+			Decay = fog:Lerp(shadow, 0.45),
+			Density = preset.Density or base.Atmosphere.Density,
+		}):Play()
 	end
 	local bloom = Lighting:FindFirstChildOfClass("BloomEffect")
 	if bloom then
@@ -3329,7 +3334,11 @@ function VFXController.applyLightingPreset(name: string)
 	end
 	local cc = Lighting:FindFirstChildOfClass("ColorCorrectionEffect")
 	if cc then
-		TweenService:Create(cc, info, { TintColor = Color.fromHex(preset.TintHex) }):Play()
+		TweenService:Create(cc, info, {
+			TintColor = Color.fromHex(preset.TintHex),
+			Saturation = preset.Saturation or base.ColorCorrection.Saturation,
+			Contrast = preset.Contrast or base.ColorCorrection.Contrast,
+		}):Play()
 	end
 end
 

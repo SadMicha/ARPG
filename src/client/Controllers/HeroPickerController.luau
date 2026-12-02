@@ -274,9 +274,12 @@ local function buildDetail(order: number)
 end
 
 local function buildSpecial(order: number)
-	local row = Widgets.frame(column, "Special", UDim2.new(1, -8, 0, 62))
+	-- The Special sits in an info panel like the skill sentence, with its Spark button inside.
+	local row = InfoPanel.new(column, "Special", UDim2.new(1, -8, 0, 62))
 	row.LayoutOrder = order
-	specialLabel = Widgets.label(row, "Text", "", 19, UDim2.new(1, -164, 1, 0), nil, false)
+	local pad = InfoPanel.rimFor(62) + 6
+	specialLabel = Widgets.label(row, "Text", "", 19, UDim2.new(1, -164 - pad, 1, -8), UDim2.fromOffset(pad, 4), false)
+	specialLabel.ZIndex = 3
 	specialLabel.TextXAlignment = Enum.TextXAlignment.Left
 	specialSparkButton = ArcadeButton.new(row, {
 		name = "SpecialSpark",
@@ -511,14 +514,8 @@ refresh = function()
 	local def = heroDef(activeHeroId())
 	plateCaption.Text = string.upper(if def and def.title then Text.tr(def.title) else "")
 	plateName.Text = if def then def.name else "?"
-	menu.title.Text = Text.f(
-		"heroTitle",
-		if def then def.name else "?",
-		if def and def.title then Text.tr(def.title) else "",
-		ClientState.stats.level,
-		Glyphs.ActionIcon.power,
-		ClientState.stats.power
-	)
+	menu.title.Text = Text.f("heroTitle", if def then def.name else "?", ClientState.stats.level)
+	menu.setStatus("power", Widgets.formatShort(ClientState.stats.power))
 	refreshTiles()
 	refreshSpecial()
 	respecButton.button.Visible = anyPick()

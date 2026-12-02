@@ -135,6 +135,14 @@ local function toast(text: string, icon: string?)
 	end
 end
 
+-- A pickup goes to the HUD's corner loot feed, not the big toast.
+local function loot(text: string, icon: string?)
+	local HUD = controller("HUDController")
+	if HUD and HUD.loot then
+		HUD.loot(text, icon)
+	end
+end
+
 local function goalDef(id: string): { text: string, target: number, key: string }?
 	return (Daily.Goals :: any)[id]
 end
@@ -619,7 +627,7 @@ function DailyController.Start()
 		local gold = tonumber(ev.gold) or 0
 		playSound("UIConfirm")
 		if gold > 0 then
-			toast(Text.f("goldGain", Widgets.formatGrouped(gold)), "gold")
+			loot(Text.f("goldGain", Widgets.formatGrouped(gold)), "gold")
 		end
 		refresh()
 	end))

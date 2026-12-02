@@ -21,11 +21,24 @@ local Lighting = {
 		SunRays = { Intensity = 0.04, Spread = 0.6 },
 	},
 
-	-- Tweened over TweenSeconds when the player changes place area.
+	-- Tweened over TweenSeconds when the player changes place area. Optional per-preset overrides
+	-- (fall back to Baseline): Brightness, Saturation, Contrast, Density (Atmosphere).
 	Presets = {
 		SunfallCove = { ClockTime = 16.8, TintHex = "#FFF1DD", Bloom = 0.5, ShadowHex = "#7A6A9E", FogHex = "#FFE7C2" },
 		LumenSquare = { ClockTime = 17.4, TintHex = "#FFF0DA", Bloom = 0.6, ShadowHex = "#6B6292", FogHex = "#FFE9C9" },
-		Glimmerwood = { ClockTime = 16.4, TintHex = "#F2FFF0", Bloom = 0.7, ShadowHex = "#3E5C6E", FogHex = "#CFEBD2" },
+		-- A deep, warm forest (2026-12-01 world pass): golden light through the canopy, richer greens,
+		-- teal shadows and a green haze that gives the rim trees depth (never hides a 70-stud room).
+		Glimmerwood = {
+			ClockTime = 16.4,
+			TintHex = "#FFF3DA",
+			Bloom = 0.7,
+			ShadowHex = "#2F5A5E",
+			FogHex = "#BFE3C4",
+			Brightness = 2.35,
+			Saturation = 0.28,
+			Contrast = 0.12,
+			Density = 0.34,
+		},
 		-- [v3]
 		Coralcrest = { ClockTime = 16.5, TintHex = "#FFF0F3", Bloom = 0.5, ShadowHex = "#6E6A9E", FogHex = "#FFE0E6" },
 		-- Purple, but as bright as the biomes: a near-sunset clock and a dark shadow tint made the arena

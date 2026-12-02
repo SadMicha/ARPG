@@ -20,6 +20,7 @@ return function(t)
 				stashMove = true,
 				point = true,
 				userId = true,
+				craft = true,
 			}
 			for _, action in Protocol.IntentAction do
 				expect(kinds[Protocol.IntentArg[action]]).toBe(true)

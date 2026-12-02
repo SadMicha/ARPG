@@ -47,6 +47,7 @@ local Climb = require(Shared.Config.Climb)
 local Beta = require(Shared.Config.Beta)
 local Shop = require(Shared.Config.Shop)
 local WelcomeGifts = require(Shared.Config.WelcomeGifts)
+local Orbs = require(Shared.Config.Orbs)
 local SaveMigration = require(Shared.Logic.SaveMigration)
 local ShopGrant = require(Shared.Logic.ShopGrant)
 local Xp = require(Shared.Logic.Xp)
@@ -296,6 +297,7 @@ local function newProfile(): Profile
 		welcome = { claimed = 0, lastClaimDay = 0 },
 		climb = { unlocked = false, bestFloor = 0, bestTime = 0, boardScore = 0, milestones = {} },
 		founder = false,
+		orbs = {},
 	}
 	profile.heroes[profile.activeHero] = newHeroSave(profile, profile.activeHero, 1)
 	return profile
@@ -534,6 +536,16 @@ local function reconcile(data: any): Profile
 	cleanClimb(data.climb, world)
 	data.welcome.claimed = cleanCount(data.welcome.claimed, 0, WelcomeGifts.Days)
 	data.welcome.lastClaimDay = cleanCount(data.welcome.lastClaimDay, 0, math.huge)
+	-- [v4] Orb purse: only known orb keys, whole counts in [0, MaxStack] (NaN or junk -> 0).
+	local purse: { [string]: number } = {}
+	local rawOrbs = if type(data.orbs) == "table" then data.orbs else {}
+	for _, def in Orbs.List do
+		local n = cleanCount(rawOrbs[def.key], 0, Orbs.MaxStack)
+		if n > 0 then
+			purse[def.key] = n
+		end
+	end
+	data.orbs = purse
 
 	data.bag = cleanItemList(data.bag)
 	data.stash = cleanItemList(data.stash)
@@ -1400,6 +1412,7 @@ function DataService.toClientProfile(profile: Profile): Types.ClientProfile
 		founder = profile.founder == true,
 		supporter = profile.purchases.supporter == true,
 		stashTabs = DataService.stashTabs(profile),
+		orbs = table.clone(profile.orbs or {}),
 	}
 end
 

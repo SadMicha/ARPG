@@ -40,8 +40,9 @@ function Theme.checkFonts()
 		probe.Text = "Aa"
 		local failed = false
 		pcall(function()
-			ContentProvider:PreloadAsync({ probe }, function(_, status: Enum.AssetFetchStatus)
-				if status == Enum.AssetFetchStatus.Failure then
+			-- A TextLabel also reports an empty content id that always "fails"; only the family counts.
+			ContentProvider:PreloadAsync({ probe }, function(contentId: string, status: Enum.AssetFetchStatus)
+				if contentId == UI.Fonts.uiFamily and status == Enum.AssetFetchStatus.Failure then
 					failed = true
 				end
 			end)
