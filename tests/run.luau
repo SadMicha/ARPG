@@ -73,6 +73,12 @@ local SPECS: { { any } } = {
 		end,
 	},
 	{
+		"Craft",
+		function()
+			return require("./specs/Craft")
+		end,
+	},
+	{
 		"Sparks",
 		function()
 			return require("./specs/Sparks")

@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- size: 256x256 -->
+<!-- Seamless ground overlay for grassy floors: white grass strokes and specks on transparent.
+     Roblox tints it per layer (Texture.Color3), so one image gives the dark and the light layer.
+     Rendered by `python scripts/ui/render.py tex_grass.html` -> assets/textures/tex_grass.png -->
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<link rel="stylesheet" href="common.css" />
+	</head>
+	<body>
+		<div id="root"></div>
+		<script>
+			const N = 256;
+			let seed = 20261201;
+			const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+			let body = "";
+			// draw each mark at every wrap offset so the tile is seamless
+			function wrap(fn) {
+				for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) body += fn(dx, dy);
+			}
+			// grass tufts: 2-4 short tapered blades fanning up from one point
+			for (let i = 0; i < 46; i++) {
+				const x = rnd() * N, y = rnd() * N, s = 5 + rnd() * 6, n = 2 + Math.floor(rnd() * 3);
+				const lean = (rnd() - 0.5) * 0.6;
+				wrap((dx, dy) => {
+					let g = "";
+					for (let b = 0; b < n; b++) {
+						const a = -Math.PI / 2 + lean + (b - (n - 1) / 2) * 0.45;
+						const tx = x + dx + Math.cos(a) * s, ty = y + dy + Math.sin(a) * s;
+						const w = 1.3;
+						const px = Math.cos(a + Math.PI / 2) * w, py = Math.sin(a + Math.PI / 2) * w;
+						g += `<polygon points="${x + dx + px},${y + dy + py} ${x + dx - px},${y + dy - py} ${tx},${ty}" fill="#fff"/>`;
+					}
+					return g;
+				});
+			}
+			// specks and small leaf blots
+			for (let i = 0; i < 70; i++) {
+				const x = rnd() * N, y = rnd() * N, r = 0.8 + rnd() * 1.8, rot = rnd() * 180;
+				wrap((dx, dy) => `<ellipse cx="${x + dx}" cy="${y + dy}" rx="${r * 1.6}" ry="${r}" transform="rotate(${rot} ${x + dx} ${y + dy})" fill="#fff"/>`);
+			}
+			document.getElementById("root").innerHTML =
+				`<svg xmlns="http://www.w3.org/2000/svg" width="${N}" height="${N}" viewBox="0 0 ${N} ${N}">${body}</svg>`;
+		</script>
+	</body>
+</html>

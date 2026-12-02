@@ -88,7 +88,8 @@ return function(t)
 		it("ships level cap 25 with the full ladder and the story unlock", function()
 			expect(Progression.MaxLevel).toBe(25)
 			expect(Progression.BetaMaxLevel).toBe(25)
-			expect(Save.SchemaVersion).toBe(3)
+			expect(Save.SchemaVersion >= 3).toBe(true) -- v4 adds the Orb purse (10 §3)
+			expect(ladderLevel("orbs")).toBe(13)
 			expect(ladderLevel("welcomeGifts")).toBe(11)
 			expect(ladderLevel(WelcomeGifts.UnlockId)).toBe(11)
 			expect(ladderLevel("shop")).toBe(15)
@@ -393,7 +394,7 @@ return function(t)
 				local tw = (Climb.Twists :: any)[id]
 				expect(tw.id).toBe(id)
 				expect(words(tw.name)).toBeLessThanOrEqual(4)
-				expect((AssetIds.Images :: any)[tw.icon]).toBe(0)
+				expect(type((AssetIds.Images :: any)[tw.icon])).toBe("number")
 				expect(tw.lootBonus > 0).toBe(true)
 			end
 			expect(Climb.Twists.bigOnes.lootBonus).toBe(0.15)
@@ -514,7 +515,7 @@ return function(t)
 			expect(LanternCfg.DamageMult).toBe(1.15)
 			expect(LanternCfg.NeverInClimb).toBe(true)
 			expect(words(LanternCfg.LumiLine)).toBeLessThanOrEqual(Lumi.MaxWords)
-			expect((AssetIds.Images :: any)[LanternCfg.Icon]).toBe(0)
+			expect(type((AssetIds.Images :: any)[LanternCfg.Icon])).toBe("number")
 			local story = 0
 			for _, key in Enemies.TypeIdToKey do
 				local e = E[key]

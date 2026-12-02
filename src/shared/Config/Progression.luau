@@ -59,7 +59,7 @@ local Progression = {
 		{ level = 11, system = { "welcomeGifts" }, quiet = {}, toast = "A gift for you!" },
 		{ level = 12, system = { "seasonBar" }, quiet = {} },
 		-- L13+ Spark cards reuse the L8 card: not new systems (05 §3).
-		{ level = 13, system = {}, quiet = { "spark:skill1" } },
+		{ level = 13, system = { "orbs" }, quiet = { "spark:skill1" }, toast = "Orbs! Craft gear at the Forge." },
 		{ level = 15, system = { "shop" }, quiet = { "shopTile" }, toast = "Shop unlocked!" },
 		{
 			level = 16,

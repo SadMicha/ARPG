@@ -40,6 +40,7 @@ local Palette = require(Shared.Config.Palette)
 local Enemies = require(Shared.Config.Enemies)
 local RoomPlan = require(Shared.Logic.RoomPlan)
 local Color = require(Shared.Util.Color)
+local AssetIds = require(Shared.Assets.AssetIds)
 
 local GW = Palette.Glimmerwood
 
@@ -263,6 +264,76 @@ end
 -- footprint only.
 
 -- Round emerald tree: bark trunk + 2-3 stacked canopy blobs. `solidBody` = blocks heroes.
+---------------------------------------------------------------------------------------------
+-- [art] Prop kit (06 §3.3): ModelService loads KIT_Glimmerwood (AssetIds.Kits) into ServerStorage.
+-- Each prop function below places the kit mesh when it is loaded and keeps its code-built version as
+-- the fallback. Meshes are decoration only; collision stays on invisible boxes with the authored
+-- footprint, so pathing, AI and dodging are unchanged.
+
+type ScatterEntry = { name: string, weight: number, lo: number, hi: number }
+local SCATTER: { ScatterEntry } = { -- floor scatter (no collision, no shadow), weight, scale range
+	{ name = "PRP_GW_Grass", weight = 34, lo = 0.9, hi = 1.5 },
+	{ name = "PRP_GW_Fern", weight = 18, lo = 0.9, hi = 1.4 },
+	{ name = "PRP_GW_Flowers", weight = 20, lo = 0.9, hi = 1.3 },
+	{ name = "PRP_GW_Pebbles", weight = 14, lo = 0.8, hi = 1.5 },
+	{ name = "PRP_GW_MiniMushrooms", weight = 14, lo = 0.8, hi = 1.3 },
+}
+local SCATTER_PER_AREA = 1 / 55 -- items per square stud of floor
+local SCATTER_MAX = 45
+local FRINGE_STEP = 2.6 -- studs between edge-fringe tufts
+
+local kitModel: Model? = nil
+
+local function kitProp(name: string): MeshPart?
+	if kitModel == nil or kitModel.Parent == nil then
+		local MS = registry and (registry.Services :: any).ModelService
+		kitModel = if MS and MS.kit then MS.kit("Glimmerwood") else nil
+	end
+	local model = kitModel
+	local found = if model then model:FindFirstChild(name, true) else nil
+	return if found and found:IsA("MeshPart") then found else nil
+end
+
+-- A kit prop sized to `size` (studs), standing on the floor at (x, z), turned by `yaw`. Nil when the
+-- kit is not loaded (the caller builds its fallback).
+local function placeProp(
+	parent: Instance,
+	name: string,
+	x: number,
+	z: number,
+	size: Vector3,
+	yaw: number,
+	shadow: boolean
+): MeshPart?
+	local template = kitProp(name)
+	if template == nil then
+		return nil
+	end
+	local p = template:Clone()
+	p.Size = size
+	p.CFrame = CFrame.new(x, size.Y / 2, z) * CFrame.Angles(0, yaw, 0)
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = shadow
+	p.Parent = parent
+	return p
+end
+
+local function kitSize(name: string): Vector3?
+	local t = kitProp(name)
+	return if t then t.Size else nil
+end
+
+-- An invisible collision box with the authored footprint (the kit meshes never collide).
+local function blockerBox(parent: Instance, size: Vector3, x: number, z: number)
+	local b = block(parent, "Blocker", size, CFrame.new(x, size.Y / 2, z), hex(GW.Bark))
+	b.Transparency = 1
+	b.CastShadow = false
+	solid(b)
+end
+
 local function tree(
 	ctx: Ctx,
 	parent: Instance,
@@ -272,6 +343,36 @@ local function tree(
 	height: number,
 	solidBody: boolean
 )
+	-- [art] kit tree: round (most), lantern (glowing pods) or tall conifer
+	local roll = ctx.rng:NextNumber()
+	local kind = if roll < 0.5
+		then "PRP_GW_TreeRound"
+		elseif roll < 0.75 then "PRP_GW_TreeLantern"
+		else "PRP_GW_TreeTall"
+	local base = kitSize(kind)
+	if base then
+		local k = height / base.Y
+		local mesh = placeProp(parent, kind, x, z, base * k, ctx.rng:NextNumber(0, math.pi * 2), true)
+		if mesh then
+			tag(mesh, Protocol.Tag.Occluder)
+			if kind == "PRP_GW_TreeLantern" and takeLight(ctx) then
+				local glow = block(
+					parent,
+					"LanternGlow",
+					Vector3.new(0.2, 0.2, 0.2),
+					CFrame.new(x, height * 0.42, z),
+					hex(GW.Accent)
+				)
+				glow.Transparency = 1
+				glow.CastShadow = false
+				pointLight(glow, hex(GW.Accent), 14, 0.8)
+			end
+			if solidBody then
+				blockerBox(parent, Vector3.new(footprint, height * 0.55, footprint), x, z)
+			end
+			return
+		end
+	end
 	local trunkH = height * 0.55
 	local trunk = cylinder(parent, "Trunk", footprint, trunkH, Vector3.new(x, trunkH / 2, z), hex(GW.Bark))
 	if solidBody then
@@ -319,7 +420,17 @@ local function mushroom(
 	solidBody: boolean
 )
 	local stemH = height * 0.7
-	cylinder(parent, "Stem", footprint * 0.45, stemH, Vector3.new(x, stemH / 2, z), hex(HEX_STEM))
+	local capSize = footprint * 1.5
+	local kitBase = kitSize("PRP_GW_Mushroom")
+	local kitMesh: MeshPart? = nil
+	if kitBase then
+		-- authored at height 5 with a 4-stud cap: stretch to this footprint and height
+		local k = Vector3.new(capSize / kitBase.X, height / 5, capSize / kitBase.Z)
+		kitMesh = placeProp(parent, "PRP_GW_Mushroom", x, z, kitBase * k, ctx.rng:NextNumber(0, math.pi * 2), true)
+	end
+	if kitMesh == nil then
+		cylinder(parent, "Stem", footprint * 0.45, stemH, Vector3.new(x, stemH / 2, z), hex(HEX_STEM))
+	end
 	if solidBody then
 		-- The cap overhangs; the blocker is the stem footprint widened to the authored size.
 		local blocker = block(
@@ -333,7 +444,19 @@ local function mushroom(
 		blocker.CastShadow = false
 		solid(blocker)
 	end
-	local capSize = footprint * 1.5
+	if kitMesh then
+		-- the kit cap carries the spots and the gold gill ring; keep the neon glow + light under it
+		local gills = cylinder(parent, "Glow", capSize * 0.6, 0.2, Vector3.new(x, stemH - 0.05, z), hex(GW.Accent))
+		gills.CastShadow = false
+		neon(gills)
+		if takeLight(ctx) then
+			pointLight(gills, hex(GW.Accent), 12, 0.9)
+		end
+		if height >= 4 then
+			tag(kitMesh, Protocol.Tag.Occluder)
+		end
+		return
+	end
 	local cap = ball(
 		parent,
 		"Cap",
@@ -373,6 +496,16 @@ local function rock(
 	h: number,
 	solidBody: boolean
 )
+	local aspect = h / math.max(sx, sz)
+	local kind = if aspect > 0.9 then "PRP_GW_Rock3" elseif aspect < 0.45 then "PRP_GW_Rock2" else "PRP_GW_Rock1"
+	if
+		placeProp(parent, kind, x, z, Vector3.new(sx * 1.05, h * 1.1, sz * 1.05), ctx.rng:NextNumber(-0.3, 0.3), true)
+	then
+		if solidBody then
+			blockerBox(parent, Vector3.new(sx, h, sz), x, z)
+		end
+		return
+	end
 	local core = block(
 		parent,
 		"Rock",
@@ -410,6 +543,21 @@ local function log(
 	local length = if alongX then sx else sz
 	local d = math.min(h, if alongX then sz else sx)
 	local yaw = if alongX then 0 else math.pi / 2
+	local logMesh = placeProp(
+		parent,
+		"PRP_GW_Log",
+		x,
+		z,
+		Vector3.new(length, d * 1.27, d),
+		yaw + (if ctx.rng:NextNumber() < 0.5 then math.pi else 0),
+		true
+	)
+	if logMesh then
+		if solidBody then
+			blockerBox(parent, Vector3.new(sx, h, sz), x, z)
+		end
+		return
+	end
 	local body = block(
 		parent,
 		"Log",
@@ -460,6 +608,27 @@ end
 
 local function stump(parent: Instance, x: number, z: number, sx: number, sz: number, h: number, solidBody: boolean)
 	local d = math.min(sx, sz)
+	local base = kitSize("PRP_GW_Stump")
+	if base then
+		-- authored 3 studs across (roots reach further) and 1.8 tall (+ the little mushroom)
+		local k = d / 3
+		if
+			placeProp(
+				parent,
+				"PRP_GW_Stump",
+				x,
+				z,
+				Vector3.new(base.X * k, base.Y * h / 1.8, base.Z * k),
+				(x * 7 + z * 3) % 6.28,
+				true
+			)
+		then
+			if solidBody then
+				blockerBox(parent, Vector3.new(d, h, d), x, z)
+			end
+			return
+		end
+	end
 	local body = cylinder(parent, "Stump", d, h, Vector3.new(x, h / 2, z), hex(GW.Bark))
 	if solidBody then
 		solid(body)
@@ -523,6 +692,63 @@ local function gwFloorPatches(ctx: Ctx, parent: Instance, cx: number, cz: number
 		)
 		patch.CastShadow = false
 	end
+	-- [art] scatter: grass, ferns, flowers, pebbles and mini mushrooms so the floor never reads
+	-- empty. Tiny, flat to the eye, no collision or shadows (06 §3.3), so fights read the same.
+	if kitProp("PRP_GW_Grass") == nil then
+		return
+	end
+	local total = 0
+	for _, e in SCATTER do
+		total += e.weight
+	end
+	local n = math.min(SCATTER_MAX, math.floor(sx * sz * SCATTER_PER_AREA))
+	for _ = 1, n do
+		local pick = ctx.rng:NextNumber(0, total)
+		local entry = SCATTER[1]
+		for _, e in SCATTER do
+			pick -= e.weight
+			if pick <= 0 then
+				entry = e
+				break
+			end
+		end
+		local size = kitSize(entry.name)
+		if size then
+			local k = ctx.rng:NextNumber(entry.lo, entry.hi)
+			placeProp(
+				parent,
+				entry.name,
+				cx + ctx.rng:NextNumber(-sx / 2 + 1, sx / 2 - 1),
+				cz + ctx.rng:NextNumber(-sz / 2 + 1, sz / 2 - 1),
+				size * k,
+				ctx.rng:NextNumber(0, math.pi * 2),
+				false
+			)
+		end
+	end
+	-- Edge fringe: grass and ferns along the inside of the floor edge hide the slab's hard border.
+	-- Low (≤ 1.6 studs) and non-colliding, so doorways stay readable and walkable.
+	local step = FRINGE_STEP
+	local function fringeAt(fx: number, fz: number)
+		local name = if ctx.rng:NextNumber() < 0.65 then "PRP_GW_Grass" else "PRP_GW_Fern"
+		local size = kitSize(name)
+		if size then
+			placeProp(parent, name, fx, fz, size * ctx.rng:NextNumber(1.1, 1.6), ctx.rng:NextNumber(0, 6.28), false)
+		end
+	end
+	local x0, x1, z0, z1 = cx - sx / 2 + 0.6, cx + sx / 2 - 0.6, cz - sz / 2 + 0.6, cz + sz / 2 - 0.6
+	local fx = x0
+	while fx <= x1 do
+		fringeAt(fx + ctx.rng:NextNumber(-0.6, 0.6), z0 + ctx.rng:NextNumber(0, 0.8))
+		fringeAt(fx + ctx.rng:NextNumber(-0.6, 0.6), z1 - ctx.rng:NextNumber(0, 0.8))
+		fx += step
+	end
+	local fz = z0 + step
+	while fz <= z1 - step do
+		fringeAt(x0 + ctx.rng:NextNumber(0, 0.8), fz + ctx.rng:NextNumber(-0.6, 0.6))
+		fringeAt(x1 - ctx.rng:NextNumber(0, 0.8), fz + ctx.rng:NextNumber(-0.6, 0.6))
+		fz += step
+	end
 end
 
 -- Bushes line the path so it reads as a forest trail, not a bridge.
@@ -531,6 +757,12 @@ local function gwCorridorDecor(ctx: Ctx, parent: Instance, x: number, cz: number
 	for _, s in { -1, 1 } do
 		for k = 0, 1 do
 			local bz = zTop - len * (0.25 + k * 0.5)
+			local bx = x + s * (width / 2 + 1.8)
+			if
+				placeProp(parent, "PRP_GW_Bush", bx, bz, Vector3.new(3.8, 2.4, 3.4), ctx.rng:NextNumber(0, 6.28), true)
+			then
+				continue
+			end
 			ball(
 				parent,
 				"Bush",
@@ -567,6 +799,11 @@ local function buildCrystalRock(ctx: Ctx, parent: Instance, index: number, x: nu
 	)
 	base:SetAttribute(Protocol.Attr.RockIndex, index)
 	tag(base, Protocol.Tag.CrystalRock)
+	if placeProp(parent, "PRP_GW_CrystalRock", x, z, Vector3.new(s * 1.05, 4.6, s), index, true) then
+		base.Transparency = 1 -- still the solid, tagged crash target; the mesh is its look
+		table.insert(ctx.slot.extras.rocks, { x, z })
+		return
+	end
 	for i = 1, 3 do
 		local h = 2.2 + i * 0.5
 		local shard = wedge(
@@ -662,8 +899,37 @@ local function edgeWalls(
 	end
 end
 
+-- [art] Grass overlay (scripts/ui/tex_grass.html): the same tile twice on the floor's top face, a
+-- dark and a light layer offset from each other, so the floor reads as grass, not plastic.
+local GRASS_TILE = 17 -- studs per tile
+local function grassOverlay(floor: BasePart, color: Color3)
+	local content = AssetIds.content(AssetIds.Images.TexGrass)
+	if content == nil then
+		return
+	end
+	local layers = {
+		{ tint = Color.darken(color, 0.2), transparency = 0.45, offset = 0 },
+		{ tint = color:Lerp(Color3.new(1, 1, 0.85), 0.4), transparency = 0.4, offset = GRASS_TILE * 0.47 },
+	}
+	for _, l in layers do
+		local t = Instance.new("Texture")
+		t.Texture = content
+		t.Face = Enum.NormalId.Top
+		t.StudsPerTileU = GRASS_TILE
+		t.StudsPerTileV = GRASS_TILE
+		t.OffsetStudsU = l.offset
+		t.OffsetStudsV = l.offset * 0.6
+		t.Color3 = l.tint
+		t.Transparency = l.transparency
+		t.Parent = floor
+	end
+end
+
 local function floorSlab(parent: Instance, name: string, cx: number, cz: number, sx: number, sz: number, color: Color3)
-	solid(block(parent, name, Vector3.new(sx, FLOOR_THICKNESS, sz), CFrame.new(cx, -FLOOR_THICKNESS / 2, cz), color))
+	local floor = solid(
+		block(parent, name, Vector3.new(sx, FLOOR_THICKNESS, sz), CFrame.new(cx, -FLOOR_THICKNESS / 2, cz), color)
+	)
+	grassOverlay(floor, color)
 	-- A darker lip below the floor edge gives the bevelled-toy look without extra geometry.
 	local lip = block(
 		parent,

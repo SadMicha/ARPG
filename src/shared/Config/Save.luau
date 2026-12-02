@@ -5,7 +5,7 @@
 local Save = {
 	StoreName = "PlayerData_v1",
 	KeyPrefix = "P_", -- key = "P_" .. userId
-	SchemaVersion = 3, -- Logic/SaveMigration has one step per version (v1 -> v2 Alpha, v2 -> v3 Beta)
+	SchemaVersion = 4, -- Logic/SaveMigration has one step per version (v1 -> v2 Alpha, v2 -> v3 Beta, v3 -> v4 Orbs)
 
 	-- Session lock: the profile records { jobId, leaseUntil }; another server may steal it only
 	-- after the lease expires. The owner renews it while the player is in the server.
@@ -36,6 +36,8 @@ local Save = {
 	SaveSoonReasons = { "roomClear", "bossKill", "legendary", "upgrade", "spark", "stash", "daily", "hero" },
 	-- [v3] Beta reasons. Purchases never use "save soon": ProcessReceipt force-saves (07 §4.6).
 	BetaSaveSoonReasons = { "welcome", "climb", "cosmetic", "equipBest", "lantern", "settings", "founder" },
+	-- [v4] Orbs (10 §3): a craft spends an orb and changes an item.
+	V4SaveSoonReasons = { "craft" },
 	-- Forced saves (06 §19.1): teleport release, shutdown and purchases only.
 	ForceSaveReasons = { "teleport", "shutdown", "purchase" },
 

@@ -216,6 +216,10 @@ local S: { [string]: string } = {
 	upgradeFree = "Upgrade · Free!",
 	upgradeCost = "Upgrade  %s %s",
 	lockedNeverSold = "Locked items are never sold.",
+	-- [v4] Craft with Orbs (10 §3)
+	useOrb = "Use %s",
+	orbGained = "+%d %s",
+	pickOrb = "Tap an Orb to craft.",
 
 	-- Kit words used across screens (UI_STYLE v2 review)
 	locked = "Locked",

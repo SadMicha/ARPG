@@ -129,6 +129,8 @@ All 7 archetypes appear in **Glimmerwood**, so later biomes add new looks, not n
 
 ### 3.4 Zone scaling ("Zones grow with you")
 
+> **Superseded by v3** (`10` §1.1): zones have fixed levels; party catch-up stays.
+
 **Player-facing rule:** "Zones grow with you." The only thing shown is **⚡ recommended** with ✓ or !.
 
 Internal tuning (never shown in UI or tooltips):
@@ -250,6 +252,8 @@ Health scales a little less than 1× per player, so parties clear slightly faste
 ---
 
 ## 8. Endgame: Prism Climb
+
+> **Changed by v3** (`10` §5): Tiers are the main endgame; the Climb is a fixed-difficulty Prism Rift ladder that unlocks after the first Hard clear. Floors, scaling and the leaderboard below still apply.
 
 **One sentence:** After the story, climb numbered floors that get harder and drop better loot.
 

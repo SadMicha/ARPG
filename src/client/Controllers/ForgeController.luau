@@ -7,6 +7,9 @@
 -- upgrade this more." First open = Simple Mode: the weakest worn item is selected and Upgrade
 -- glows, then "firstOpen:forge" is acked. Item level itself is never shown (05 §6).
 -- [v3] Hidden while LiveConfig kills "forge" (toast "Back soon!"); every word comes from UI/Text.
+-- [v4] Craft (10 §3, from L13): an Orb strip at the foot of the stats panel. Tap an Orb and the big
+-- button turns into "Use <Orb>" with its one-line rule in the note; tap it again for Upgrade. The
+-- pick stays while you switch items, so one Orb can be tried on several items in a row.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
@@ -19,6 +22,9 @@ local StateEvents = require(Shared.Net.StateEvents)
 local ClientState = require(Shared.Net.ClientState)
 local Items = require(Shared.Config.Items)
 local ForgeConfig = require(Shared.Config.Forge)
+local Orbs = require(Shared.Config.Orbs)
+local AssetIds = require(Shared.Assets.AssetIds)
+local Craft = require(Shared.Logic.Craft)
 local UI = require(Shared.Config.UI)
 local Progression = require(Shared.Config.Progression)
 local Hub = require(Shared.Config.Hub)
@@ -58,6 +64,7 @@ local NOTE_H = 26
 local SELL_W = 200
 local ROW_RIM = UI.Arcade.Row.rimPx
 local INFO_RIM = UI.Arcade.InfoPanel.tallRimPx -- text stays clear of a tall panel's rim
+local ORB_BTN = 56 -- the round Orb buttons in the Craft strip
 local BUSY_TIMEOUT = 3 -- seconds to wait for ItemUpgraded before the button works again
 
 local ForgeController = {}
@@ -73,6 +80,8 @@ type Row = {
 }
 
 type Entry = { item: Item, where: string } -- where: "worn" | "bag" | "stash"
+
+type OrbButton = { def: Orbs.OrbDef, button: TextButton, stroke: UIStroke, count: TextLabel }
 
 local registry: Types.Registry
 local trove = Trove.new()
@@ -95,6 +104,9 @@ local cardNote: TextLabel
 local upgradeButton: ArcadeButton.ArcadeButton
 local sellButton: ArcadeButton.ArcadeButton
 local emptyLabel: TextLabel
+local orbStrip: Frame
+local orbButtons: { OrbButton } = {}
+local selectedOrb: string? = nil
 
 local selectedId = 0
 local busyUntil = 0
@@ -150,6 +162,21 @@ local function gold(): number
 	return if profile then profile.gold else 0
 end
 
+local function orbCount(key: string): number
+	local profile = ClientState.get()
+	local purse = profile and profile.orbs
+	return if purse then purse[key] or 0 else 0
+end
+
+local function orbDef(key: string?): Orbs.OrbDef?
+	for _, def in Orbs.List do
+		if def.key == key then
+			return def
+		end
+	end
+	return nil
+end
+
 local function costOf(item: Item): number
 	return Forge.upgradeCost(item.il, ForgeConfig.UpgradeCostPerItemLevel, freeNext())
 end
@@ -200,6 +227,7 @@ end
 -- Build
 
 local selectItem: (id: number) -> () -- forward declaration
+local refreshCard: () -> () -- forward declaration (the Orb strip repaints the card)
 
 local function paintRowOutline(row: Row, focused: boolean)
 	local selected = row.itemId ~= 0 and row.itemId == selectedId
@@ -393,6 +421,59 @@ local function buildCard()
 	})
 	layoutCard(false)
 	confirm = ConfirmDialog.new(menu.canvas, trove)
+
+	-- [v4] Orb strip: four round Orbs with their counts at the foot of the stats panel; tap one to
+	-- switch the big button to Craft.
+	orbStrip = Widgets.frame(
+		statsBox,
+		"Orbs",
+		UDim2.new(1, -2 * edge, 0, ORB_BTN),
+		UDim2.new(0, edge, 1, -(ORB_BTN + INFO_RIM + 6))
+	)
+	orbStrip.BackgroundTransparency = 1
+	orbStrip.ZIndex = 3
+	local stripLayout = Instance.new("UIListLayout")
+	stripLayout.FillDirection = Enum.FillDirection.Horizontal
+	stripLayout.Padding = UDim.new(0, 10)
+	stripLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	stripLayout.Parent = orbStrip
+	for i, def in Orbs.List do
+		local button = Instance.new("TextButton")
+		button.Name = "Orb_" .. def.key
+		button.Text = ""
+		button.AutoButtonColor = false
+		button.LayoutOrder = i
+		button.Size = UDim2.fromOffset(ORB_BTN, ORB_BTN)
+		button.BackgroundColor3 = Color3.fromHex(def.colorHex)
+		button.Selectable = true
+		button.ZIndex = 3
+		button.Parent = orbStrip
+		Widgets.corner(button, 1)
+		local stroke = Widgets.stroke(button, 3, Theme.Ink)
+		local art = AssetIds.content((AssetIds.Images :: any)[def.icon])
+		if art then
+			-- the orb art already has its outline; the ring only shows the pick
+			button.BackgroundTransparency = 1
+			stroke.Transparency = 1
+			local image = Instance.new("ImageLabel")
+			image.Name = "Art"
+			image.BackgroundTransparency = 1
+			image.Image = art
+			image.ScaleType = Enum.ScaleType.Fit
+			image.Size = UDim2.fromScale(1, 1)
+			image.ZIndex = 3
+			image.Parent = button
+		end
+		local count = Widgets.label(button, "Count", "0", 18, UDim2.fromOffset(34, 22), UDim2.new(1, -24, 1, -16), true)
+		count.ZIndex = 4
+		table.insert(orbButtons, { def = def, button = button, stroke = stroke, count = count })
+		trove:Connect(button.Activated, function()
+			playSound("UIClick")
+			selectedOrb = if selectedOrb == def.key then nil else def.key
+			Widgets.pop(button, 0.12)
+			refreshCard()
+		end)
+	end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -466,7 +547,7 @@ local function statPreview(item: Item, nextLines: { { number } }): string
 	return table.concat(out, "\n")
 end
 
-local function refreshCard()
+refreshCard = function()
 	local entry = findEntry(selectedId)
 	local profile = ClientState.get()
 	menu.setStatus(nil, Glyphs.ActionIcon.gold .. " " .. Damage.formatShort(gold()))
@@ -492,9 +573,32 @@ local function refreshCard()
 	cardLegend.Visible = legendary ~= nil
 	cardLegend.Text = if legendary then Theme.RarityMarkerText[4] .. " " .. legendary.text else ""
 
+	-- [v4] Orb strip (hidden until "orbs" unlocks at L13); the stat text makes room for it.
+	local craftOn = ClientState.isUnlocked(Orbs.UnlockId) and not ClientState.isKilled("craft")
+	orbStrip.Visible = craftOn
+	cardStats.Size = UDim2.new(1, -2 * (INFO_RIM + 8), 1, -2 * (INFO_RIM + 4) - (if craftOn then ORB_BTN + 8 else 0))
+	if not craftOn then
+		selectedOrb = nil
+	end
+	for _, orb in orbButtons do
+		local n = orbCount(orb.def.key)
+		orb.count.Text = tostring(n)
+		local picked = selectedOrb == orb.def.key
+		orb.stroke.Color = if picked then Theme.Cyan else Theme.Ink
+		orb.stroke.Thickness = if picked then 5 else 3
+		local art = orb.button:FindFirstChild("Art") :: ImageLabel?
+		if art then
+			orb.stroke.Transparency = if picked then 0 else 1
+			art.ImageTransparency = if n > 0 then 0 else 0.55
+		else
+			orb.button.BackgroundTransparency = if n > 0 then 0 else 0.55
+		end
+	end
+
 	local canRise = Forge.canUpgrade(item.il, heroLevel())
 	local powerNow = ItemInfo.power(item)
-	if canRise then
+	-- Craft results are random, so Craft mode shows today's numbers, not a preview.
+	if canRise and selectedOrb == nil then
 		local nextLines = Forge.upgradedLines(item.s, item.il, Items.StatPerItemLevel)
 		local powerNext = ItemInfo.powerWith(item, nextLines, item.il + 1)
 		cardPower.Text = string.format(
@@ -535,10 +639,26 @@ local function refreshCard()
 		upgradeButton.setVariant(if affordable then "yellow" else "grey")
 		cardNote.Text = if affordable then "" else Text.tr(UI.Toasts.notEnoughGold)
 	end
+	local orb = orbDef(selectedOrb)
+	if orb then
+		-- Craft mode: the big button spends one of the picked Orb.
+		local have = orbCount(orb.key)
+		local ok, why = Craft.check(orb.key, item :: any, Items :: any)
+		upgradeButton.setText(Text.f("useOrb", orb.name))
+		upgradeButton.setPrice(nil)
+		upgradeButton.setVariant(if ok and have > 0 then "yellow" else "grey")
+		cardNote.Text = if have <= 0
+			then Text.tr(UI.Toasts.noOrb)
+			elseif why == "perfect" then Text.tr(UI.Toasts.craftPerfect)
+			elseif not ok then Text.tr(UI.Toasts.craftRarity)
+			else orb.does
+	elseif craftOn and cardNote.Text == "" then
+		cardNote.Text = Text.get("pickOrb")
+	end
 	if not inHub then
 		cardNote.Text = Text.tr(UI.Toasts.hubOnly)
 	end
-	upgradeButton.button.Active = canRise and not busy
+	upgradeButton.button.Active = (canRise or orb ~= nil) and not busy
 
 	local canSell = entry.where ~= "worn" and ClientState.isUnlocked("sell")
 	sellButton.button.Visible = canSell
@@ -594,9 +714,45 @@ end
 ---------------------------------------------------------------------------------------------
 -- Actions
 
+local function craft(entry: Entry, orb: Orbs.OrbDef)
+	local item = entry.item
+	if not ClientState.inHub() then
+		playSound("UIInvalid")
+		toast(UI.Toasts.hubOnly, "info")
+		return
+	end
+	if orbCount(orb.key) <= 0 then
+		playSound("UIInvalid")
+		Widgets.wiggle(upgradeButton.button)
+		toast(UI.Toasts.noOrb, "info")
+		return
+	end
+	local ok, why = Craft.check(orb.key, item :: any, Items :: any)
+	if not ok then
+		playSound("UIInvalid")
+		Widgets.wiggle(upgradeButton.button)
+		toast(if why == "perfect" then UI.Toasts.craftPerfect else UI.Toasts.craftRarity, "info")
+		return
+	end
+	busyUntil = os.clock() + BUSY_TIMEOUT
+	playSound("UIConfirm")
+	fireIntent(Protocol.IntentAction.Craft, { itemId = item.id, orb = orb.key })
+	task.delay(BUSY_TIMEOUT, function()
+		if busyUntil ~= 0 and os.clock() >= busyUntil then
+			busyUntil = 0
+			refreshCard()
+		end
+	end)
+end
+
 local function upgrade()
 	local entry = findEntry(selectedId)
 	if entry == nil or os.clock() < busyUntil then
+		return
+	end
+	local orb = orbDef(selectedOrb)
+	if orb then
+		craft(entry, orb)
 		return
 	end
 	local item = entry.item
@@ -775,8 +931,16 @@ function ForgeController.Start()
 			or what == "level"
 			or what == "room"
 			or what == "profile"
+			or what == "orbs"
 		then
 			refreshAll()
+		end
+	end))
+	-- [v4] Orbs from drops: a short toast per pickup ("+1 Swirl Orb").
+	trove:Add(StateEvents.on(E.Orbs, function(ev)
+		local def = orbDef(ev.key)
+		if def and type(ev.delta) == "number" and ev.delta > 0 then
+			toast(Text.f("orbGained", ev.delta, def.name), "info")
 		end
 	end))
 	trove:Add(StateEvents.on(E.Teleport, function()

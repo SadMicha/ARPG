@@ -256,11 +256,17 @@ local function start()
 	StateEvents.on(E.ItemUpgraded, function(ev)
 		local item = findItem(ev.item.id)
 		if item then
-			item.il, item.s = ev.item.il, ev.item.s
+			item.il, item.s, item.r = ev.item.il, ev.item.s, ev.item.r
 		end
 		emit("bag")
 		emit("stash")
 		emit("gear")
+	end)
+	StateEvents.on(E.Orbs, function(ev)
+		if profile and type(ev.orbs) == "table" then
+			profile.orbs = ev.orbs
+		end
+		emit("orbs")
 	end)
 	StateEvents.on(E.SparksChanged, function(ev)
 		local hero = profile and profile.heroes[ev.heroId]

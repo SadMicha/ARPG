@@ -54,6 +54,8 @@ Protocol.IntentAction = table.freeze({
 	QuickChat = 15, -- arg: index 1..#Config/Social.QuickChat.Lines
 	QuickPing = 16, -- arg: { x: number, z: number } world point (map ping)
 	SwitchHero = 17, -- arg: hero id string. Hub Hero station: switch, or create at L6 (02 §1.2)
+	-- v4
+	Craft = 18, -- arg: { itemId: number, orb: Config/Orbs key } Forge Craft tab (hub, near the Forge, L13)
 })
 
 -- Argument kinds the gate checks (Logic/ArgCheck): "id" = integer 1..2^32-1, "string" = <= 32
@@ -61,7 +63,7 @@ Protocol.IntentAction = table.freeze({
 -- "spark" = { slot: string, pick: "A" | "B" }, "none" = nil, "index" = integer 0..255,
 -- "boolean", "stashMove" = { itemId: id, to: "bag" | "stash" }, "point" = { x, z } finite numbers
 -- inside ±4095 studs, "userId" = a non-zero integer within ±2^53 (Roblox UserIds pass 2^32, and
--- Studio test players are negative).
+-- Studio test players are negative). [v4] "craft" = { itemId: id, orb: string }.
 Protocol.IntentArg = table.freeze({
 	[1] = "id",
 	[2] = "id",
@@ -80,6 +82,7 @@ Protocol.IntentArg = table.freeze({
 	[15] = "index",
 	[16] = "point",
 	[17] = "string",
+	[18] = "craft",
 })
 
 -- Client-only tutorial steps the server cannot observe (sent as Intent TutorialAck).
@@ -219,7 +222,8 @@ Protocol.StateEvent = table.freeze({
 	-- Alpha: Stash, Forge, Sparks, heroes (11-19)
 	StashAdded = 11, -- { item: Item, reason: "move" | "bagFull" | "leftBehind" }
 	StashRemoved = 12, -- { itemId, reason: "move" | "sell" }
-	ItemUpgraded = 13, -- { item: Item, cost: number, free: boolean } same id, il + 1, new stats
+	ItemUpgraded = 13, -- { item: Item, cost: number, free: boolean, orb: string? } same id, new stats.
+	--                    [v4] orb set = a Craft (rarity and lines may change, il stays)
 	SparksChanged = 14, -- { heroId, sparks: { [slot]: "A" | "B" } } after ChooseSpark / Respec
 	SparkOffer = 15, -- { slots: { string } } unpicked unlocked Sparks; sent after a room clear or in
 	--                  the hub, never mid-fight (02 §3). Empty list = nothing waiting.
@@ -345,6 +349,9 @@ Protocol.StateEvent = table.freeze({
 	CombatMarks = 113, -- { starCount: number } Vela's Star Count pips (Attack shots since the last
 	--                    Star Bolt), server truth for the HUD; sent to the owner only, on every change
 	--                    (CombatService)
+	-- v4
+	Orbs = 114, -- { orbs: { [key]: number }, key: string?, delta: number?, x: number?, z: number? }
+	--             the whole purse after a change; x/z = where a dropped orb flies from (Config/Orbs)
 })
 
 -- CombatEvents (unreliable, Logic/CombatEventCodec). id = entity id, 0 = the recipient's hero.

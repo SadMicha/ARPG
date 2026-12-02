@@ -151,10 +151,16 @@ Prologue XP is scripted so the player reaches **L2 after the first equip, L4 mid
 | 10 | **Daily Goals** (tab on the Board) | — | Hub |
 | 11 | **Welcome Gifts** (gift box on the hub HUD) | — | Hub |
 | 12 | **Season bar** on the hub HUD (only once a season is live, post-launch) · later also skill swapping when skills 5–6 ship | — | Hub |
+| 13 | **Orbs** (first Swirl Orb drops; Forge Craft tab glows) | Currency row in the Bag | Zone → Hub |
+| 14 | **Runes** (first Rune drops; sockets glow on the Hero screen; elements + combos come with it) | — | Zone → Hub |
 | 15 | **Shop** (station glows, Shop tile appears) | — | Hub |
 | 16 | — (Special Spark card) | — | After a room clear |
-| 20 | — | Free 3rd Stash tab | Hub |
-| Story complete (~L22–25) | **Prism Climb** (crack on the Map) | — | Map |
+| 17 | **Flow** (meter appears on the HUD) | — | Zone |
+| 18 | **Weapon swap** (second weapon slot, Swap button) | — | Zone |
+| 20 | **Market** (Forge Market tab glows) | Free 3rd Stash tab | Hub |
+| Story complete (~L22–25) | **Tiers** (Tier selector on the Map) | — | Map |
+| First Hard clear | **Prism Rifts + Prism Climb** (crack on the Map) | — | Map |
+| 25 | **Mastery** (XP bar turns into the Mastery bar) | — | Anywhere |
 
 Notes:
 - L6 holds the Super and the hub: they arrive minutes apart (boss death, then teleport). Accepted exception, signed off in `GDD.md`.

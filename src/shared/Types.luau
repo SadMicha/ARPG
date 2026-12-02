@@ -144,6 +144,8 @@ export type Profile = {
 	welcome: WelcomeSave?,
 	climb: ClimbSave?,
 	founder: boolean?, -- played the Beta: keeps the Founder nameplate (DECISIONS C1, Config/Beta)
+	-- v4
+	orbs: { [string]: number }?, -- Config/Orbs.List key -> count (crafting currency, 10 §3)
 }
 
 -- What the client receives (Request GetProfile, StateEvent Profile). Same shape minus flags.
@@ -165,6 +167,7 @@ export type ClientProfile = {
 	founder: boolean?,
 	supporter: boolean?, -- purchases.supporter (the rest of purchases stays server-side)
 	stashTabs: number?, -- total Stash tabs (base + free + bought); Stash size = this × Items.StashTabSize
+	orbs: { [string]: number }?, -- [v4] crafting Orbs
 }
 
 -- Server-side enemy/summon record (06 §17). No Instances, no Humanoids.
@@ -478,7 +481,7 @@ export type RoomPlan = {
 export type ZoneRunPlan = {
 	zoneId: string,
 	seed: number,
-	level: number, -- zone level (Logic/PartyScaling.zoneLevel)
+	level: number, -- zone level (fixed per zone, Config baseLevel; 10 §1.1)
 	partySize: number,
 	originX: number,
 	originZ: number,
