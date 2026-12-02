@@ -536,6 +536,30 @@ function Widgets.toyButton(
 	-- Under the press/hover tint (ZIndex 2), so a press darkens the band too and it stays visible.
 	local band = Widgets.band(face, 1)
 	band.paint(Theme.bandFor(color))
+	-- The reference buttons have no line of their own on the band: the bottom edge of the light
+	-- inner frame (the bevel) sits right above it.
+	band.line.Visible = false
+	-- Light inner frame around the face above the band (reference buttons: very light along the
+	-- top, a medium tone along the bottom). A UIStroke on a frame inset by its own thickness, so
+	-- the ring fills exactly the outer `t` points of the face.
+	local t = ARCADE.bevelPx
+	local bevel =
+		Widgets.frame(face, "Bevel", UDim2.new(1, -2 * t, 1 - ARCADE.bandRatio, -2 * t), UDim2.fromOffset(t, t))
+	bevel.ZIndex = 1
+	bevel.Active = false
+	local bevelStroke = Instance.new("UIStroke")
+	bevelStroke.Thickness = t
+	bevelStroke.Color = WHITE
+	bevelStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	bevelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	bevelStroke.Parent = bevel
+	local bevelGradient = Instance.new("UIGradient")
+	bevelGradient.Rotation = 90
+	bevelGradient.Parent = bevelStroke
+	local function paintBevel(pair: Theme.Pair)
+		bevelGradient.Color = ColorSequence.new(pair.top, pair.bottom)
+	end
+	paintBevel({ top = color:Lerp(WHITE, 0.35), bottom = color:Lerp(WHITE, 0.12) })
 	local scaler = Instance.new("UIScale")
 	scaler.Parent = face
 	local feedback = Widgets.feedback(button, face, scaler, 2)
@@ -568,8 +592,9 @@ function Widgets.toyButton(
 			return
 		end
 		face.BackgroundColor3 = WHITE
-		gradient.Color = Theme.sequence(Theme.variant(vName))
+		gradient.Color = Theme.linear(Theme.variant(vName))
 		band.paint(Theme.band(vName))
+		paintBevel(Theme.bevel(vName))
 	end
 	local stopRepaint: (() -> ())? = nil
 
@@ -587,6 +612,7 @@ function Widgets.toyButton(
 			face.BackgroundColor3 = c
 			gradient.Color = ColorSequence.new(Theme.ShadeTop, Theme.ShadeBottom)
 			band.paint(Theme.bandFor(Theme.darken(c, 0.15)))
+			paintBevel({ top = c:Lerp(WHITE, 0.35), bottom = c:Lerp(WHITE, 0.12) })
 		end,
 		setText = function(t: string)
 			label.Text = t

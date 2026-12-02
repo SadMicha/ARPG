@@ -21,6 +21,8 @@ Thick-outlined, flat arcade panels: dark striped slate windows with a bright blu
 
 10. **v3.3 details (owner review, banner-closeup.jpg).** Outlines are 4 px (small parts 3 px) with **round line joins**, so the outer corners of the stroke are slightly soft while the shapes stay square. Gradients are **stepped**: a lighter upper ~40%, a soft step around the middle, a darker lower part. Stripes are **thin lines with wide gaps** (about 28% line, 22 px pitch). **The X**: about 1.15× wider than tall, a coral face with the banner's stripes, a big glyph (cap height about 55% of the banner) with a heavy round black stroke, a wide dark divider before it, a **dark maroon bottom band with no light line**, and a soft 4 px light-red frame around the face only (it stops where the band starts). The banner keeps its light line above the band.
 
+11. **Button anatomy (v3.4, sampled pixel by pixel from the reference buttons: CLAIM ALL, CLAIM!, Daily/Weekly tabs, Prestige, Change look).** From the outside in: a 4 px Ink outline with soft corners; a **light inner frame (bevel) about 3 px wide on all four sides of the face**, very light along the top (green `#BEFF70`, yellow `#FFF08F`, grey `#81898C`) fading to a medium tone along its bottom edge (`#79F53B`, `#F2C23C`, `#64696D`); the face as an **even (not stepped) gradient** (green `#89F039`→`#5DE023`, yellow `#FFDE47`→`#FFC52B`, grey `#5F6569`→`#505559`) with **no stripes**; then the solid dark band (`#0B7D04`, `#B36F00`, `#2A2E31`) about 14–15% of the height, with **no line of its own** (the bevel's bottom edge sits right on it). The X follows the same anatomy in coral and keeps the banner's stripes.
+
 ## 2. Tokens (add to `Config/Palette` and `Config/UI`)
 
 | Token | Hex | Use |

@@ -163,6 +163,7 @@ local CARD_KEYS: { [string]: string } = {
 }
 local variantPairs: { [string]: Pair } = {}
 local variantBands: { [string]: Band } = {}
+local variantBevels: { [string]: Pair } = {}
 local cardPairs: { [string]: Pair } = {}
 
 -- Arcade colors with the color-blind swaps (Palette.ColorBlind keys are "Arcade" .. name).
@@ -182,6 +183,12 @@ local function refreshArcade(preset: string)
 			band = Color.fromHex(arcadeHex(key .. "Band", preset)),
 			line = Color.fromHex(arcadeHex(key .. "BandLine", preset)),
 		}
+		local bevelHex: string? = arcadeHex(key .. "Bevel", preset)
+		local top = variantPairs[variant].top
+		variantBevels[variant] = {
+			top = if bevelHex then Color.fromHex(bevelHex) else top:Lerp(Color3.new(1, 1, 1), 0.35),
+			bottom = variantBands[variant].line,
+		}
 	end
 	for variant, key in CARD_KEYS do
 		cardPairs[variant] = {
@@ -191,6 +198,17 @@ local function refreshArcade(preset: string)
 	end
 end
 refreshArcade("off")
+
+-- The light inner frame of a button variant (reference buttons): `top` along the top edge,
+-- fading to `bottom` along the bottom edge just above the band.
+function Theme.bevel(name: string): Pair
+	return variantBevels[name] or variantBevels.grey
+end
+
+-- Even top-to-bottom gradient (buttons and tabs in the references are not stepped).
+function Theme.linear(pair: Pair): ColorSequence
+	return ColorSequence.new(pair.top, pair.bottom)
+end
 
 -- Gradient colors of a button/tab/bar variant (unknown names fall back to grey).
 function Theme.variant(name: string): Pair

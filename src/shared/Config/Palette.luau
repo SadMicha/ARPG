@@ -51,12 +51,12 @@ local Palette = {
 		BannerBottom = "#2C6CE6",
 		CloseTop = "#F26A60", -- red square X, danger buttons
 		CloseBottom = "#D3302E",
-		GreenTop = "#8BEA3A", -- claimable, active tab, progress fill
-		GreenBottom = "#3DAA17",
-		YellowTop = "#FFE65C", -- the one big main action
-		YellowBottom = "#F5B400",
-		GreyTop = "#6B7180", -- inactive tab, locked, disabled
-		GreyBottom = "#454A57",
+		GreenTop = "#89F039", -- claimable, active tab, progress fill (sampled from the references)
+		GreenBottom = "#5DE023",
+		YellowTop = "#FFDE47", -- the one big main action
+		YellowBottom = "#FFC52B",
+		GreyTop = "#5F6569", -- inactive tab, locked, disabled
+		GreyBottom = "#505559",
 		-- Bottom band of every button, tab, window banner and the X (UI_STYLE §1.3 v3.2,
 		-- banner-closeup.jpg): <Variant>Band is a darker shade of the variant's bottom color,
 		-- <Variant>BandLine the 2 px lighter line between the face and the band.
@@ -64,12 +64,17 @@ local Palette = {
 		BannerBandLine = "#86BEFF",
 		CloseBand = "#7E1518",
 		CloseBandLine = "#FF9AA2",
-		GreenBand = "#2C7F10",
-		GreenBandLine = "#B4F57A",
-		YellowBand = "#C98A00",
-		YellowBandLine = "#FFF2A6",
-		GreyBand = "#343843",
-		GreyBandLine = "#8C92A0",
+		GreenBand = "#0B7D04",
+		GreenBandLine = "#79F53B",
+		-- <Variant>Bevel: the light inner frame of a button at its top edge (it fades to BandLine
+		-- at the bottom edge). Sampled from the reference buttons; other variants derive it.
+		GreenBevel = "#BEFF70",
+		YellowBevel = "#FFF08F",
+		GreyBevel = "#81898C",
+		YellowBand = "#B36F00",
+		YellowBandLine = "#F2C23C",
+		GreyBand = "#2A2E31",
+		GreyBandLine = "#64696D",
 		CardGreenTop = "#4CC23A", -- Gold and currency rewards
 		CardGreenBottom = "#2A8A1E",
 		CardPurpleTop = "#8E4DFF", -- items, Sparks

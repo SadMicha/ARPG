@@ -141,18 +141,11 @@ function Menu.new(opts: Options, trove: Trove.Trove): Menu
 	closeToy.setVariant("red")
 	closeToy.setFlat(OUTLINE)
 	closeToy.button.ZIndex = 5
-	-- The reference X (banner-closeup.jpg): a dark maroon bottom band with NO light line on it, and
-	-- a thin light-pink frame around the red face only, ending where the band starts.
-	closeToy.band.line.Visible = false
-	local bandRatio = UI.Arcade.bandRatio
+	-- The reference X (banner-closeup.jpg): a dark maroon bottom band with no line of its own, and
+	-- the light inner frame (the button bevel) around the coral face only.
 	-- The reference X face carries the banner's faint stripes too.
 	local closeStripes = Widgets.stripes(closeToy.face, UI.Arcade.stripeTransparencyBright)
 	closeStripes.ZIndex = closeToy.band.frame.ZIndex - 1
-	local closeInner =
-		Widgets.frame(closeToy.face, "InnerFrame", UDim2.new(1, -10, 1 - bandRatio, -8), UDim2.fromOffset(5, 5))
-	closeInner.ZIndex = closeToy.label.ZIndex - 1
-	-- A soft, light-red frame close to the face colour (not a thin bright pink line).
-	Widgets.stroke(closeInner, 4, Theme.variant("red").top:Lerp(Color3.new(1, 1, 1), 0.35), 0.15)
 	local glyphStroke = closeToy.label:FindFirstChildOfClass("UIStroke")
 	local function sizeGlyphStroke(h: number)
 		if glyphStroke then

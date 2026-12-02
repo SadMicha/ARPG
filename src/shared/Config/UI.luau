@@ -56,6 +56,9 @@ local UI = {
 		-- with a bandLinePx lighter line on its top edge. No outline of its own, no outer shadow.
 		bandRatio = 0.15,
 		bandLinePx = 2,
+		-- Width of the light inner frame (bevel) of buttons and tabs (reference buttons: about 4% of
+		-- the button height, the same as the outline).
+		bevelPx = 3,
 		dimTransparency = 0.45, -- claimed / locked overlays on cards
 		minTouchPx = 56, -- touch targets (05 §7)
 
