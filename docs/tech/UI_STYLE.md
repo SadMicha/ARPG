@@ -52,7 +52,7 @@ Thick-outlined, glossy arcade panels: dark striped slate windows with a bright b
 
 | Component | What it is |
 |---|---|
-| `Window` (Menu shell) | Slate striped body, blue striped banner with an overlapping tilted icon, title, optional right status line, red square X flush right at banner height |
+| `Window` (Menu shell) | Slate striped body, blue striped banner with an overlapping tilted icon, title, optional right status line, red square **X built into the banner**: it is the banner's right end, a square exactly the banner's height, sharing its top and bottom edges and outline, with no gap, no overhang and no separate shadow (owner review v2) |
 | `ArcadeButton` | green / yellow / grey / red variants, gloss, lip, Ink outline, optional price row (coin + number) under the label |
 | `RewardCard` | color variant + stripes, top label, centered icon, footer that shows one of: a day/step label, a green **CLAIM!** button, or a dimmed overlay with **✓ CLAIMED!**; optional yellow highlight frame and "?" corner chip |
 | `IconTile` | square slate tile with a big icon, a stroked label below, an optional red **!** badge and an optional small timer line |
