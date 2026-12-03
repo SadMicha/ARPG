@@ -80,3 +80,13 @@ docs/        -> concept (game design) and tech (architecture)
 ```
 
 All tuning numbers live in `src/shared/Config`. Change numbers there, not in the services.
+
+## 6. Publish from the command line
+
+`scripts/publish.sh` builds a place and uploads it with Roblox's Open Cloud Place Publishing API. The place must already exist, and the API key needs the **universe-places** API with **Write** access for the experience.
+
+```sh
+export ROBLOX_API_KEY=...                             # your own machine; cloud sessions use a network secret instead
+UNIVERSE_ID=123 PLACE_ID=456 bash scripts/publish.sh  # the one-place Dev build
+UNIVERSE_ID=123 PLACE_ID=789 bash scripts/publish.sh hub
+```
